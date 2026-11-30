@@ -17,8 +17,46 @@ import {
   resolveBuiltinPluginsRoot,
 } from "./index.js";
 import { capabilitiesRpc } from "../../../../../../plugins/device-preview/shared/contracts.js";
+import { getStateRpc as evolutionGetStateRpc } from "../../../../../../plugins/product-evolution/shared/contracts.js";
 
 const roots: string[] = [];
+
+test("product evolution is optional, compiles cleanly, and serves state RPC without invoking models", async () => {
+  expect(builtinPlugins).not.toContain("product-evolution");
+  expect(optionalBundledPlugins).toContain("product-evolution");
+  const daemon = await createTestPaseoDaemon({
+    daemonVersion: "1.6.0",
+    pluginsEnabled: true,
+    builtinPlugins: new BuiltinPluginLoader(resolveBuiltinPluginsRoot(), [], ["product-evolution"]),
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws`, appVersion: "1.6.0" });
+  try {
+    await client.connect();
+    expect(await client.listPlugins()).toMatchObject([
+      {
+        id: "product-evolution",
+        bundled: true,
+        enabled: false,
+        status: "disabled",
+        setupScreen: "settings",
+      },
+    ]);
+    await client.enablePlugin("product-evolution");
+    const snapshot = await client.invokePluginRpc(
+      "product-evolution",
+      evolutionGetStateRpc.name,
+      {},
+    );
+    expect(evolutionGetStateRpc.output.safeParse(snapshot).success).toBe(true);
+    await client.disablePlugin("product-evolution");
+    expect(await client.listPlugins()).toMatchObject([
+      { id: "product-evolution", enabled: false, status: "disabled" },
+    ]);
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+}, 30_000);
 
 test("device preview is optional and its RPC lifecycle works without a host SDK", async () => {
   expect(builtinPlugins).not.toContain("device-preview");

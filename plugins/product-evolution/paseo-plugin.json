@@ -1,0 +1,7 @@
+{
+  "id": "product-evolution",
+  "name": "AI 产品助理",
+  "setupScreen": "settings",
+  "description": "替你自动巡检项目找问题、先复核再让你拍板，并让你的产品要求跨模型一直生效。",
+  "requirements": { "paseo": ">=1.5.0-beta.2" }
+}

@@ -1,5 +1,6 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getByText } from "@testing-library/dom";
 import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-labels";
@@ -8,6 +9,7 @@ import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list"
 import { i18n as testI18n } from "@/i18n/i18next";
 import { MIN_SIDEBAR_WIDTH } from "@/stores/panel-store";
 import { resolveStatusGroupCountPresentation, StatusGroupHeader } from "./sidebar-status-list";
+import { SidebarWorkspaceRowContent } from "./sidebar-workspace-row-content";
 
 beforeEach(() => vi.stubGlobal("React", React));
 
@@ -200,5 +202,86 @@ describe("StatusGroupHeader", () => {
     const headerRect = header.getBoundingClientRect();
     const countRect = countSlot.getBoundingClientRect();
     expect(countRect.right).toBeLessThanOrEqual(headerRect.right);
+  });
+});
+
+function mountRowContent(
+  props: Partial<React.ComponentProps<typeof SidebarWorkspaceRowContent>> & {
+    bucket?: StatusBucket;
+  } = {},
+): HTMLDivElement {
+  const { bucket = "running", ...rest } = props;
+  const container = document.createElement("div");
+  container.style.width = "320px";
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const queryClient = new QueryClient();
+  const workspace = makeWorkspaceEntry(1, bucket);
+
+  act(() => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <SidebarWorkspaceRowContent
+          workspace={workspace}
+          backdrop="surfaceSidebar"
+          isLoading={false}
+          {...rest}
+        />
+      </QueryClientProvider>,
+    );
+  });
+  mounted.push({ root, container });
+  return container;
+}
+
+describe("SidebarWorkspaceRowContent", () => {
+  it("omits the left-edge status rail when showing a leading project icon", () => {
+    const container = mountRowContent({
+      bucket: "running",
+      leadingProjectName: "clawmuse",
+    });
+
+    expect(
+      container.querySelector('[data-testid="sidebar-row-project-icon-srv:ws-1"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="sidebar-workspace-edge-rail-srv:ws-1"]'),
+    ).toBeNull();
+  });
+
+  it("renders the left-edge status rail with status-dot clearance when no project icon leads", () => {
+    const container = mountRowContent({
+      bucket: "running",
+      leadingProjectName: null,
+    });
+
+    expect(
+      container.querySelector('[data-testid="sidebar-workspace-edge-rail-srv:ws-1"]'),
+    ).not.toBeNull();
+    const indicator = container.querySelector('[data-testid="workspace-status-indicator-running"]');
+    if (!(indicator instanceof HTMLElement)) {
+      throw new Error("Running status indicator did not render");
+    }
+    expect(getComputedStyle(indicator).paddingLeft).toBe("5px");
+  });
+
+  it("omits the edge rail and keeps the checked selection box centered in selection mode", () => {
+    const container = mountRowContent({
+      bucket: "running",
+      leadingProjectName: "clawmuse",
+      isSelectionMode: true,
+      isBulkSelected: true,
+    });
+
+    expect(
+      container.querySelector('[data-testid="sidebar-workspace-edge-rail-srv:ws-1"]'),
+    ).toBeNull();
+    const checkboxBox = container.querySelector(
+      '[data-testid="sidebar-workspace-checkbox-box-srv:ws-1"]',
+    );
+    if (!(checkboxBox instanceof HTMLElement)) {
+      throw new Error("Checked selection box did not render");
+    }
+    expect(getComputedStyle(checkboxBox).paddingLeft).toBe("0px");
   });
 });

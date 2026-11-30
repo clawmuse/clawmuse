@@ -714,7 +714,12 @@ describe("loadSettingsFromStorage", () => {
       isElectron: true,
       settings: {
         releaseChannel: "beta",
-        updates: { mode: "automatic" },
+        updates: {
+          mode: "automatic",
+          autoRestartWhenIdle: false,
+          rendererOtaEnabled: true,
+          rendererOtaAutoApply: false,
+        },
         notifications: {
           enabled: true,
           playSound: true,

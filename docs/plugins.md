@@ -117,6 +117,13 @@ The optional bundled `device-preview` plugin opens a native workspace or Explore
 simulators on the selected daemon host. Its [setup, runtime provenance and verification](../plugins/device-preview/README.md)
 own the platform requirements, input capabilities and device lease contract.
 
+## Product evolution
+
+The optional bundled `product-evolution` plugin adds a Triage Inbox screen, an optional urgency-grouped
+sidebar view, a workspace evolution panel, background Dogfooding and independent Critic agents, and
+cross-provider Compound rule injection plus Auto-Dream memory consolidation. Its
+[README](../plugins/product-evolution/README.md) owns setup, journeys configuration, and automation defaults.
+
 ## Built-in plugins
 
 Built-in plugins ship from `plugins/<id>/`, with `paseo-plugin.json`, `index.server.ts`,

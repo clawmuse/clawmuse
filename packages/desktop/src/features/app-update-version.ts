@@ -44,12 +44,18 @@ function compareVersions(left: ParsedVersion, right: ParsedVersion): number {
   return comparePrerelease(left.prerelease, right.prerelease);
 }
 
+/** Returns < 0, 0, > 0 when both strings are valid semver versions; null otherwise. */
+export function compareVersionStrings(left: string, right: string): number | null {
+  const parsedLeft = parseVersion(left);
+  const parsedRight = parseVersion(right);
+  if (!parsedLeft || !parsedRight) return null;
+  return compareVersions(parsedLeft, parsedRight);
+}
+
 /** False when either side is not a version, so an unknown version never counts as an update. */
 export function isNewerVersion(candidate: string, baseline: string): boolean {
-  const parsedCandidate = parseVersion(candidate);
-  const parsedBaseline = parseVersion(baseline);
-  if (!parsedCandidate || !parsedBaseline) return false;
-  return compareVersions(parsedCandidate, parsedBaseline) > 0;
+  const order = compareVersionStrings(candidate, baseline);
+  return order !== null && order > 0;
 }
 
 /** True only for the release that directly follows `previous` on the same minor line. */

@@ -17,6 +17,9 @@ export interface DesktopSettings {
   releaseChannel: ReleaseChannel;
   updates: {
     mode: DesktopUpdateMode;
+    autoRestartWhenIdle: boolean;
+    rendererOtaEnabled: boolean;
+    rendererOtaAutoApply: boolean;
   };
   notifications: {
     enabled: boolean;
@@ -46,6 +49,9 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   releaseChannel: "stable",
   updates: {
     mode: "automatic",
+    autoRestartWhenIdle: false,
+    rendererOtaEnabled: true,
+    rendererOtaAutoApply: false,
   },
   notifications: {
     enabled: true,
@@ -207,6 +213,18 @@ function parseDesktopSettings(raw: unknown): DesktopSettings {
     releaseChannel: record.releaseChannel === "beta" ? "beta" : "stable",
     updates: {
       mode: parseUpdateMode(updates.mode),
+      autoRestartWhenIdle: readBoolean(
+        updates.autoRestartWhenIdle,
+        DEFAULT_DESKTOP_SETTINGS.updates.autoRestartWhenIdle,
+      ),
+      rendererOtaEnabled: readBoolean(
+        updates.rendererOtaEnabled,
+        DEFAULT_DESKTOP_SETTINGS.updates.rendererOtaEnabled,
+      ),
+      rendererOtaAutoApply: readBoolean(
+        updates.rendererOtaAutoApply,
+        DEFAULT_DESKTOP_SETTINGS.updates.rendererOtaAutoApply,
+      ),
     },
     notifications: {
       enabled: readBoolean(notifications.enabled, defaults.enabled),

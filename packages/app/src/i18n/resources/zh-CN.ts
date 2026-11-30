@@ -2146,6 +2146,13 @@ export const zhCN: TranslationResources = {
         newVersionReady: "新版本已准备好安装。",
         restartWarning: "更新应用会停止正在运行的代理，并关闭终端会话。",
       },
+      rendererOta: {
+        calloutTitle: "界面热更新已就绪",
+        calloutDescription: "前端更新包 {{id}} 已下载完成，可立即生效。",
+        calloutNoInterrupt: "仅刷新界面窗口，不会中断本地守护进程与正在运行的 Agent。",
+        reloadAction: "刷新界面",
+        reloadingAction: "刷新中...",
+      },
     },
     settings: {
       loadFailed: "无法加载桌面设置。",
@@ -2731,6 +2738,10 @@ export const zhCN: TranslationResources = {
       failedToLoad: "加载文件失败",
       notFound: "找不到文件",
       failedToLoadPreview: "加载文件预览失败",
+      htmlPreview: {
+        returnToFile: "回到原文件",
+        resourceLoadFailed: "外部资源加载失败：{{source}}",
+      },
       editor: {
         preview: "预览",
         source: "源代码",
@@ -3378,6 +3389,28 @@ export const zhCN: TranslationResources = {
           notify: "检查更新，但仅在你选择时才下载",
           off: "从不自动检查，仅在点击检查时检查更新",
         },
+        autoRestartWhenIdle: {
+          label: "空闲时自动重启更新",
+          description: "新安装包就绪后，在无运行中 Agent 且系统空闲时自动安装并重启",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "界面热更新",
+        enabledDescription: "后台拉取兼容的前端界面更新，无需重新下载完整安装包",
+        autoApplyLabel: "空闲时自动应用界面更新",
+        autoApplyDescription: "短暂空闲后自动刷新界面生效，不中断运行中的 Agent",
+        statusLabel: "前端界面版本",
+        usingBundled: "当前使用桌面端内置界面",
+        runningBundle: "当前热更新版本：{{id}}",
+        readyToReload: "待刷新生效：{{id}}",
+        checking: "正在检查界面更新...",
+        downloading: "正在下载界面更新...",
+        checkAction: "检查界面",
+        checkingAction: "检查中...",
+        reloadAction: "刷新界面",
+        reloadingAction: "刷新中...",
+        revertAction: "恢复内置",
+        revertingAction: "恢复中...",
       },
       updates: {
         label: "应用更新",

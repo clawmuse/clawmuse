@@ -2186,6 +2186,14 @@ export const en = {
         newVersionReady: "A new version is ready to install.",
         restartWarning: "Upgrading the app will stop running agents and close terminal sessions.",
       },
+      rendererOta: {
+        calloutTitle: "UI update ready",
+        calloutDescription: "UI bundle {{id}} is downloaded and ready to load.",
+        calloutNoInterrupt:
+          "Reloading the window applies the update without stopping running agents.",
+        reloadAction: "Reload UI",
+        reloadingAction: "Reloading...",
+      },
     },
     settings: {
       loadFailed: "Unable to load desktop settings.",
@@ -2784,6 +2792,10 @@ export const en = {
       failedToLoad: "Failed to load file",
       notFound: "File not found",
       failedToLoadPreview: "Failed to load file preview",
+      htmlPreview: {
+        returnToFile: "Back to file",
+        resourceLoadFailed: "Couldn't load {{source}}",
+      },
       editor: {
         preview: "Preview",
         source: "Source",
@@ -3504,6 +3516,31 @@ export const en = {
           notify: "Check for updates, but only download when you choose",
           off: "Never check automatically. Only check when you click Check",
         },
+        autoRestartWhenIdle: {
+          label: "Auto-restart when idle",
+          description:
+            "Automatically install downloaded desktop updates once no agents are running and the system is idle",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "Instant UI updates",
+        enabledDescription:
+          "Download compatible UI-only updates in the background without reinstalling the full app",
+        autoApplyLabel: "Auto-apply UI updates when idle",
+        autoApplyDescription:
+          "Reload the window automatically after brief idle time without interrupting running agents",
+        statusLabel: "UI bundle",
+        usingBundled: "Using built-in desktop UI",
+        runningBundle: "Active UI update: {{id}}",
+        readyToReload: "Ready to reload: {{id}}",
+        checking: "Checking for UI updates...",
+        downloading: "Downloading UI update...",
+        checkAction: "Check UI",
+        checkingAction: "Checking...",
+        reloadAction: "Reload UI",
+        reloadingAction: "Reloading...",
+        revertAction: "Revert",
+        revertingAction: "Reverting...",
       },
       updates: {
         label: "App updates",

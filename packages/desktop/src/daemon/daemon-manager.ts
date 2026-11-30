@@ -30,6 +30,13 @@ import {
   type AppReleaseChannel,
 } from "../features/auto-updater.js";
 import {
+  applyRendererOtaUpdate,
+  checkForRendererOtaUpdate,
+  confirmRendererOtaBoot,
+  getRendererOtaStatus,
+  rollbackRendererOtaUpdate,
+} from "../features/renderer-ota/index.js";
+import {
   getBundledCliShimPath,
   getCliInstallStatus,
   installCli,
@@ -641,6 +648,15 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
       });
       return updateInstallation;
     },
+    get_renderer_ota_status: () => getRendererOtaStatus(),
+    check_renderer_ota_update: async (args) => {
+      const releaseChannel = await resolveRequestedReleaseChannel(args);
+      const intent = parseAppUpdateCheckIntent(args);
+      return checkForRendererOtaUpdate({ releaseChannel, intent });
+    },
+    apply_renderer_ota_update: () => applyRendererOtaUpdate(),
+    rollback_renderer_ota_update: () => rollbackRendererOtaUpdate(),
+    confirm_renderer_ota_boot: () => confirmRendererOtaBoot(),
     get_local_daemon_version: () => getLocalDaemonVersion(),
     install_cli: () => installCli(),
     uninstall_cli: () => uninstallCli(),

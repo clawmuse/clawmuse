@@ -4,7 +4,7 @@ import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { RetainedPanelActivity } from "@/components/retained-panel";
-import { useHtmlPreviewNavigationGuard } from "./html-preview-navigation";
+import { useHtmlPreviewNavigationGuard } from "./html-preview/navigation";
 
 const DOCUMENT = "<html><body>report</body></html>";
 

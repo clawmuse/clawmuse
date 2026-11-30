@@ -50,10 +50,18 @@ function MarkdownPreview({ text, params, workspaceId, host }: TextFilePreviewPro
 }
 
 /** The page owns its scrolling, so there is no ScrollView around it. */
-function HtmlPreview({ text }: TextFilePreviewProps) {
+function HtmlPreview({ text, params, workspaceId, host }: TextFilePreviewProps) {
+  const client = useSessionStore((state) => state.sessions[host.id]?.client ?? null);
+  const workspaceRoot = useWorkspace(workspaceId, (workspace) => workspace.directory);
   return (
     <View style={styles.container}>
-      <FileHtmlPreview html={text} testID="file-html-preview" />
+      <FileHtmlPreview
+        html={text}
+        filePath={params.path}
+        workspaceRoot={workspaceRoot ?? ""}
+        client={client}
+        testID="file-html-preview"
+      />
     </View>
   );
 }

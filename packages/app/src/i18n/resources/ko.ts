@@ -1765,6 +1765,13 @@ export const ko: TranslationResources = {
         newVersionReady: "새 버전 설치가 준비되었습니다.",
         restartWarning: "앱을 업그레이드하면 실행 중인 에이전트가 중지되고 터미널 세션이 닫힙니다.",
       },
+      rendererOta: {
+        calloutTitle: "UI 업데이트 준비됨",
+        calloutDescription: "UI 번들 {{id}} 다운로드가 완료되었습니다.",
+        calloutNoInterrupt: "창만 새로고침되어 실행 중인 에이전트는 중단되지 않습니다.",
+        reloadAction: "UI 새로고침",
+        reloadingAction: "새로고침 중...",
+      },
     },
     settings: {
       loadFailed: "데스크톱 설정을 불러올 수 없습니다.",
@@ -2363,6 +2370,10 @@ export const ko: TranslationResources = {
       failedToLoad: "파일을 불러오지 못했습니다",
       notFound: "파일을 찾을 수 없습니다",
       failedToLoadPreview: "파일 미리보기를 불러오지 못했습니다",
+      htmlPreview: {
+        returnToFile: "원본 파일로 돌아가기",
+        resourceLoadFailed: "{{source}} 리소스를 불러오지 못했습니다",
+      },
       editor: {
         preview: "미리보기",
         source: "소스",
@@ -2980,6 +2991,31 @@ export const ko: TranslationResources = {
           notify: "업데이트를 확인하지만 선택할 때만 다운로드합니다",
           off: "자동으로 확인하지 않습니다. 확인 버튼을 누를 때만 확인합니다",
         },
+        autoRestartWhenIdle: {
+          label: "유휴 시 자동 재시작 업데이트",
+          description:
+            "실행 중인 에이전트가 없고 시스템이 유휴 상태일 때 다운로드된 업데이트를 자동으로 설치합니다",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "즉시 UI 업데이트",
+        enabledDescription:
+          "전체 앱을 다시 설치하지 않고 호환되는 UI 전용 업데이트를 백그라운드에서 다운로드합니다",
+        autoApplyLabel: "유휴 시 UI 업데이트 자동 적용",
+        autoApplyDescription:
+          "잠시 유휴 상태가 되면 실행 중인 에이전트를 중단하지 않고 창을 자동으로 새로고침합니다",
+        statusLabel: "UI 번들",
+        usingBundled: "기본 내장 데스크톱 UI 사용 중",
+        runningBundle: "활성 UI 업데이트: {{id}}",
+        readyToReload: "새로고침 준비됨: {{id}}",
+        checking: "UI 업데이트 확인 중...",
+        downloading: "UI 업데이트 다운로드 중...",
+        checkAction: "UI 확인",
+        checkingAction: "확인 중...",
+        reloadAction: "UI 새로고침",
+        reloadingAction: "새로고침 중...",
+        revertAction: "기본으로 되돌리기",
+        revertingAction: "되돌리는 중...",
       },
       updates: {
         label: "앱 업데이트",

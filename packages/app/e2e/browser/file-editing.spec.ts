@@ -1202,7 +1202,10 @@ window.addEventListener('contextmenu', modifiedClick);
     expect(blockedRequests).toEqual([]);
   });
 
-  test("isolates HTML plans from the app origin and storage", async ({ page, withWorkspace }) => {
+  test("isolates HTML plans from the app origin and storage while providing ephemeral storage", async ({
+    page,
+    withWorkspace,
+  }) => {
     test.setTimeout(90_000);
     const workspace = await withWorkspace({ prefix: "file-editing-html-origin-" });
     await writeFile(
@@ -1215,19 +1218,114 @@ window.addEventListener('contextmenu', modifiedClick);
     catch (error) { document.getElementById(id).textContent = label + " blocked"; }
   }
   report("parent", "Parent DOM", function () { return parent.document.body; });
-  report("storage", "Storage", function () { return localStorage.length; });
   report("cookie", "Cookies", function () { return document.cookie; });
+  try {
+    var hostSecret = localStorage.getItem("paseo-host-secret");
+    localStorage.setItem("preview-local-key", "ok");
+    document.getElementById("storage").textContent =
+      hostSecret === null && localStorage.getItem("preview-local-key") === "ok"
+        ? "Storage isolated"
+        : "Storage leaked";
+  } catch (error) {
+    document.getElementById("storage").textContent = "Storage threw";
+  }
 </script>
 </body></html>`,
       "utf8",
     );
     await workspace.navigateTo();
+    await page.evaluate(() => {
+      window.localStorage.setItem("paseo-host-secret", "do-not-leak");
+      window.localStorage.removeItem("preview-local-key");
+    });
     await openWorkspaceFile(page, "origin.html");
 
     const preview = htmlPreview(page);
     await expect(preview.document.getByText("Parent DOM blocked", { exact: true })).toBeVisible();
-    await expect(preview.document.getByText("Storage blocked", { exact: true })).toBeVisible();
+    await expect(preview.document.getByText("Storage isolated", { exact: true })).toBeVisible();
     await expect(preview.document.getByText("Cookies blocked", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.localStorage.getItem("preview-local-key"))).toBeNull();
+  });
+
+  test("renders multi-file HTML prototypes with local CSS, deferred JS, ES modules, fetch, and linked pages", async ({
+    page,
+    withWorkspace,
+  }) => {
+    test.setTimeout(90_000);
+    const workspace = await withWorkspace({ prefix: "file-editing-html-prototype-" });
+    await mkdir(path.join(workspace.repoPath, "preview"), { recursive: true });
+    await mkdir(path.join(workspace.repoPath, "sub"), { recursive: true });
+    await writeFile(
+      path.join(workspace.repoPath, "styles.css"),
+      "h1 { color: rgb(12, 74, 110); }",
+      "utf8",
+    );
+    await writeFile(
+      path.join(workspace.repoPath, "deferred.js"),
+      `document.getElementById("deferred-slot").textContent = "Deferred ran";`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(workspace.repoPath, "preview", "helper.js"),
+      `export const greeting = "Module ran";`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(workspace.repoPath, "preview", "app.js"),
+      `import { greeting } from "./helper.js";
+document.getElementById("module-slot").textContent = greeting;
+fetch("./data.json")
+  .then((res) => res.json())
+  .then((payload) => {
+    document.getElementById("fetch-slot").textContent = payload.label;
+  });`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(workspace.repoPath, "data.json"),
+      JSON.stringify({ label: "Local fetch ok" }),
+      "utf8",
+    );
+    await writeFile(
+      path.join(workspace.repoPath, "sub", "detail.html"),
+      `<!doctype html><html><body><h1>Detail prototype</h1></body></html>`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(workspace.repoPath, "index.html"),
+      `<!doctype html><html><head>
+<link rel="stylesheet" href="styles.css">
+<script src="deferred.js" defer></script>
+</head><body>
+<h1>Prototype Hub</h1>
+<p id="deferred-slot">pending</p>
+<p id="module-slot">pending</p>
+<p id="fetch-slot">pending</p>
+<a href="sub/detail.html">Open detail</a>
+<script type="module" src="preview/app.js"></script>
+</body></html>`,
+      "utf8",
+    );
+
+    await workspace.navigateTo();
+    await openWorkspaceFile(page, "index.html");
+
+    const preview = htmlPreview(page);
+    await expect(preview.document.getByRole("heading", { name: "Prototype Hub" })).toBeVisible();
+    await expect(preview.document.getByRole("heading", { name: "Prototype Hub" })).toHaveCSS(
+      "color",
+      "rgb(12, 74, 110)",
+    );
+    await expect(preview.document.getByText("Deferred ran", { exact: true })).toBeVisible();
+    await expect(preview.document.getByText("Module ran", { exact: true })).toBeVisible();
+    await expect(preview.document.getByText("Local fetch ok", { exact: true })).toBeVisible();
+
+    await preview.document.getByRole("link", { name: "Open detail" }).click();
+    await expect(preview.document.getByRole("heading", { name: "Detail prototype" })).toBeVisible();
+    await expect(page.getByTestId("html-preview-subpage-bar")).toBeVisible();
+
+    await page.getByTestId("html-preview-back").click();
+    await expect(preview.document.getByRole("heading", { name: "Prototype Hub" })).toBeVisible();
   });
 
   test("persists Vim keybindings and reports Vim mode with cursor position", async ({

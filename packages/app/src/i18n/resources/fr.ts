@@ -1796,6 +1796,14 @@ export const fr: TranslationResources = {
         restartWarning:
           "La mise à jour de l’application arrêtera les agents en cours et fermera les sessions de terminal.",
       },
+      rendererOta: {
+        calloutTitle: "Mise à jour de l’interface prête",
+        calloutDescription: "Le bundle d’interface {{id}} est téléchargé et prêt.",
+        calloutNoInterrupt:
+          "Recharger la fenêtre applique la mise à jour sans interrompre les agents en cours.",
+        reloadAction: "Recharger l’interface",
+        reloadingAction: "Rechargement...",
+      },
     },
     settings: {
       loadFailed: "Impossible de charger les paramètres de l’application de bureau.",
@@ -2409,6 +2417,10 @@ export const fr: TranslationResources = {
       failedToLoad: "Impossible de charger le fichier",
       notFound: "Fichier introuvable",
       failedToLoadPreview: "Impossible de charger l’aperçu du fichier",
+      htmlPreview: {
+        returnToFile: "Retour au fichier",
+        resourceLoadFailed: "Impossible de charger {{source}}",
+      },
       editor: {
         preview: "Aperçu",
         source: "Source",
@@ -3037,6 +3049,31 @@ export const fr: TranslationResources = {
           notify: "Vérifier les mises à jour, mais ne télécharger que lorsque vous choisissez",
           off: "Ne jamais vérifier automatiquement. Vérifier uniquement sur clic sur Vérifier",
         },
+        autoRestartWhenIdle: {
+          label: "Redémarrage automatique en cas d’inactivité",
+          description:
+            "Installe et redémarre automatiquement les mises à jour téléchargées lorsqu’aucun agent n’est actif et que le système est inactif",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "Mises à jour instantanées de l’interface",
+        enabledDescription:
+          "Télécharge en arrière-plan les mises à jour d’interface compatibles sans réinstaller toute l’application",
+        autoApplyLabel: "Appliquer automatiquement en cas d’inactivité",
+        autoApplyDescription:
+          "Recharge la fenêtre automatiquement après une courte inactivité sans interrompre les agents en cours",
+        statusLabel: "Bundle d’interface",
+        usingBundled: "Interface intégrée utilisée",
+        runningBundle: "Mise à jour d’interface active : {{id}}",
+        readyToReload: "Prête à recharger : {{id}}",
+        checking: "Recherche de mises à jour d’interface...",
+        downloading: "Téléchargement de la mise à jour d’interface...",
+        checkAction: "Vérifier l’UI",
+        checkingAction: "Vérification...",
+        reloadAction: "Recharger l’UI",
+        reloadingAction: "Rechargement...",
+        revertAction: "Rétablir",
+        revertingAction: "Rétablissement...",
       },
       updates: {
         label: "Mises à jour de l’application",

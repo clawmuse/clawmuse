@@ -1,7 +1,7 @@
 import { memo, useMemo, useCallback, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Check, CircleAlert } from "lucide-react-native";
+import { Check, CircleAlert } from "@/components/icons/app-icons";
 import { bySizing } from "@/components/ui/control-geometry";
 import { useReducedMotion } from "react-native-reanimated";
 import {
@@ -159,53 +159,39 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   // where the two meet — the meta line is handed finished definitions.
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
   const showProjectLeading = Boolean(leadingProjectName) && showProjectIcon;
-
-  let leadingVisual: ReactNode;
-  if (isSelectionMode) {
-    leadingVisual = (
-      <WorkspaceSelectionCheckbox checked={isBulkSelected} workspaceKey={workspace.workspaceKey} />
-    );
-  } else if (showProjectLeading) {
-    leadingVisual = (
-      <ProjectStatusIndicator
-        twoLine
-        iconDataUri={leadingProjectIconDataUri}
-        displayName={leadingProjectName ?? ""}
-        projectViewKey={workspace.projectViewKey}
-        statusBucket={workspace.statusBucket}
-        backdrop={backdrop}
-        loading={isLoading}
-        testID={`sidebar-row-project-icon-${workspace.workspaceKey}`}
-      />
-    );
-  } else {
-    leadingVisual = (
-      <WorkspaceStatusIndicator
-        bucket={workspace.statusBucket}
-        loading={isLoading}
-        reserveIdleSpace={reserveIdleStatusIndicatorSpace}
-      />
-    );
-  }
-  const showShortcut = [!isSelectionMode, showShortcutBadge, shortcutNumber !== null].every(
-    Boolean,
-  );
+  const useProjectLeading = showProjectLeading && !isSelectionMode;
+  const showEdgeRail = !showProjectLeading && !isLoading && !isSelectionMode;
+  const showShortcut = !isSelectionMode && Boolean(showShortcutBadge) && shortcutNumber !== null;
 
   return (
     <View style={styles.workspaceRowContent}>
       <View style={styles.workspaceRowMain}>
         <View
           style={styles.workspaceContentColumn}
-          testID={"sidebar-workspace-text-" + workspace.workspaceKey}
+          testID={`sidebar-workspace-text-${workspace.workspaceKey}`}
         >
-          {workspace.statusBucket !== "done" && !isSelectionMode ? (
+          {/* Left-edge status rail: runs the full height of the row's two lines, so the indented
+              child reads as one continuous rail rather than a dot that stops at the title. Only
+              the status-rail leading gets it — a project icon is already a colored block. */}
+          {showEdgeRail ? (
             <View
-              style={[styles.workspaceEdgeRail, getStatusRailStyle(workspace.statusBucket)]}
               pointerEvents="none"
+              style={[styles.workspaceEdgeRail, getStatusRailStyle(workspace.statusBucket)]}
+              testID={`sidebar-workspace-edge-rail-${workspace.workspaceKey}`}
             />
           ) : null}
           <View style={styles.workspaceTitleRow}>
-            {leadingVisual}
+            <SidebarWorkspaceLeadingVisual
+              workspace={workspace}
+              leadingProjectName={leadingProjectName}
+              leadingProjectIconDataUri={leadingProjectIconDataUri}
+              showProjectLeading={showProjectLeading}
+              backdrop={backdrop}
+              isLoading={isLoading}
+              isSelectionMode={isSelectionMode}
+              isBulkSelected={isBulkSelected}
+              reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
+            />
             {titleEditor ? (
               <View style={styles.workspaceTitleEditorSlot}>{titleEditor}</View>
             ) : (
@@ -218,7 +204,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
             )}
             <View style={sidebarWorkspaceRowStyles.rowRight}>{children}</View>
           </View>
-          <View style={showProjectLeading ? styles.metaIndentProject : styles.metaIndentStatus}>
+          <View style={useProjectLeading ? styles.metaIndentProject : styles.metaIndentStatus}>
             <WorkspaceMetaRow
               backdrop={backdrop}
               currentBranch={workspace.currentBranch}
@@ -232,7 +218,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
           </View>
         </View>
       </View>
-      {showShortcut && shortcutNumber !== null ? (
+      {showShortcut ? (
         <View style={styles.shortcutBadgeOverlay} pointerEvents="none">
           <SidebarWorkspaceShortcutBadge number={shortcutNumber} />
         </View>
@@ -240,6 +226,55 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
     </View>
   );
 });
+
+function SidebarWorkspaceLeadingVisual({
+  workspace,
+  leadingProjectName,
+  leadingProjectIconDataUri,
+  showProjectLeading,
+  backdrop,
+  isLoading,
+  isSelectionMode,
+  isBulkSelected,
+  reserveIdleStatusIndicatorSpace,
+}: {
+  workspace: SidebarWorkspaceEntry;
+  leadingProjectName: string | null;
+  leadingProjectIconDataUri: string | null;
+  showProjectLeading: boolean;
+  backdrop: SidebarSurfaceBackdrop;
+  isLoading: boolean;
+  isSelectionMode: boolean;
+  isBulkSelected: boolean;
+  reserveIdleStatusIndicatorSpace: boolean;
+}) {
+  if (isSelectionMode) {
+    return (
+      <WorkspaceSelectionCheckbox checked={isBulkSelected} workspaceKey={workspace.workspaceKey} />
+    );
+  }
+  if (showProjectLeading) {
+    return (
+      <ProjectStatusIndicator
+        twoLine
+        iconDataUri={leadingProjectIconDataUri}
+        displayName={leadingProjectName ?? ""}
+        projectViewKey={workspace.projectViewKey}
+        statusBucket={workspace.statusBucket}
+        backdrop={backdrop}
+        loading={isLoading}
+        testID={`sidebar-row-project-icon-${workspace.workspaceKey}`}
+      />
+    );
+  }
+  return (
+    <WorkspaceStatusIndicator
+      bucket={workspace.statusBucket}
+      loading={isLoading}
+      reserveIdleSpace={reserveIdleStatusIndicatorSpace}
+    />
+  );
+}
 
 function WorkspaceSelectionCheckbox({
   checked,
@@ -249,8 +284,14 @@ function WorkspaceSelectionCheckbox({
   workspaceKey: string;
 }) {
   return (
-    <View style={styles.workspaceStatusDot} testID={`sidebar-workspace-checkbox-${workspaceKey}`}>
-      <View style={checked ? styles.selectionCheckboxChecked : styles.selectionCheckbox}>
+    <View
+      style={styles.workspaceSelectionSlot}
+      testID={`sidebar-workspace-checkbox-${workspaceKey}`}
+    >
+      <View
+        style={checked ? styles.selectionCheckboxChecked : styles.selectionCheckbox}
+        testID={`sidebar-workspace-checkbox-box-${workspaceKey}`}
+      >
         {checked ? <ThemedCheck size={11} strokeWidth={2.5} uniProps={checkedIconMapping} /> : null}
       </View>
     </View>
@@ -626,6 +667,17 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",
+    // Clear the 3px edge rail (plus a breath) painted at the column's left edge, so the
+    // centered glyph doesn't sit on top of it.
+    paddingLeft: 5,
+  },
+  workspaceSelectionSlot: {
+    position: "relative",
+    width: densityIconBox("md"),
+    height: Math.round(theme.fontSize.content * 1.6),
+    flexShrink: 0,
+    alignItems: "center",
+    justifyContent: "center",
   },
   selectionCheckbox: {
     width: bySizing({ touch: 18, pointer: 15 }),
@@ -645,9 +697,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.accent,
     alignItems: "center",
     justifyContent: "center",
-    // Clear the 3px edge rail (plus a breath) painted at the column's left edge, so the
-    // centered glyph doesn't sit on top of it.
-    paddingLeft: 5,
   },
   standaloneStatusDot: {
     width: STATUS_INDICATOR_FILLED_DOT_SIZE,

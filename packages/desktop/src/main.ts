@@ -111,6 +111,10 @@ import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.
 import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
 import { installAppUpdateOnQuit, startAppUpdatePacing } from "./features/auto-updater.js";
 import {
+  getActiveRendererDistDir,
+  prepareRendererOtaOnStartup,
+} from "./features/renderer-ota/index.js";
+import {
   buildAgentDeepLinkRoute,
   parseAgentDeepLink,
   type AgentDeepLinkTarget,
@@ -586,14 +590,6 @@ function getBrowserKeyboardPreloadPath(): string {
   return path.join(__dirname, "features", "browser-keyboard", "guest-preload.js");
 }
 
-function getAppDistDir(): string {
-  if (app.isPackaged) {
-    return path.join(process.resourcesPath, "app-dist");
-  }
-
-  return path.resolve(__dirname, "../../app/dist");
-}
-
 function getWindowIconCandidates(): string[] {
   if (app.isPackaged) {
     if (process.platform === "win32") {
@@ -953,9 +949,10 @@ async function bootstrap(): Promise<void> {
 
   await app.whenReady();
   void startAppUpdatePacing();
+  await prepareRendererOtaOnStartup();
 
-  const appDistDir = getAppDistDir();
   protocol.handle(APP_SCHEME, (request) => {
+    const appDistDir = getActiveRendererDistDir();
     const { pathname, search, hash } = new URL(request.url);
     const decodedPath = decodeURIComponent(pathname);
 

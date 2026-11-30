@@ -81,7 +81,7 @@ describe("desktop-settings", () => {
 
     expect(settings).toEqual({
       releaseChannel: "stable",
-      updates: { mode: "automatic" },
+      updates: { ...DEFAULT_DESKTOP_SETTINGS.updates },
       notifications: { ...DEFAULT_DESKTOP_SETTINGS.notifications },
       daemon: {
         manageBuiltInDaemon: true,
@@ -105,7 +105,7 @@ describe("desktop-settings", () => {
 
     expect(next).toEqual({
       releaseChannel: "beta",
-      updates: { mode: "notify" },
+      updates: { ...DEFAULT_DESKTOP_SETTINGS.updates, mode: "notify" },
       notifications: { ...DEFAULT_DESKTOP_SETTINGS.notifications },
       daemon: {
         manageBuiltInDaemon: true,
@@ -332,7 +332,7 @@ describe("desktop-settings", () => {
 
     expect(migrated).toEqual({
       releaseChannel: "beta",
-      updates: { mode: "automatic" },
+      updates: { ...DEFAULT_DESKTOP_SETTINGS.updates },
       notifications: { ...DEFAULT_DESKTOP_SETTINGS.notifications },
       daemon: {
         manageBuiltInDaemon: false,
@@ -378,7 +378,7 @@ describe("desktop-settings", () => {
     expect(persisted.settings.releaseChannel).toBe("beta");
     expect(next).toEqual({
       releaseChannel: "beta",
-      updates: { mode: "automatic" },
+      updates: { ...DEFAULT_DESKTOP_SETTINGS.updates },
       notifications: { ...DEFAULT_DESKTOP_SETTINGS.notifications, playSound: false },
       daemon: { manageBuiltInDaemon: true, keepRunningAfterQuit: false },
     });
@@ -451,5 +451,26 @@ describe("desktop-settings", () => {
 
     expect(persisted.settings.releaseChannel).toBe("stable");
     expect(persisted.settings.tray).toEqual({ enabled: true });
+  });
+
+  it("persists idle auto-restart and renderer OTA toggles across restarts", async () => {
+    const userDataPath = await createTempUserDataDir();
+    directories.add(userDataPath);
+
+    await createDesktopSettingsStore({ userDataPath }).patch({
+      updates: {
+        autoRestartWhenIdle: true,
+        rendererOtaEnabled: false,
+        rendererOtaAutoApply: true,
+      },
+    });
+
+    const reloaded = await createDesktopSettingsStore({ userDataPath }).get();
+    expect(reloaded.updates).toEqual({
+      mode: "automatic",
+      autoRestartWhenIdle: true,
+      rendererOtaEnabled: false,
+      rendererOtaAutoApply: true,
+    });
   });
 });

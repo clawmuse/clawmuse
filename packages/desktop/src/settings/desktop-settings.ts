@@ -12,6 +12,9 @@ export interface DesktopSettings {
   releaseChannel: AppReleaseChannel;
   updates: {
     mode: DesktopUpdateMode;
+    autoRestartWhenIdle: boolean;
+    rendererOtaEnabled: boolean;
+    rendererOtaAutoApply: boolean;
   };
   notifications: {
     enabled: boolean;
@@ -47,6 +50,9 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   releaseChannel: "stable",
   updates: {
     mode: "automatic",
+    autoRestartWhenIdle: false,
+    rendererOtaEnabled: true,
+    rendererOtaAutoApply: false,
   },
   notifications: {
     enabled: true,
@@ -73,6 +79,9 @@ const UpdateModeSchema = z.enum(["automatic", "notify", "off"]);
 const UpdatesSchema = z
   .looseObject({
     mode: UpdateModeSchema.catch(DEFAULT_DESKTOP_SETTINGS.updates.mode),
+    autoRestartWhenIdle: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.updates.autoRestartWhenIdle),
+    rendererOtaEnabled: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.updates.rendererOtaEnabled),
+    rendererOtaAutoApply: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.updates.rendererOtaAutoApply),
   })
   .catch(() => ({ ...DEFAULT_DESKTOP_SETTINGS.updates }));
 
@@ -174,7 +183,12 @@ function buildDefaultDocument(): PersistedDesktopSettingsDocument {
 function toDesktopSettings(stored: StoredDesktopSettings): DesktopSettings {
   return {
     releaseChannel: stored.releaseChannel,
-    updates: { mode: stored.updates.mode },
+    updates: {
+      mode: stored.updates.mode,
+      autoRestartWhenIdle: stored.updates.autoRestartWhenIdle,
+      rendererOtaEnabled: stored.updates.rendererOtaEnabled,
+      rendererOtaAutoApply: stored.updates.rendererOtaAutoApply,
+    },
     notifications: {
       enabled: stored.notifications.enabled,
       playSound: stored.notifications.playSound,
@@ -217,9 +231,25 @@ function coerceDesktopSettingsPatch(input: unknown): DesktopSettingsPatch {
   }
 
   if (isRecord(input.updates)) {
+    const updatesPatch: Partial<DesktopSettings["updates"]> = {};
     const mode = coerceUpdateMode(input.updates.mode);
     if (mode) {
-      patch.updates = { mode };
+      updatesPatch.mode = mode;
+    }
+    const autoRestartWhenIdle = coerceBoolean(input.updates.autoRestartWhenIdle);
+    if (autoRestartWhenIdle !== null) {
+      updatesPatch.autoRestartWhenIdle = autoRestartWhenIdle;
+    }
+    const rendererOtaEnabled = coerceBoolean(input.updates.rendererOtaEnabled);
+    if (rendererOtaEnabled !== null) {
+      updatesPatch.rendererOtaEnabled = rendererOtaEnabled;
+    }
+    const rendererOtaAutoApply = coerceBoolean(input.updates.rendererOtaAutoApply);
+    if (rendererOtaAutoApply !== null) {
+      updatesPatch.rendererOtaAutoApply = rendererOtaAutoApply;
+    }
+    if (Object.keys(updatesPatch).length > 0) {
+      patch.updates = updatesPatch;
     }
   }
 

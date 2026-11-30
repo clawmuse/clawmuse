@@ -53,6 +53,8 @@ import {
 import { Layers, Laptop } from "lucide-react-native";
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
 import { ComboboxTrigger } from "@/components/ui/combobox-trigger";
+import { Switch } from "@/components/ui/switch";
+import { useDesktopRendererOta } from "@/desktop/updates/use-desktop-renderer-ota";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
 import { HostPicker as SharedHostPicker } from "@/components/hosts/host-picker";
 import { HostStatusDot } from "@/components/host-status-dot";
@@ -627,6 +629,12 @@ function DesktopAppUpdateRow() {
     },
     [updateDesktopSettings],
   );
+  const handleAutoRestartWhenIdleChange = useCallback(
+    (autoRestartWhenIdle: boolean) => {
+      void updateDesktopSettings({ updates: { autoRestartWhenIdle } });
+    },
+    [updateDesktopSettings],
+  );
   const updateModeOptions = useMemo(
     () => [
       { value: "automatic" as const, label: t("settings.about.autoUpdate.options.automatic") },
@@ -699,6 +707,22 @@ function DesktopAppUpdateRow() {
       </View>
       <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
         <View style={settingsStyles.rowContent}>
+          <Text style={settingsStyles.rowTitle}>
+            {t("settings.about.autoUpdate.autoRestartWhenIdle.label")}
+          </Text>
+          <Text style={settingsStyles.rowHint}>
+            {t("settings.about.autoUpdate.autoRestartWhenIdle.description")}
+          </Text>
+        </View>
+        <Switch
+          value={desktopSettings.updates.autoRestartWhenIdle}
+          onValueChange={handleAutoRestartWhenIdleChange}
+          disabled={updateMode !== "automatic"}
+          testID="settings-about-auto-restart-idle"
+        />
+      </View>
+      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
+        <View style={settingsStyles.rowContent}>
           <Text style={settingsStyles.rowTitle}>{t("settings.about.updates.label")}</Text>
           <Text style={settingsStyles.rowHint}>{statusText}</Text>
           {readyUpdateVersion ? (
@@ -732,6 +756,135 @@ function DesktopAppUpdateRow() {
               latestVersion: actionableVersion,
             })}
           </Button>
+        </View>
+      </View>
+      <DesktopRendererOtaRows />
+    </>
+  );
+}
+
+function resolveRendererOtaStatusSummary(
+  t: TFunction,
+  status: ReturnType<typeof useDesktopRendererOta>["status"],
+): string {
+  if (status.downloading) {
+    return t("settings.about.rendererOta.downloading");
+  }
+  if (status.checking) {
+    return t("settings.about.rendererOta.checking");
+  }
+  if (status.pendingId) {
+    return t("settings.about.rendererOta.readyToReload", { id: status.pendingId });
+  }
+  if (status.activeId) {
+    return t("settings.about.rendererOta.runningBundle", { id: status.activeId });
+  }
+  return t("settings.about.rendererOta.usingBundled");
+}
+
+function DesktopRendererOtaRows() {
+  const { t } = useTranslation();
+  const { settings: desktopSettings, updateSettings: updateDesktopSettings } = useDesktopSettings();
+  const { status, isApplying, isRollingBack, checkForUpdate, applyUpdate, rollbackUpdate } =
+    useDesktopRendererOta();
+
+  const handleEnabledChange = useCallback(
+    (rendererOtaEnabled: boolean) => {
+      void updateDesktopSettings({ updates: { rendererOtaEnabled } });
+    },
+    [updateDesktopSettings],
+  );
+  const handleAutoApplyChange = useCallback(
+    (rendererOtaAutoApply: boolean) => {
+      void updateDesktopSettings({ updates: { rendererOtaAutoApply } });
+    },
+    [updateDesktopSettings],
+  );
+  const handleCheck = useCallback(() => {
+    void checkForUpdate({ intent: "manual" });
+  }, [checkForUpdate]);
+  const handleApply = useCallback(() => {
+    void applyUpdate();
+  }, [applyUpdate]);
+  const handleRollback = useCallback(() => {
+    void rollbackUpdate();
+  }, [rollbackUpdate]);
+
+  if (!status.supported) {
+    return null;
+  }
+
+  const updateMode = desktopSettings.updates.mode;
+  const otaEnabled = desktopSettings.updates.rendererOtaEnabled;
+  const otaAutoApply = desktopSettings.updates.rendererOtaAutoApply;
+  const busy = status.checking || status.downloading || isApplying || isRollingBack;
+  const statusSummary = resolveRendererOtaStatusSummary(t, status);
+
+  return (
+    <>
+      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
+        <View style={settingsStyles.rowContent}>
+          <Text style={settingsStyles.rowTitle}>
+            {t("settings.about.rendererOta.enabledLabel")}
+          </Text>
+          <Text style={settingsStyles.rowHint}>
+            {t("settings.about.rendererOta.enabledDescription")}
+          </Text>
+        </View>
+        <Switch
+          value={otaEnabled}
+          onValueChange={handleEnabledChange}
+          disabled={updateMode === "off"}
+          testID="settings-about-renderer-ota-enabled"
+        />
+      </View>
+      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
+        <View style={settingsStyles.rowContent}>
+          <Text style={settingsStyles.rowTitle}>
+            {t("settings.about.rendererOta.autoApplyLabel")}
+          </Text>
+          <Text style={settingsStyles.rowHint}>
+            {t("settings.about.rendererOta.autoApplyDescription")}
+          </Text>
+        </View>
+        <Switch
+          value={otaAutoApply}
+          onValueChange={handleAutoApplyChange}
+          disabled={updateMode === "off" || !otaEnabled}
+          testID="settings-about-renderer-ota-auto-apply"
+        />
+      </View>
+      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
+        <View style={settingsStyles.rowContent}>
+          <Text style={settingsStyles.rowTitle}>{t("settings.about.rendererOta.statusLabel")}</Text>
+          <Text style={settingsStyles.rowHint}>{statusSummary}</Text>
+          {status.pendingNotes ? (
+            <Text style={settingsStyles.rowHint}>{status.pendingNotes}</Text>
+          ) : null}
+          {status.errorMessage ? (
+            <Text style={styles.aboutErrorText}>{status.errorMessage}</Text>
+          ) : null}
+        </View>
+        <View style={styles.aboutUpdateActions}>
+          <Button variant="outline" onPress={handleCheck} disabled={busy}>
+            {status.checking
+              ? t("settings.about.rendererOta.checkingAction")
+              : t("settings.about.rendererOta.checkAction")}
+          </Button>
+          {status.pendingId ? (
+            <Button variant="default" onPress={handleApply} disabled={busy}>
+              {isApplying
+                ? t("settings.about.rendererOta.reloadingAction")
+                : t("settings.about.rendererOta.reloadAction")}
+            </Button>
+          ) : null}
+          {status.activeId ? (
+            <Button variant="outline" onPress={handleRollback} disabled={busy}>
+              {isRollingBack
+                ? t("settings.about.rendererOta.revertingAction")
+                : t("settings.about.rendererOta.revertAction")}
+            </Button>
+          ) : null}
         </View>
       </View>
     </>

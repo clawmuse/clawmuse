@@ -30,6 +30,7 @@ export const optionalBundledPlugins = [
   "conversation-translation",
   "capacity-retry",
   "device-preview",
+  "product-evolution",
 ] as const;
 
 export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.url): string {

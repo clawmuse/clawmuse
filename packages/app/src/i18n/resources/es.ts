@@ -1802,6 +1802,14 @@ export const es: TranslationResources = {
         restartWarning:
           "La actualización de la aplicación dejará de ejecutar agentes y cerrará sesiones de terminal.",
       },
+      rendererOta: {
+        calloutTitle: "Actualización de interfaz lista",
+        calloutDescription: "El paquete de interfaz {{id}} está descargado y listo.",
+        calloutNoInterrupt:
+          "Recargar la ventana aplica la actualización sin detener los agentes en ejecución.",
+        reloadAction: "Recargar interfaz",
+        reloadingAction: "Recargando...",
+      },
     },
     settings: {
       loadFailed: "No se puede cargar la configuración del escritorio.",
@@ -2411,6 +2419,10 @@ export const es: TranslationResources = {
       failedToLoad: "No se pudo cargar el archivo",
       notFound: "No se encontró el archivo",
       failedToLoadPreview: "No se pudo cargar la vista previa del archivo",
+      htmlPreview: {
+        returnToFile: "Volver al archivo",
+        resourceLoadFailed: "No se pudo cargar {{source}}",
+      },
       editor: {
         preview: "Vista previa",
         source: "Código fuente",
@@ -3035,6 +3047,31 @@ export const es: TranslationResources = {
           notify: "Buscar actualizaciones, pero descargar solo cuando lo elijas",
           off: "No buscar automáticamente. Solo buscar al hacer clic en Comprobar",
         },
+        autoRestartWhenIdle: {
+          label: "Reiniciar automáticamente al estar inactivo",
+          description:
+            "Instala y reinicia automáticamente las actualizaciones descargadas cuando no haya agentes activos y el sistema esté inactivo",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "Actualizaciones instantáneas de interfaz",
+        enabledDescription:
+          "Descarga en segundo plano actualizaciones compatibles de interfaz sin reinstalar la aplicación completa",
+        autoApplyLabel: "Aplicar actualizaciones de interfaz al estar inactivo",
+        autoApplyDescription:
+          "Recarga la ventana automáticamente tras una breve inactividad sin interrumpir agentes en ejecución",
+        statusLabel: "Paquete de interfaz",
+        usingBundled: "Usando interfaz integrada",
+        runningBundle: "Actualización de interfaz activa: {{id}}",
+        readyToReload: "Lista para recargar: {{id}}",
+        checking: "Buscando actualizaciones de interfaz...",
+        downloading: "Descargando actualización de interfaz...",
+        checkAction: "Comprobar UI",
+        checkingAction: "Comprobando...",
+        reloadAction: "Recargar UI",
+        reloadingAction: "Recargando...",
+        revertAction: "Revertir",
+        revertingAction: "Revirtiendo...",
       },
       updates: {
         label: "Actualizaciones de aplicaciones",

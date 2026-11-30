@@ -1776,6 +1776,14 @@ export const ja: TranslationResources = {
         restartWarning:
           "アプリを更新すると、実行中のエージェントが停止しターミナルセッションが閉じられます。",
       },
+      rendererOta: {
+        calloutTitle: "UIアップデート準備完了",
+        calloutDescription: "UIバンドル {{id}} をダウンロードしました。",
+        calloutNoInterrupt:
+          "ウィンドウを再読み込みするだけで適用され、実行中のエージェントは停止しません。",
+        reloadAction: "UIを再読み込み",
+        reloadingAction: "再読み込み中...",
+      },
     },
     settings: {
       loadFailed: "デスクトップ設定を読み込めません。",
@@ -2377,6 +2385,10 @@ export const ja: TranslationResources = {
       failedToLoad: "ファイルの読み込みに失敗しました",
       notFound: "ファイルが見つかりません",
       failedToLoadPreview: "ファイルプレビューの読み込みに失敗しました",
+      htmlPreview: {
+        returnToFile: "元のファイルへ戻る",
+        resourceLoadFailed: "{{source}} を読み込めませんでした",
+      },
       editor: {
         preview: "プレビュー",
         source: "ソース",
@@ -2994,6 +3006,31 @@ export const ja: TranslationResources = {
           notify: "更新を確認しますが、選択したときだけダウンロードします",
           off: "自動で更新を確認しません。「確認」をクリックしたときだけ確認します",
         },
+        autoRestartWhenIdle: {
+          label: "アイドル時に自動再起動して更新",
+          description:
+            "実行中のエージェントがなくシステムがアイドル状態になると、ダウンロード済みの更新を自動適用します",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "UIホットアップデート",
+        enabledDescription:
+          "アプリ全体を再インストールせずに、互換性のあるUI更新をバックグラウンドで取得します",
+        autoApplyLabel: "アイドル時にUI更新を自動適用",
+        autoApplyDescription:
+          "短時間のアイドル後にウィンドウを自動再読み込みします（実行中のエージェントは中断されません）",
+        statusLabel: "UIバンドル",
+        usingBundled: "内蔵デスクトップUIを使用中",
+        runningBundle: "適用中のUI更新: {{id}}",
+        readyToReload: "再読み込み待ち: {{id}}",
+        checking: "UI更新を確認中...",
+        downloading: "UI更新をダウンロード中...",
+        checkAction: "UIを確認",
+        checkingAction: "確認中...",
+        reloadAction: "UIを再読み込み",
+        reloadingAction: "再読み込み中...",
+        revertAction: "内蔵に戻す",
+        revertingAction: "復元中...",
       },
       updates: {
         label: "アプリの更新",

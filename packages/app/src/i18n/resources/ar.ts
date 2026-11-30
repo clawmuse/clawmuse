@@ -1753,6 +1753,13 @@ export const ar: TranslationResources = {
         newVersionReady: "إصدار جديد جاهز للتثبيت.",
         restartWarning: "ستؤدي ترقية التطبيق إلى إيقاف تشغيل الوكلاء وإغلاق الجلسات الطرفية.",
       },
+      rendererOta: {
+        calloutTitle: "تحديث الواجهة جاهز",
+        calloutDescription: "تم تنزيل حزمة الواجهة {{id}} وهي جاهزة للتطبيق.",
+        calloutNoInterrupt: "إعادة تحميل النافذة تطبق التحديث دون إيقاف الوكلاء قيد التشغيل.",
+        reloadAction: "إعادة تحميل الواجهة",
+        reloadingAction: "جارٍ إعادة التحميل...",
+      },
     },
     settings: {
       loadFailed: "غير قادر على تحميل إعدادات سطح المكتب.",
@@ -2349,6 +2356,10 @@ export const ar: TranslationResources = {
       failedToLoad: "فشل تحميل الملف",
       notFound: "الملف غير موجود",
       failedToLoadPreview: "فشل تحميل معاينة الملف",
+      htmlPreview: {
+        returnToFile: "العودة إلى الملف",
+        resourceLoadFailed: "تعذر تحميل {{source}}",
+      },
       editor: {
         preview: "معاينة",
         source: "المصدر",
@@ -2999,6 +3010,31 @@ export const ar: TranslationResources = {
           notify: "التحقق من التحديثات وتنزيلها فقط عند اختيارك",
           off: "عدم التحقق تلقائيًا. يتم التحقق فقط عند النقر على فحص",
         },
+        autoRestartWhenIdle: {
+          label: "إعادة التشغيل تلقائيًا عند الخمول",
+          description:
+            "تثبيت التحديثات التي تم تنزيلها وإعادة التشغيل تلقائيًا عند عدم وجود وكلاء نشطين وخمول النظام",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "تحديثات الواجهة الفورية",
+        enabledDescription:
+          "تنزيل تحديثات الواجهة المتوافقة في الخلفية دون إعادة تثبيت التطبيق بالكامل",
+        autoApplyLabel: "تطبيق تحديثات الواجهة تلقائيًا عند الخمول",
+        autoApplyDescription:
+          "إعادة تحميل النافذة تلقائيًا بعد خمول قصير دون مقاطعة الوكلاء قيد التشغيل",
+        statusLabel: "حزمة الواجهة",
+        usingBundled: "استخدام واجهة سطح المكتب المدمجة",
+        runningBundle: "تحديث الواجهة النشط: {{id}}",
+        readyToReload: "جاهز لإعادة التحميل: {{id}}",
+        checking: "جارٍ التحقق من تحديثات الواجهة...",
+        downloading: "جارٍ تنزيل تحديث الواجهة...",
+        checkAction: "فحص الواجهة",
+        checkingAction: "جارٍ الفحص...",
+        reloadAction: "إعادة تحميل الواجهة",
+        reloadingAction: "جارٍ إعادة التحميل...",
+        revertAction: "استعادة المدمجة",
+        revertingAction: "جارٍ الاستعادة...",
       },
       updates: {
         label: "تحديثات التطبيق",

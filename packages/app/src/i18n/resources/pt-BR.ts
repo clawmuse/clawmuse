@@ -1790,6 +1790,14 @@ export const ptBR: TranslationResources = {
         restartWarning:
           "Atualizar o app vai interromper agentes em execução e fechar sessões de terminal.",
       },
+      rendererOta: {
+        calloutTitle: "Atualização de interface pronta",
+        calloutDescription: "O pacote de interface {{id}} foi baixado e está pronto.",
+        calloutNoInterrupt:
+          "Recarregar a janela aplica a atualização sem interromper agentes em execução.",
+        reloadAction: "Recarregar interface",
+        reloadingAction: "Recarregando...",
+      },
     },
     settings: {
       loadFailed: "Não foi possível carregar as configurações do desktop.",
@@ -2394,6 +2402,10 @@ export const ptBR: TranslationResources = {
       failedToLoad: "Falha ao carregar arquivo",
       notFound: "Arquivo não encontrado",
       failedToLoadPreview: "Falha ao carregar prévia do arquivo",
+      htmlPreview: {
+        returnToFile: "Voltar ao arquivo",
+        resourceLoadFailed: "Não foi possível carregar {{source}}",
+      },
       editor: {
         preview: "Prévia",
         source: "Fonte",
@@ -3016,6 +3028,31 @@ export const ptBR: TranslationResources = {
           notify: "Verificar atualizações, mas baixar apenas quando você escolher",
           off: "Nunca verificar automaticamente. Verificar apenas ao clicar em Verificar",
         },
+        autoRestartWhenIdle: {
+          label: "Reiniciar automaticamente quando ocioso",
+          description:
+            "Instala e reinicia atualizações baixadas automaticamente quando nenhum agente estiver ativo e o sistema estiver ocioso",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "Atualizações instantâneas de interface",
+        enabledDescription:
+          "Baixa em segundo plano atualizações compatíveis de interface sem reinstalar o app completo",
+        autoApplyLabel: "Aplicar atualizações de interface quando ocioso",
+        autoApplyDescription:
+          "Recarrega a janela automaticamente após breve ociosidade sem interromper agentes em execução",
+        statusLabel: "Pacote de interface",
+        usingBundled: "Usando interface integrada",
+        runningBundle: "Atualização de interface ativa: {{id}}",
+        readyToReload: "Pronta para recarregar: {{id}}",
+        checking: "Verificando atualizações de interface...",
+        downloading: "Baixando atualização de interface...",
+        checkAction: "Verificar UI",
+        checkingAction: "Verificando...",
+        reloadAction: "Recarregar UI",
+        reloadingAction: "Recarregando...",
+        revertAction: "Reverter",
+        revertingAction: "Revertendo...",
       },
       updates: {
         label: "Atualizações do app",

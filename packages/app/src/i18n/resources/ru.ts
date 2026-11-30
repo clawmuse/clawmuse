@@ -1782,6 +1782,14 @@ export const ru: TranslationResources = {
         restartWarning:
           "При обновлении приложения работающие агенты будут остановлены, а сеансы терминала закрыты.",
       },
+      rendererOta: {
+        calloutTitle: "Обновление интерфейса готово",
+        calloutDescription: "Пакет интерфейса {{id}} загружен и готов к применению.",
+        calloutNoInterrupt:
+          "Перезагрузка окна применит обновление без остановки работающих агентов.",
+        reloadAction: "Обновить интерфейс",
+        reloadingAction: "Обновление...",
+      },
     },
     settings: {
       loadFailed: "Не удалось загрузить настройки настольного приложения.",
@@ -2392,6 +2400,10 @@ export const ru: TranslationResources = {
       failedToLoad: "Не удалось загрузить файл",
       notFound: "Файл не найден",
       failedToLoadPreview: "Не удалось загрузить предварительный просмотр файла.",
+      htmlPreview: {
+        returnToFile: "К файлу",
+        resourceLoadFailed: "Не удалось загрузить {{source}}",
+      },
       editor: {
         preview: "Предпросмотр",
         source: "Исходный текст",
@@ -3018,6 +3030,31 @@ export const ru: TranslationResources = {
           notify: "Проверять обновления, но загружать только по вашему выбору",
           off: "Не проверять автоматически. Проверять только по нажатию кнопки Проверить",
         },
+        autoRestartWhenIdle: {
+          label: "Автоперезапуск при простое",
+          description:
+            "Автоматически устанавливать загруженные обновления, когда нет активных агентов и система простаивает",
+        },
+      },
+      rendererOta: {
+        enabledLabel: "Мгновенные обновления интерфейса",
+        enabledDescription:
+          "Загружать совместимые обновления интерфейса в фоне без переустановки приложения",
+        autoApplyLabel: "Автоприменение при простое",
+        autoApplyDescription:
+          "Автоматически перезагружать окно после короткого простоя без остановки агентов",
+        statusLabel: "Пакет интерфейса",
+        usingBundled: "Используется встроенный интерфейс",
+        runningBundle: "Активное обновление интерфейса: {{id}}",
+        readyToReload: "Готово к перезагрузке: {{id}}",
+        checking: "Проверка обновлений интерфейса...",
+        downloading: "Загрузка обновления интерфейса...",
+        checkAction: "Проверить UI",
+        checkingAction: "Проверка...",
+        reloadAction: "Обновить UI",
+        reloadingAction: "Обновление...",
+        revertAction: "Вернуть встроенный",
+        revertingAction: "Возврат...",
       },
       updates: {
         label: "Обновления приложения",

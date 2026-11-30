@@ -1,6 +1,10 @@
 # Changelog
 
-## 1.6.2-beta.5 - 2026-11-30
+## 1.6.2-beta.6 - 2026-11-30
+
+- **Multi-file HTML previews:** Preview local HTML projects with bundled files and dependencies directly in the workspace.
+- **Product Evolution:** An optional bundled plugin adds an evolution inbox, independent reviews, product inspections, and reusable rules; configured unattended fixes can verify, merge, push, and archive their work.
+- **Desktop update controls:** Add idle-time automatic restarts and support for compatible desktop renderer OTA updates.
 
 - **Paseo upstream sync through v0.17.6:** Agents can now subscribe to pull/merge-request checks, reviews, and comments on GitHub, GitLab, Gitea, Forgejo, and Codeberg; pick an existing Git worktree when creating a workspace; multi-select and batch-archive workspaces; manage Agent Profiles from a dedicated settings page; update provider CLIs and auto-refresh model catalogs; see per-turn timing, token, cache, and cost statistics with plan quota forecasts; and connect hosts over Tailscale.
 - **AI Archive & Antigravity usage:** Archive empty workspaces in one cascade, keep archive review running in the background from a minimize button, filter by project, and see weekly Antigravity usage. Background `agy` account quota polling is removed — chat still reports token and context usage through ACP.
@@ -9,6 +13,9 @@
 
 ### Added
 
+- Add multi-file local bundling to HTML file previews.
+- Bundle the optional Product Evolution plugin, including configured unattended verification and delivery of fixes.
+- Add desktop idle auto-restart settings and compatible renderer OTA update support.
 - Sync Paseo upstream through v0.17.6, including agent subscriptions to pull/merge-request checks, reviews, and comments on GitHub, GitLab, Gitea, Forgejo, and Codeberg.
 - Add existing-Git-worktree selection when creating a workspace, Cmd/Ctrl and Shift multi-select with batch archive in the sidebar, and a unified Add Project window with directory search, cloning, and folder creation.
 - Add Agent Profiles management: a dedicated settings page, save-as-profile from the model selector, Command Center search, and arrow-key navigation.
@@ -29,6 +36,7 @@
 
 ### Fixed
 
+- Remove the extra sidebar status rail from project-icon rows and correct checkbox padding.
 - Restore manual host reconnection, usage sidebar controls, and browser notification preferences after the upstream merge.
 - Keep older history before newer live turns, and prevent stale picker measurements from moving focus.
 - Prevent Antigravity `TURN_ACTIVE` deadlocks and preserve staged autonomous turns.
