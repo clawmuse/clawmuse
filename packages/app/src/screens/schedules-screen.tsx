@@ -33,7 +33,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useVisibleHosts,
 } from "@/runtime/host-runtime";
-import { useNetworkStatus } from "@/runtime/network-status/model";
+import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
 import {
   resolveSchedule,
   type ScheduleBucket,
@@ -167,16 +167,19 @@ function SchedulesScreenContent(): ReactElement {
 
   const showLoadError = isError && loadState.status !== "loaded";
   const showHostFilter = hosts.length > 1;
-  const networkStatus = useNetworkStatus();
-  const hostIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
-  const connectionStatuses = useHostRuntimeConnectionStatuses(hostIds);
+  const targetServerIds = useMemo(() => {
+    const hostIds = hosts.map((host) => host.serverId);
+    return hostIds.includes(selectedHost) ? [selectedHost] : hostIds;
+  }, [hosts, selectedHost]);
+  const connectionStatuses = useHostRuntimeConnectionStatuses(targetServerIds);
+  const isNetworkOffline = useNetworkOfflineForHosts(connectionStatuses);
   const allHostsOffline = useMemo(() => {
-    if (hostIds.length === 0) return false;
-    return hostIds.every((serverId) => {
+    if (targetServerIds.length === 0) return false;
+    return targetServerIds.every((serverId) => {
       const status = connectionStatuses.get(serverId);
       return status === "offline" || status === "error";
     });
-  }, [connectionStatuses, hostIds]);
+  }, [connectionStatuses, targetServerIds]);
   const handleRetry = useCallback(() => {
     runtime.ensureConnectedAll({ verify: true });
     void runtime.runProbeCycleNow();
@@ -191,7 +194,7 @@ function SchedulesScreenContent(): ReactElement {
         loadState={loadState}
         hostErrors={hostErrors}
         showLoadError={showLoadError}
-        isOffline={!networkStatus.online}
+        isOffline={isNetworkOffline}
         allHostsOffline={allHostsOffline}
         statusFilter={statusFilter}
         onStatusFilterChange={setStatusFilter}

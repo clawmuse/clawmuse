@@ -7,6 +7,7 @@ import { computeNextReleaseVersion, parseReleaseVersion } from "./release-versio
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const rootPackagePath = path.join(rootDir, "package.json");
+const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function usageAndExit(code = 1) {
   process.stderr.write(
@@ -80,15 +81,34 @@ if (args.version) {
     cwd: rootDir,
     stdio: "inherit",
   });
-  execFileSync("npm", ["install", "--package-lock-only", "--ignore-scripts"], {
+  execFileSync(npmCommand, ["install", "--package-lock-only", "--ignore-scripts"], {
     cwd: rootDir,
+    shell: process.platform === "win32",
     stdio: "inherit",
   });
   process.exit(0);
 }
 
+const dirty = execFileSync("git", ["status", "--porcelain"], {
+  cwd: rootDir,
+  encoding: "utf8",
+}).trim();
+if (dirty) {
+  throw new Error("Git working directory not clean. Commit or stash changes before bumping.");
+}
+
+// Keep tagging atomic at `release:push` so `release:prep:*` can push the
+// release branch for CI verification without creating a local tag early.
 execFileSync(
-  "npm",
-  ["version", nextVersion, "--include-workspace-root", "--message", "chore(release): cut %s"],
-  { cwd: rootDir, stdio: "inherit" },
+  npmCommand,
+  ["version", nextVersion, "--include-workspace-root", "--no-git-tag-version"],
+  {
+    cwd: rootDir,
+    shell: process.platform === "win32",
+    stdio: "inherit",
+  },
 );
+execFileSync("git", ["commit", "-m", `chore(release): cut ${nextVersion}`], {
+  cwd: rootDir,
+  stdio: "inherit",
+});

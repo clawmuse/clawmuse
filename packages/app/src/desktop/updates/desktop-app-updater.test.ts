@@ -39,38 +39,6 @@ function createUpdater(
 }
 
 describe("desktop app updater — check", () => {
-  it("brands returned update errors without exposing the IPC channel", async () => {
-    const { updater, port } = createUpdater();
-    port.nextCheckResult(
-      buildFakeCheckResult({
-        errorMessage: "Error invoking remote method 'paseo:invoke': Error: Paseo update failed",
-      }),
-    );
-    await updater.checkForUpdates({ releaseChannel: "stable" });
-    expect(updater.getSnapshot().errorMessage).toBe("ClawMuse update failed");
-  });
-
-  it.each([127, 126])(
-    "explains pkexec exit %s and retains the original diagnostic",
-    async (code) => {
-      const { updater, port, reportedInstallErrors } = createUpdater();
-      const error = new Error(
-        `Error invoking remote method 'paseo:invoke': Error: Command pkexec exited with code ${code}`,
-      );
-      port.failNextInstall(error);
-      await updater.installUpdate({ releaseChannel: "stable" });
-      expect(updater.getSnapshot().errorMessage).toBe(
-        i18n.t(
-          code === 127
-            ? "desktop.updates.authorizationFailed"
-            : "desktop.updates.authorizationCancelled",
-        ),
-      );
-      expect(updater.getSnapshot().errorMessage).not.toMatch(/paseo|paseo:invoke/i);
-      expect(reportedInstallErrors[0].error).toBe(error);
-    },
-  );
-
   it("forwards manual check intent and the requested release channel to the port", async () => {
     const { updater, port } = createUpdater();
     port.nextCheckResult(buildFakeCheckResult());
@@ -160,36 +128,41 @@ describe("desktop app updater — check", () => {
     });
   });
 
-  it("exposes fresh download progress on a pending update", async () => {
-    const { updater, port } = createUpdater({ now: () => 1_000 });
+  it("reports 'available' when an update is available to download without auto-downloading", async () => {
+    const { updater, port } = createUpdater({ now: () => 42 });
     port.nextCheckResult(
       buildFakeCheckResult({
         hasUpdate: true,
         readyToInstall: false,
+        downloading: false,
         latestVersion: "1.2.3",
-        downloadProgress: { percent: 55.2, bytesPerSecond: 1_000_000, transferred: 55, total: 100 },
       }),
     );
 
-    await updater.checkForUpdates({ releaseChannel: "stable", intent: "automatic", silent: true });
+    await updater.checkForUpdates({ releaseChannel: "stable" });
 
-    expect(updater.resolveDownloadPercent({ now: 1_000 })).toBe(55.2);
+    expect(updater.getSnapshot()).toMatchObject({
+      status: "available",
+      availableUpdate: { latestVersion: "1.2.3", readyToInstall: false, downloading: false },
+      lastCheckedAt: 42,
+    });
   });
 
-  it("treats download progress as stale once the poll cadence lapses", async () => {
-    const { updater, port } = createUpdater({ now: () => 1_000 });
-    port.nextCheckResult(
-      buildFakeCheckResult({
-        hasUpdate: true,
-        readyToInstall: false,
-        latestVersion: "1.2.3",
-        downloadProgress: { percent: 55.2, bytesPerSecond: 1_000_000, transferred: 55, total: 100 },
-      }),
-    );
+  it("tracks download progress updates and clears them once install completes", async () => {
+    const { updater, port } = createUpdater();
+    port.nextInstallResult(buildFakeInstallResult({ installed: true }));
 
-    await updater.checkForUpdates({ releaseChannel: "stable", intent: "automatic", silent: true });
+    updater.setDownloadProgress({
+      version: "1.2.3",
+      percent: 42.4,
+      transferred: 42,
+      total: 100,
+      bytesPerSecond: 10,
+    });
+    expect(updater.getSnapshot().downloadProgress?.percent).toBe(42.4);
 
-    expect(updater.resolveDownloadPercent({ now: 1_000 + 60_000 })).toBeNull();
+    await updater.installUpdate({ releaseChannel: "stable" });
+    expect(updater.getSnapshot().downloadProgress).toBeNull();
   });
 
   it("reports 'up-to-date' when the check resolves with no update", async () => {
@@ -404,45 +377,53 @@ describe("desktop app updater — install", () => {
     expect(updater.getSnapshot().status).toBe("up-to-date");
   });
 
-  it("keeps an install failure visible until the user checks or retries", async () => {
+  it("moves to 'error' instead of 'up-to-date' when the install returns an errorMessage", async () => {
     const { updater, port } = createUpdater();
-    port.failNextInstall(new Error("Installation cancelled"));
-    await updater.installUpdate({ releaseChannel: "stable" });
-    port.nextCheckResult(buildFakeCheckResult({ hasUpdate: true, readyToInstall: true }));
-
-    expect(
-      await updater.checkForUpdates({
-        releaseChannel: "stable",
-        intent: "automatic",
-        silent: true,
+    port.nextInstallResult(
+      buildFakeInstallResult({
+        installed: false,
+        message: "Update failed: ECONNRESET",
+        errorMessage: "ECONNRESET",
       }),
-    ).toBeNull();
+    );
+
+    await updater.installUpdate({ releaseChannel: "stable" });
+
     expect(updater.getSnapshot()).toMatchObject({
       status: "error",
-      errorMessage: "Installation cancelled",
+      errorMessage: "ECONNRESET",
+      downloadProgress: null,
+      isInstalling: false,
     });
-    expect(port.recordedChecks).toEqual([]);
-
-    await updater.checkForUpdates({ releaseChannel: "stable" });
-    expect(updater.getSnapshot()).toMatchObject({ status: "available", errorMessage: null });
   });
 
-  it("ignores an older background check that completes after an install failure", async () => {
+  it("ignores duplicate install requests and silent checks while an install is in progress", async () => {
     const { updater, port } = createUpdater();
-    const deferred = port.deferNextCheck();
-    const checking = updater.checkForUpdates({
+    let resolveInstall!: (result: ReturnType<typeof buildFakeInstallResult>) => void;
+    port.installDesktopAppUpdate = async (input) => {
+      port.recordedInstalls.push(input);
+      return new Promise((resolve) => {
+        resolveInstall = resolve;
+      });
+    };
+
+    const firstInstall = updater.installUpdate({ releaseChannel: "stable" });
+    const secondInstall = await updater.installUpdate({ releaseChannel: "stable" });
+    const silentCheck = await updater.checkForUpdates({
       releaseChannel: "stable",
       intent: "automatic",
       silent: true,
     });
-    port.failNextInstall(new Error("Permission denied"));
-    await updater.installUpdate({ releaseChannel: "stable" });
-    deferred.resolve(buildFakeCheckResult({ hasUpdate: true, readyToInstall: true }));
-    await checking;
-    expect(updater.getSnapshot()).toMatchObject({
-      status: "error",
-      errorMessage: "Permission denied",
-    });
+
+    expect(secondInstall).toBeNull();
+    expect(silentCheck).toBeNull();
+    expect(port.recordedInstalls).toHaveLength(1);
+    expect(port.recordedChecks).toHaveLength(0);
+    expect(updater.getSnapshot().status).toBe("installing");
+
+    resolveInstall(buildFakeInstallResult({ installed: true }));
+    await firstInstall;
+    expect(updater.getSnapshot().status).toBe("installed");
   });
 
   it("reports the install error and moves to 'error' when the install throws", async () => {
@@ -496,7 +477,6 @@ describe("formatStatusText", () => {
         availableUpdate: null,
         installMessage: null,
         lastCheckedAt: 42,
-        downloadPercent: null,
         formatVersion,
         formatLastCheckedAt,
       }),
@@ -510,7 +490,6 @@ describe("formatStatusText", () => {
         availableUpdate: buildFakeCheckResult({ latestVersion: "1.2.3" }),
         installMessage: null,
         lastCheckedAt: null,
-        downloadPercent: null,
         formatVersion,
         formatLastCheckedAt,
       }),
@@ -524,53 +503,10 @@ describe("formatStatusText", () => {
         availableUpdate: buildFakeCheckResult({ latestVersion: "1.2.3" }),
         installMessage: null,
         lastCheckedAt: 42,
-        downloadPercent: null,
         formatVersion,
         formatLastCheckedAt,
       }),
     ).toBe("Update found: v1.2.3. Downloading... Last checked at time-42.");
-  });
-
-  it("shows the download percent while an update is downloading", () => {
-    expect(
-      formatStatusText({
-        status: "pending",
-        availableUpdate: buildFakeCheckResult({ latestVersion: "1.2.3" }),
-        installMessage: null,
-        lastCheckedAt: 42,
-        downloadPercent: 42.4,
-        formatVersion,
-        formatLastCheckedAt,
-      }),
-    ).toBe("Update found: v1.2.3. Downloading… 42%");
-  });
-
-  it("shows the download percent without a version", () => {
-    expect(
-      formatStatusText({
-        status: "pending",
-        availableUpdate: buildFakeCheckResult(),
-        installMessage: null,
-        lastCheckedAt: null,
-        downloadPercent: 87.6,
-        formatVersion,
-        formatLastCheckedAt,
-      }),
-    ).toBe("Downloading update… 88%");
-  });
-
-  it("shows the last-checked time on a failed check", () => {
-    expect(
-      formatStatusText({
-        status: "error",
-        availableUpdate: null,
-        installMessage: null,
-        lastCheckedAt: 42,
-        downloadPercent: null,
-        formatVersion,
-        formatLastCheckedAt,
-      }),
-    ).toBe("Failed to update app. Last checked at time-42.");
   });
 
   it("keeps manual check feedback visible when an update is available", () => {
@@ -580,7 +516,6 @@ describe("formatStatusText", () => {
         availableUpdate: buildFakeCheckResult({ latestVersion: "1.2.3" }),
         installMessage: null,
         lastCheckedAt: 42,
-        downloadPercent: null,
         formatVersion,
         formatLastCheckedAt,
       }),
@@ -594,30 +529,64 @@ describe("formatStatusText", () => {
         availableUpdate: null,
         installMessage: null,
         lastCheckedAt: null,
-        downloadPercent: null,
         formatVersion,
         formatLastCheckedAt,
       }),
     ).toBe("An app update is ready to install.");
   });
 
-  it("localizes successful installation instead of displaying the updater's English message", async () => {
-    await i18n.changeLanguage("zh-CN");
-    try {
-      expect(
-        formatStatusText({
-          status: "installed",
-          availableUpdate: null,
-          installMessage: "Update downloaded. The app will restart shortly.",
-          lastCheckedAt: null,
-          downloadPercent: null,
-          formatVersion,
-          formatLastCheckedAt,
+  it("uses the install message in the 'installed' state when present", () => {
+    expect(
+      formatStatusText({
+        status: "installed",
+        availableUpdate: null,
+        installMessage: "Restart now",
+        lastCheckedAt: null,
+        formatVersion,
+        formatLastCheckedAt,
+      }),
+    ).toBe("Restart now");
+  });
+
+  it("formats download-available and live download progress status text", () => {
+    expect(
+      formatStatusText({
+        status: "available",
+        availableUpdate: buildFakeCheckResult({
+          hasUpdate: true,
+          readyToInstall: false,
+          downloading: false,
+          latestVersion: "1.2.3",
         }),
-      ).toBe("更新已下载，应用即将重新启动。");
-    } finally {
-      await i18n.changeLanguage("en");
-    }
+        installMessage: null,
+        lastCheckedAt: 42,
+        formatVersion,
+        formatLastCheckedAt,
+      }),
+    ).toBe("Update available: v1.2.3. Last checked at time-42.");
+
+    expect(
+      formatStatusText({
+        status: "installing",
+        availableUpdate: buildFakeCheckResult({
+          hasUpdate: true,
+          readyToInstall: false,
+          downloading: false,
+          latestVersion: "1.2.3",
+        }),
+        downloadProgress: {
+          version: "1.2.3",
+          percent: 64.6,
+          transferred: 65,
+          total: 100,
+          bytesPerSecond: 10,
+        },
+        installMessage: null,
+        lastCheckedAt: null,
+        formatVersion,
+        formatLastCheckedAt,
+      }),
+    ).toBe("Downloading v1.2.3... 65%");
   });
 
   it("uses the active app language for local status wrappers", async () => {
@@ -629,7 +598,6 @@ describe("formatStatusText", () => {
           availableUpdate: null,
           installMessage: null,
           lastCheckedAt: null,
-          downloadPercent: null,
           formatVersion,
           formatLastCheckedAt,
         }),
@@ -640,7 +608,6 @@ describe("formatStatusText", () => {
           availableUpdate: buildFakeCheckResult({ latestVersion: "1.2.3" }),
           installMessage: null,
           lastCheckedAt: null,
-          downloadPercent: null,
           formatVersion,
           formatLastCheckedAt,
         }),

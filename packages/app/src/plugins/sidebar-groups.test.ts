@@ -49,6 +49,7 @@ function installed(
     contentTranslators: [],
     timelineTransformers: [],
     timelineRenderers: [],
+    notificationOpenHandlers: [],
   };
 }
 

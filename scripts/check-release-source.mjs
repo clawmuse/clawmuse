@@ -4,12 +4,19 @@ import path from "node:path";
 import { getReleaseInfoFromSourceTag, parseReleaseVersion } from "./release-version-utils.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
-export function checkReleaseSource({ tag, cwd = process.cwd(), allowBehindMain = false }) {
+export function checkReleaseSource({
+  tag,
+  cwd = process.cwd(),
+  allowBehindMain = false,
+  beforeTag,
+}) {
   const release = getReleaseInfoFromSourceTag(tag);
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   const commit = git("rev-parse", "HEAD");
-  const taggedCommit = git("rev-parse", "--verify", `refs/tags/${tag}^{commit}`);
-  if (taggedCommit !== commit) throw new Error(`${tag} does not identify the checked-out source`);
+  if (!beforeTag) {
+    const taggedCommit = git("rev-parse", "--verify", `refs/tags/${tag}^{commit}`);
+    if (taggedCommit !== commit) throw new Error(`${tag} does not identify the checked-out source`);
+  }
   if (git("status", "--porcelain")) {
     throw new Error("Release source has uncommitted changes");
   }

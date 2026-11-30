@@ -18,6 +18,7 @@ import {
   Pressable,
   View,
   useWindowDimensions,
+  type PointerEvent,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -25,7 +26,6 @@ import { FadeIn, Keyframe, runOnJS } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { FloatingScrollView, FloatingSurface } from "@/components/ui/floating";
 import { isWeb } from "@/constants/platform";
-import { useKeyboardVisibility } from "@/hooks/use-keyboard-visibility";
 import type { KeyboardFocusScope } from "@/keyboard/actions";
 import { getOverlayRoot, OverlayLayerProvider, useOverlayLayer } from "@/lib/overlay-root";
 import {
@@ -117,7 +117,6 @@ export function useAnchoredPosition({
   maxHeight?: number;
 }) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
-  const keyboardVisible = useKeyboardVisibility(open);
   const [triggerRect, setTriggerRect] = useState<Rect | null>(null);
   const [contentSize, setContentSize] = useState<Size | null>(null);
   const [position, setPosition] = useState<SurfacePosition | null>(null);
@@ -150,7 +149,7 @@ export function useAnchoredPosition({
       return undefined;
     }
 
-    if (keyboardVisible || !anchorRef.current) {
+    if (!anchorRef.current) {
       setTriggerRect(null);
       setPosition(null);
       return undefined;
@@ -174,7 +173,7 @@ export function useAnchoredPosition({
       cancelled = true;
       cancelAnimationFrame(frame);
     };
-  }, [anchorRect, anchorRef, open, keyboardVisible, screenWidth, screenHeight]);
+  }, [anchorRect, anchorRef, open, screenWidth, screenHeight]);
 
   useEffect(() => {
     if (!triggerRect || !visibleContentSize) return;
@@ -242,8 +241,8 @@ export interface AnchoredSurfaceProps {
    * Hover tracking for the surface box, per docs/hover.md: plain View, pointer events, never
    * a Pressable. Web-only by nature, which is all a flyout needs.
    */
-  onPointerEnter?: () => void;
-  onPointerLeave?: () => void;
+  onPointerEnter?: (event: PointerEvent) => void;
+  onPointerLeave?: (event: PointerEvent) => void;
   testID?: string;
   keyboardFocusScope?: KeyboardFocusScope;
   children: ReactElement;

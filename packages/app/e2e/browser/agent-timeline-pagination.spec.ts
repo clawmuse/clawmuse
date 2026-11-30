@@ -11,7 +11,7 @@ import {
   expectTimelinePromptNotMounted,
   expectTimelinePromptPositionPreserved,
   expectTimelinePromptVisible,
-  holdBootstrapTimelinePage,
+  holdTimelineResumePage,
   holdDaemonHydration,
   holdOlderHistoryPages,
   makeLoadedTimelineFitViewport,
@@ -255,25 +255,37 @@ test.describe("Agent timeline pagination", () => {
   });
 
   test("preserves a live row received before replica hydration", async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     const agent = await seedLongMockAgentTimeline({ turns: 80 });
     try {
       await openAgentTimeline(page, agent);
       await scrollTimelineUntilOlderHistoryIsReachable(page, agent.oldestPrompt);
 
-      const hydration = await holdBootstrapTimelinePage(page, agent);
-      await reloadAgentTimelineFromPersistedReplica(page, agent);
+      const agentUrl = page.url();
+      const disconnectedUrl = new URL("/timeline-test-disconnected", agentUrl).href;
+      await page.route(
+        disconnectedUrl,
+        (route) => route.fulfill({ contentType: "text/html", body: "<title>Disconnected</title>" }),
+        { times: 1 },
+      );
+      await page.goto(disconnectedUrl);
+      const missedPrompt = "Timeline turn sent while the browser was disconnected";
+      await agent.client.sendAgentMessage(agent.agentId, missedPrompt);
+      await agent.client.waitForFinish(agent.agentId, 15_000);
+
+      const hydration = await holdTimelineResumePage(page, agent);
+      await reloadAgentTimelineFromPersistedReplica(page, agent, agentUrl);
       await hydration.waitForDelayedResponse();
       const livePrompt = await sendLiveTurnBeforeHydration(agent);
       await expectTimelinePromptVisible(page, livePrompt);
 
       hydration.release();
-      await hydration.waitForDelayedCatchUp();
+      await scrollTimelineToNewestLoadedEdge(page);
+      await expectTimelinePromptVisible(page, missedPrompt);
       await expectTimelinePromptVisible(page, livePrompt);
-      hydration.releaseCatchUp();
       await scrollTimelineUntilOlderHistoryIsReachable(page, agent.oldestPrompt);
       await expectTimelinePromptVisible(page, agent.oldestPrompt);
-      await scrollTimelineToNewestLoadedEdge(page);
+      await page.getByRole("button", { name: "Scroll to bottom", exact: true }).click();
       await expectTimelinePromptVisible(page, livePrompt);
     } finally {
       await agent.cleanup();

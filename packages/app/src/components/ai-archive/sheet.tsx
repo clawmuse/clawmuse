@@ -888,7 +888,7 @@ export function AiAgentArchiveSheet({
   const handleOpenHostSettings = useCallback(
     (serverId: string) => {
       closeSheet();
-      router.push(buildSettingsHostSectionRoute(serverId, "metadata"));
+      router.push(buildSettingsHostSectionRoute(serverId, "workspaces"));
     },
     [closeSheet],
   );

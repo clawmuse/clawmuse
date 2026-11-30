@@ -127,40 +127,6 @@ enum ClawMuseAgentActivityCopy {
 
 @available(iOS 16.2, *)
 extension ClawMuseAgentActivityAttributes.ContentState {
-  private var aggregateCount: Int {
-    runningCount + needsActionCount + completedUnreadCount + unverifiableCount
-  }
-
-  private var usesLegacyCounts: Bool {
-    aggregateCount == 0 && activeCount > 0
-  }
-
-  var displayedRunningCount: Int {
-    guard usesLegacyCounts else { return runningCount }
-    switch phase {
-    case "completed", "unverifiable": return 0
-    default: return max(0, activeCount - displayedNeedsActionCount)
-    }
-  }
-
-  var displayedNeedsActionCount: Int {
-    guard usesLegacyCounts else { return needsActionCount }
-    return phase == "attention" || phase == "error" ? max(1, attentionCount) : attentionCount
-  }
-
-  var displayedCompletedUnreadCount: Int {
-    usesLegacyCounts && phase == "completed" ? max(1, activeCount) : completedUnreadCount
-  }
-
-  var displayedUnverifiableCount: Int {
-    usesLegacyCounts && phase == "unverifiable" ? max(1, activeCount) : unverifiableCount
-  }
-
-  var isUnverifiable: Bool {
-    connectionState == "unverifiable" || phase == "unverifiable"
-      || displayedUnverifiableCount > 0
-  }
-
   var headline: String {
     if displayedNeedsActionCount > 0 { return ClawMuseAgentActivityCopy.actionHeadline }
     if displayedCompletedUnreadCount > 0 { return ClawMuseAgentActivityCopy.completionHeadline }

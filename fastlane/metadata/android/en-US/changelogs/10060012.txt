@@ -1,0 +1,4 @@
+Fixed
+- Removed background Antigravity account quota and credit polling through agy. Antigravity chat still reports token and context-window usage through ACP.
+
+Full notes: https://paseo.sh/changelog

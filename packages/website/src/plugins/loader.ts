@@ -4,6 +4,7 @@ import { getWebsiteCacheContext } from "~/cloudflare-cache";
 import brand from "../../../../branding/brand.json";
 import {
   loadInstallCounts,
+  loadPluginCount,
   loadRegistryIndex,
   loadRegistryPlugin,
   type RegistryEnvironment,
@@ -29,3 +30,8 @@ export const getRegistry = createServerFn({ method: "GET" }).handler(async () =>
 export const getRegistryPlugin = createServerFn({ method: "GET" })
   .validator((id: string) => id)
   .handler(({ data }) => loadRegistryPlugin(registryBase(), data, getWebsiteCacheContext()));
+
+/** Listed plugin count from the cached registry index. */
+export const getPluginCount = createServerFn({ method: "GET" }).handler(() =>
+  loadPluginCount(registryBase(), getWebsiteCacheContext()),
+);

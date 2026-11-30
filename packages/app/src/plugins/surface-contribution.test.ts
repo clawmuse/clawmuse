@@ -68,6 +68,7 @@ function installation(
     contentTranslators: [],
     timelineTransformers: [],
     timelineRenderers: [],
+    notificationOpenHandlers: [],
   };
 }
 

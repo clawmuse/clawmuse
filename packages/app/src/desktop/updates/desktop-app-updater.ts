@@ -1,6 +1,7 @@
 import type {
   DesktopAppUpdateCheckResult,
   DesktopAppUpdateCheckIntent,
+  DesktopAppUpdateDownloadProgress,
   DesktopAppUpdateInstallResult,
   DesktopReleaseChannel,
 } from "@/desktop/updates/desktop-updates";
@@ -18,12 +19,11 @@ export type DesktopAppUpdateStatus =
   | "error";
 
 export const PENDING_RECHECK_MS = 10_000;
-export const PENDING_TIMEOUT_MS = 30 * 60 * 1000;
-const DOWNLOAD_PROGRESS_STALE_MS = 20_000;
 
 export interface DesktopAppUpdaterSnapshot {
   status: DesktopAppUpdateStatus;
   availableUpdate: DesktopAppUpdateCheckResult | null;
+  downloadProgress: DesktopAppUpdateDownloadProgress | null;
   errorMessage: string | null;
   installMessage: string | null;
   lastCheckedAt: number | null;
@@ -56,6 +56,7 @@ export interface DesktopAppUpdaterDeps {
 export interface DesktopAppUpdater {
   getSnapshot(): DesktopAppUpdaterSnapshot;
   subscribe(listener: () => void): () => void;
+  setDownloadProgress(progress: DesktopAppUpdateDownloadProgress | null): void;
   checkForUpdates(options?: {
     releaseChannel: DesktopReleaseChannel;
     intent?: DesktopAppUpdateCheckIntent;
@@ -64,35 +65,35 @@ export interface DesktopAppUpdater {
   installUpdate(options: {
     releaseChannel: DesktopReleaseChannel;
   }): Promise<DesktopAppUpdateInstallResult | null>;
-  resolveDownloadPercent(input?: { now?: number }): number | null;
 }
 
 interface InternalState {
   status: DesktopAppUpdateStatus;
   availableUpdate: DesktopAppUpdateCheckResult | null;
+  downloadProgress: DesktopAppUpdateDownloadProgress | null;
   errorMessage: string | null;
   installMessage: string | null;
   lastCheckedAt: number | null;
   isInstalling: boolean;
   requestVersion: number;
-  pendingSince: number | null;
 }
 
 const INITIAL_STATE: InternalState = {
   status: "idle",
   availableUpdate: null,
+  downloadProgress: null,
   errorMessage: null,
   installMessage: null,
   lastCheckedAt: null,
   isInstalling: false,
   requestVersion: 0,
-  pendingSince: null,
 };
 
 function buildSnapshot(state: InternalState): DesktopAppUpdaterSnapshot {
   return {
     status: state.status,
     availableUpdate: state.availableUpdate,
+    downloadProgress: state.downloadProgress,
     errorMessage: state.errorMessage,
     installMessage: state.installMessage,
     lastCheckedAt: state.lastCheckedAt,
@@ -112,126 +113,160 @@ function getErrorMessage(error: unknown): string {
   return message;
 }
 
-function isDownloadProgressFresh(state: InternalState, now: number): boolean {
-  return (
-    state.lastCheckedAt != null &&
-    state.pendingSince != null &&
-    state.lastCheckedAt >= state.pendingSince &&
-    now - state.lastCheckedAt <= DOWNLOAD_PROGRESS_STALE_MS
-  );
+function formatInstallingStatusText(input: {
+  availableUpdate: DesktopAppUpdateCheckResult | null;
+  downloadProgress: DesktopAppUpdateDownloadProgress | null;
+  formatVersion: (version: string | null | undefined) => string;
+}): string {
+  const { availableUpdate, downloadProgress, formatVersion } = input;
+  if (downloadProgress == null) {
+    return i18n.t("desktop.updates.status.installing");
+  }
+  const percent = Math.round(downloadProgress.percent);
+  const version = downloadProgress.version ?? availableUpdate?.latestVersion;
+  if (version) {
+    return i18n.t("desktop.updates.status.downloadingVersionProgress", {
+      version: formatVersion(version),
+      percent,
+    });
+  }
+  return i18n.t("desktop.updates.status.downloadingProgress", { percent });
 }
 
-interface FormatStatusTextInput {
-  status: DesktopAppUpdateStatus;
+function formatPendingStatusText(input: {
   availableUpdate: DesktopAppUpdateCheckResult | null;
-  installMessage: string | null;
+  downloadProgress: DesktopAppUpdateDownloadProgress | null;
   lastCheckedAt: number | null;
-  downloadPercent: number | null;
   formatVersion: (version: string | null | undefined) => string;
   formatLastCheckedAt: (timestamp: number) => string;
-}
-
-function formatPendingStatusText(input: FormatStatusTextInput): string {
-  const { availableUpdate, lastCheckedAt, downloadPercent, formatVersion, formatLastCheckedAt } =
+}): string {
+  const { availableUpdate, downloadProgress, lastCheckedAt, formatVersion, formatLastCheckedAt } =
     input;
-
-  if (downloadPercent != null) {
-    const key = availableUpdate?.latestVersion
-      ? "desktop.updates.status.pendingWithVersionAndProgress"
-      : "desktop.updates.status.pendingWithProgress";
-    return i18n.t(key, {
-      version: availableUpdate?.latestVersion
-        ? formatVersion(availableUpdate.latestVersion)
-        : undefined,
-      percent: Math.max(0, Math.min(100, Math.round(downloadPercent))),
-    });
-  }
-
+  const time = lastCheckedAt != null ? formatLastCheckedAt(lastCheckedAt) : undefined;
   if (availableUpdate?.latestVersion) {
+    const version = formatVersion(availableUpdate.latestVersion);
+    if (downloadProgress != null) {
+      return i18n.t(
+        time !== undefined
+          ? "desktop.updates.status.pendingWithVersionProgressAndLastChecked"
+          : "desktop.updates.status.pendingWithVersionProgress",
+        { version, percent: Math.round(downloadProgress.percent), time },
+      );
+    }
     return i18n.t(
-      lastCheckedAt != null
+      time !== undefined
         ? "desktop.updates.status.pendingWithVersionAndLastChecked"
         : "desktop.updates.status.pendingWithVersion",
-      {
-        version: formatVersion(availableUpdate.latestVersion),
-        time: lastCheckedAt != null ? formatLastCheckedAt(lastCheckedAt) : undefined,
-      },
+      { version, time },
     );
   }
-
-  if (lastCheckedAt != null) {
-    return i18n.t("desktop.updates.status.pendingWithLastChecked", {
-      time: formatLastCheckedAt(lastCheckedAt),
-    });
+  if (time !== undefined) {
+    return i18n.t("desktop.updates.status.pendingWithLastChecked", { time });
   }
   return i18n.t("desktop.updates.status.pending");
 }
 
-function formatAvailableStatusText(input: FormatStatusTextInput): string {
+function formatAvailableStatusText(input: {
+  availableUpdate: DesktopAppUpdateCheckResult | null;
+  lastCheckedAt: number | null;
+  formatVersion: (version: string | null | undefined) => string;
+  formatLastCheckedAt: (timestamp: number) => string;
+}): string {
   const { availableUpdate, lastCheckedAt, formatVersion, formatLastCheckedAt } = input;
-
+  const time = lastCheckedAt != null ? formatLastCheckedAt(lastCheckedAt) : undefined;
+  const isDownloadRequired =
+    availableUpdate?.hasUpdate === true && availableUpdate.readyToInstall === false;
   if (availableUpdate?.latestVersion) {
+    const version = formatVersion(availableUpdate.latestVersion);
+    if (isDownloadRequired) {
+      return i18n.t(
+        time !== undefined
+          ? "desktop.updates.status.downloadAvailableWithVersionAndLastChecked"
+          : "desktop.updates.status.downloadAvailableWithVersion",
+        { version, time },
+      );
+    }
     return i18n.t(
-      lastCheckedAt != null
+      time !== undefined
         ? "desktop.updates.status.availableWithVersionAndLastChecked"
         : "desktop.updates.status.availableWithVersion",
-      {
-        version: formatVersion(availableUpdate.latestVersion),
-        time: lastCheckedAt != null ? formatLastCheckedAt(lastCheckedAt) : undefined,
-      },
+      { version, time },
     );
   }
-
-  if (lastCheckedAt != null) {
-    return i18n.t("desktop.updates.status.availableWithLastChecked", {
-      time: formatLastCheckedAt(lastCheckedAt),
-    });
+  if (isDownloadRequired) {
+    return time !== undefined
+      ? i18n.t("desktop.updates.status.downloadAvailableWithLastChecked", { time })
+      : i18n.t("desktop.updates.status.downloadAvailable");
   }
-  return i18n.t("desktop.updates.status.available");
+  return time !== undefined
+    ? i18n.t("desktop.updates.status.availableWithLastChecked", { time })
+    : i18n.t("desktop.updates.status.available");
 }
 
-export function formatStatusText(input: FormatStatusTextInput): string {
-  const { status, lastCheckedAt, formatLastCheckedAt } = input;
-
-  if (status === "checking") {
-    return i18n.t("desktop.updates.status.checking");
+function resolveCheckOutcome(result: DesktopAppUpdateCheckResult): {
+  status: DesktopAppUpdateStatus;
+  availableUpdate: DesktopAppUpdateCheckResult | null;
+} {
+  if (result.readyToInstall || (result.hasUpdate && !result.downloading)) {
+    return { status: "available", availableUpdate: result };
   }
+  if (result.hasUpdate) {
+    return { status: "pending", availableUpdate: result };
+  }
+  return { status: "up-to-date", availableUpdate: null };
+}
 
+export function formatStatusText(input: {
+  status: DesktopAppUpdateStatus;
+  availableUpdate: DesktopAppUpdateCheckResult | null;
+  downloadProgress?: DesktopAppUpdateDownloadProgress | null;
+  installMessage: string | null;
+  lastCheckedAt: number | null;
+  formatVersion: (version: string | null | undefined) => string;
+  formatLastCheckedAt: (timestamp: number) => string;
+}): string {
+  const {
+    status,
+    availableUpdate,
+    downloadProgress = null,
+    installMessage,
+    lastCheckedAt,
+    formatVersion,
+    formatLastCheckedAt,
+  } = input;
+
+  if (status === "checking") return i18n.t("desktop.updates.status.checking");
   if (status === "installing") {
-    return i18n.t("desktop.updates.status.installing");
+    return formatInstallingStatusText({ availableUpdate, downloadProgress, formatVersion });
   }
-
   if (status === "up-to-date") {
-    if (lastCheckedAt != null) {
-      return i18n.t("desktop.updates.status.upToDateWithLastChecked", {
-        time: formatLastCheckedAt(lastCheckedAt),
-      });
-    }
-    return i18n.t("desktop.updates.status.upToDate");
+    return lastCheckedAt != null
+      ? i18n.t("desktop.updates.status.upToDateWithLastChecked", {
+          time: formatLastCheckedAt(lastCheckedAt),
+        })
+      : i18n.t("desktop.updates.status.upToDate");
   }
-
   if (status === "pending") {
-    return formatPendingStatusText(input);
+    return formatPendingStatusText({
+      availableUpdate,
+      downloadProgress,
+      lastCheckedAt,
+      formatVersion,
+      formatLastCheckedAt,
+    });
   }
-
   if (status === "available") {
-    return formatAvailableStatusText(input);
+    return formatAvailableStatusText({
+      availableUpdate,
+      lastCheckedAt,
+      formatVersion,
+      formatLastCheckedAt,
+    });
   }
-
   if (status === "installed") {
-    // The updater's message is an English diagnostic. UI copy follows the app language.
-    return i18n.t("desktop.updates.status.installed");
+    return installMessage ?? i18n.t("desktop.updates.status.installed");
   }
-
-  if (status === "error") {
-    if (lastCheckedAt != null) {
-      return i18n.t("desktop.updates.status.failedWithLastChecked", {
-        time: formatLastCheckedAt(lastCheckedAt),
-      });
-    }
-    return i18n.t("desktop.updates.status.failed");
-  }
-
+  if (status === "error") return i18n.t("desktop.updates.status.failed");
   return i18n.t("desktop.updates.status.idle");
 }
 
@@ -248,33 +283,13 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
     }
   }
 
-  function commitCheckOutcome(
-    result: DesktopAppUpdateCheckResult,
-    nextLastCheckedAt: number | null,
-  ): void {
-    let nextStatus: DesktopAppUpdateStatus;
-    let nextAvailable: DesktopAppUpdateCheckResult | null;
-
-    if (result.readyToInstall) {
-      nextStatus = "available";
-      nextAvailable = result;
-    } else if (result.hasUpdate) {
-      nextStatus = "pending";
-      nextAvailable = result;
-    } else {
-      nextStatus = "up-to-date";
-      nextAvailable = null;
+  function setDownloadProgress(progress: DesktopAppUpdateDownloadProgress | null): void {
+    if (progress === null && state.downloadProgress === null) {
+      return;
     }
-
     commit({
       ...state,
-      status: nextStatus,
-      availableUpdate: nextAvailable,
-      errorMessage: null,
-      installMessage: null,
-      lastCheckedAt: nextLastCheckedAt,
-      pendingSince:
-        nextStatus === "pending" ? (state.pendingSince ?? nextLastCheckedAt ?? deps.now()) : null,
+      downloadProgress: progress,
     });
   }
 
@@ -287,8 +302,8 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
       return null;
     }
     const { releaseChannel, intent = "manual", silent = false } = options;
-    const preserveFeedback = state.status === "checking" || state.status === "error";
-    if (state.isInstalling || (silent && preserveFeedback)) {
+    const keepCurrentStatus = silent && ["checking", "error"].includes(state.status);
+    if (state.isInstalling || keepCurrentStatus) {
       return null;
     }
 
@@ -307,10 +322,7 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
         return result;
       }
 
-      // Poll-based progress ticks need a timestamp even for automatic checks;
-      // lastCheckedAt doubles as the freshness marker for downloadProgress.
-      const nextLastCheckedAt =
-        intent === "manual" || result.downloadProgress != null ? deps.now() : state.lastCheckedAt;
+      const nextLastCheckedAt = intent === "manual" ? deps.now() : state.lastCheckedAt;
       if (result.errorMessage) {
         if (silent && !result.hasUpdate) {
           console.warn("[DesktopUpdater] Silent update check failed", result.errorMessage);
@@ -321,15 +333,27 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
           ...state,
           status: "error",
           availableUpdate: null,
+          downloadProgress: null,
           errorMessage: getErrorMessage(result.errorMessage),
           installMessage: null,
           lastCheckedAt: nextLastCheckedAt,
-          pendingSince: null,
         });
         return result;
       }
 
-      commitCheckOutcome(result, nextLastCheckedAt);
+      const outcome = resolveCheckOutcome(result);
+
+      commit({
+        ...state,
+        status: outcome.status,
+        availableUpdate: outcome.availableUpdate,
+        downloadProgress:
+          outcome.status === "pending" ? (result.downloadProgress ?? state.downloadProgress) : null,
+        errorMessage: null,
+        installMessage: null,
+        lastCheckedAt: nextLastCheckedAt,
+      });
+
       return result;
     } catch (error) {
       if (requestVersion !== state.requestVersion) {
@@ -343,9 +367,9 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
         commit({
           ...state,
           status: "error",
+          downloadProgress: null,
           errorMessage: message,
           lastCheckedAt: intent === "manual" ? deps.now() : state.lastCheckedAt,
-          pendingSince: null,
         });
       }
       return null;
@@ -355,11 +379,13 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
   async function installUpdate(options: {
     releaseChannel: DesktopReleaseChannel;
   }): Promise<DesktopAppUpdateInstallResult | null> {
+    if (state.isInstalling) {
+      return null;
+    }
+
     commit({
       ...state,
       status: "installing",
-      // An earlier background check must not overwrite this install's result.
-      requestVersion: state.requestVersion + 1,
       errorMessage: null,
       isInstalling: true,
     });
@@ -369,14 +395,26 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
         releaseChannel: options.releaseChannel,
       });
       const nextLastCheckedAt = deps.now();
+      if (!result.installed && result.errorMessage) {
+        commit({
+          ...state,
+          status: "error",
+          downloadProgress: null,
+          errorMessage: getErrorMessage(result.errorMessage),
+          installMessage: null,
+          lastCheckedAt: nextLastCheckedAt,
+          isInstalling: false,
+        });
+        return result;
+      }
       commit({
         ...state,
         status: result.installed ? "installed" : "up-to-date",
         availableUpdate: null,
+        downloadProgress: null,
         installMessage: result.message,
         lastCheckedAt: nextLastCheckedAt,
         isInstalling: false,
-        pendingSince: null,
       });
       return result;
     } catch (error) {
@@ -389,26 +427,12 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
       commit({
         ...state,
         status: "error",
+        downloadProgress: null,
         errorMessage: message,
         isInstalling: false,
-        pendingSince: null,
       });
       return null;
     }
-  }
-
-  function resolveDownloadPercent(input?: { now?: number }): number | null {
-    if (state.status !== "pending") {
-      return null;
-    }
-    const percent = state.availableUpdate?.downloadProgress?.percent;
-    if (percent == null) {
-      return null;
-    }
-    if (!isDownloadProgressFresh(state, input?.now ?? deps.now())) {
-      return null;
-    }
-    return percent;
   }
 
   return {
@@ -419,8 +443,8 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
         listeners.delete(listener);
       };
     },
+    setDownloadProgress,
     checkForUpdates,
     installUpdate,
-    resolveDownloadPercent,
   };
 }

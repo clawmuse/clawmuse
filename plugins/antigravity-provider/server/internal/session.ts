@@ -13,15 +13,14 @@ import type {
   ProviderToolCallDetail,
   ProviderUsage,
 } from "@getpaseo/plugin/server/provider";
-import type { Usage } from "../usage.js";
 import {
   DEFAULT_MODE,
   inferModelContextWindowMaxTokens,
+  resolveLegacyModel,
   validateSelection,
   type AntigravityModeId,
 } from "./catalog.js";
 import {
-  accountLocatorKey,
   resolveAntigravityDataDir,
   resolveConversationDatabasePath,
   resolveConversationTranscriptPath,
@@ -170,6 +169,18 @@ interface ActiveBackgroundTaskEntry {
   transcriptToolId?: string;
 }
 
+const antigravityBuiltInCommands = new Set([
+  "goal",
+  "compact",
+  "schedule",
+  "browser",
+  "plan",
+  "grill-me",
+  "teamwork",
+  "learn",
+  "boost",
+]);
+
 export class Session {
   private readonly id: string;
   private readonly files = new PromptFiles();
@@ -186,7 +197,6 @@ export class Session {
   private readonly foregroundTranscriptTools: AcpToolCallPayload[] = [];
   private readonly subagents: SubagentManager;
   private readonly dataDir: string;
-  private readonly locatorId: string;
   private readonly autonomousToolStallTimeoutMs: number;
   private readonly autonomousOrphanAcpSettleMs: number;
 
@@ -204,6 +214,9 @@ export class Session {
   private latestContextWindowMaxTokens: { model: string | null; maxTokens: number } | null = null;
   private conversationId: string | null;
   private model: string | null;
+  private thinkingOption: string | null;
+  private thinkingDirty: boolean;
+  private acpConfigOptions: ReadonlyArray<Record<string, unknown>> = [];
   private defaultModel: string | null = null;
   private mode: AntigravityModeId;
   private modelDirty = false;
@@ -236,20 +249,17 @@ export class Session {
       catalog: () => ProviderCatalog;
       launch: ProviderLaunch;
       emit: (event: ProviderEvent) => void;
-      usage?: Usage;
       credentials: CredentialWatch;
       refreshCatalog: () => Promise<ProviderCatalog>;
     },
   ) {
     this.id = options.id;
-    validateSelection(
-      {
-        model: options.config.model,
-        mode: options.config.mode,
-        thinkingOption: options.config.thinkingOption,
-      },
-      options.catalog(),
-    );
+    const catalog = options.catalog();
+    const selection = resolveLegacyModel(options.config.model, catalog);
+    const thinkingOption = options.config.thinkingOption ?? selection.thinkingOption;
+    validateSelection({ ...selection, mode: options.config.mode, thinkingOption }, catalog);
+    this.thinkingOption = thinkingOption ?? null;
+    this.thinkingDirty = thinkingOption !== undefined;
     const mergedEnv = { ...options.launch.env, ...options.config.env };
     const customStallMs = Number(mergedEnv.AGY_AUTONOMOUS_TOOL_STALL_TIMEOUT_MS);
     this.autonomousToolStallTimeoutMs =
@@ -261,19 +271,12 @@ export class Session {
       Number.isFinite(customOrphanAcpSettleMs) && customOrphanAcpSettleMs > 0
         ? customOrphanAcpSettleMs
         : AUTONOMOUS_ORPHAN_ACP_SETTLE_MS;
-    if (options.usage) {
-      const remembered = options.usage.rememberLaunch(options.launch, options.config.env);
-      this.dataDir = remembered.dataDir;
-      this.locatorId = remembered.locatorId;
-    } else {
-      this.dataDir = resolveAntigravityDataDir(mergedEnv);
-      this.locatorId = accountLocatorKey(this.dataDir, mergedEnv);
-    }
+    this.dataDir = resolveAntigravityDataDir(mergedEnv);
     this.subagents = new SubagentManager(this.id, options.config.cwd, this.dataDir, options.emit);
     this.conversationId = parsePersistenceId(options.persistence);
     this.shouldReplayOnLoad =
       this.conversationId !== null && (options.history ?? "replay") === "replay";
-    this.model = options.config.model ?? null;
+    this.model = selection.model ?? null;
     this.mode = (options.config.mode as AntigravityModeId | undefined) ?? DEFAULT_MODE;
   }
 
@@ -342,19 +345,37 @@ export class Session {
   }
 
   async configure(changes: ProviderConfigChanges): Promise<void> {
+    const catalog = this.options.catalog();
+    const selection = resolveLegacyModel(changes.model ?? undefined, catalog);
+    const thinkingOption =
+      changes.thinkingOption === undefined ? selection.thinkingOption : changes.thinkingOption;
     validateSelection(
       {
-        model: changes.model ?? undefined,
+        model:
+          changes.model === undefined && thinkingOption
+            ? (this.effectiveModelId() ?? undefined)
+            : selection.model,
         mode: changes.mode ?? undefined,
-        thinkingOption: changes.thinkingOption ?? undefined,
+        thinkingOption: thinkingOption ?? undefined,
       },
-      this.options.catalog(),
+      catalog,
     );
     if (changes.mode !== undefined && changes.mode !== null) {
       await this.applyModeChange(changes.mode as AntigravityModeId);
     }
     if (changes.model !== undefined) {
-      await this.applyModelChange(changes.model);
+      await this.applyModelChange(selection.model ?? null);
+    }
+    if (thinkingOption !== undefined) {
+      this.thinkingOption =
+        thinkingOption ??
+        this.options.catalog().models.find((model) => model.id === this.effectiveModelId())
+          ?.defaultThinkingOptionId ??
+        null;
+      this.thinkingDirty = this.thinkingOption !== null;
+      if (this.driver?.isAlive && !this.turn && !this.autonomousTurn) {
+        await this.syncThinkingOption(this.driver);
+      }
     }
     this.emitConfig();
   }
@@ -397,12 +418,7 @@ export class Session {
 
     if (this.driver?.isAlive && this.conversationId && !this.turn && !this.autonomousTurn) {
       if (targetModel) {
-        const result = await this.driver.requestInit(
-          "session/set_model",
-          { sessionId: this.conversationId, modelId: targetModel },
-          acpSessionResultSchema,
-        );
-        this.updateModelSelection(result.models?.currentModelId ?? targetModel);
+        await this.selectModel(this.driver, targetModel);
         this.modelDirty = false;
         return;
       }
@@ -925,7 +941,6 @@ export class Session {
       });
     }
     this.cancelAllPermissions();
-    this.options.usage?.forgetTier(this.locatorId);
     await this.retireDriver();
   }
 
@@ -1045,19 +1060,19 @@ export class Session {
   }
 
   private async syncDirtyModel(driver: DriverProcess): Promise<void> {
-    if (!this.modelDirty || !this.conversationId) return;
+    if (!this.conversationId) return;
+    if (!this.modelDirty) {
+      await this.syncThinkingOption(driver);
+      return;
+    }
     const targetModel = this.model ?? this.resolveDefaultModel();
     if (!targetModel) {
       this.modelDirty = false;
       return;
     }
-    const result = await driver.requestInit(
-      "session/set_model",
-      { sessionId: this.conversationId, modelId: targetModel },
-      acpSessionResultSchema,
-    );
-    this.updateModelSelection(result.models?.currentModelId ?? targetModel);
+    await this.selectModel(driver, targetModel);
     this.modelDirty = false;
+    await this.syncThinkingOption(driver);
     this.emitConfig();
   }
 
@@ -1081,13 +1096,14 @@ export class Session {
       driver,
       supportsSessionResume(initResult),
     );
-    const tierName = sessionResult._meta?.antigravity?.tier?.name;
-    if (tierName) {
-      this.options.usage?.rememberTier(this.locatorId, tierName);
-    }
-
-    const reportedModel = sessionResult.models?.currentModelId ?? null;
+    this.acpConfigOptions = sessionResult.configOptions ?? [];
+    const acpModel = this.acpConfigOptions.find((option) => option.category === "model");
+    const reportedModel =
+      sessionResult.models?.currentModelId ??
+      (typeof acpModel?.currentValue === "string" ? acpModel.currentValue : null);
     await this.reconcileInitialModel(driver, reportedModel);
+    if (this.thinkingOption !== null) this.thinkingDirty = true;
+    await this.syncThinkingOption(driver);
     if (this.mode === "accept-edits" || this.mode === "plan") {
       await this.syncNativeAcpMode(driver);
     }
@@ -1105,16 +1121,74 @@ export class Session {
     }
     const targetModel = this.model ?? (this.modelDirty ? this.resolveDefaultModel() : null);
     if (targetModel && targetModel !== reportedModel) {
-      const modelResult = await driver.requestInit(
-        "session/set_model",
-        { sessionId: this.conversationId, modelId: targetModel },
-        acpSessionResultSchema,
-      );
-      this.updateModelSelection(modelResult.models?.currentModelId ?? targetModel);
+      await this.selectModel(driver, targetModel);
     } else if (reportedModel) {
       this.updateModelSelection(reportedModel);
     }
     this.modelDirty = false;
+  }
+
+  private async selectModel(driver: DriverProcess, model: string): Promise<void> {
+    const options = this.acpConfigOptions.filter((option) => option.category === "model");
+    const option = options.find((candidate) => candidate.id === "model") ?? options[0];
+    if (typeof option?.id === "string") {
+      const result = await driver.requestInit(
+        "session/set_config_option",
+        {
+          sessionId: this.conversationId,
+          configId: option.id,
+          value: model,
+        },
+        acpSessionResultSchema,
+      );
+      this.acpConfigOptions = result.configOptions ?? this.acpConfigOptions;
+      const committed = this.acpConfigOptions.find((candidate) => candidate.id === option.id);
+      this.updateModelSelection(
+        typeof committed?.currentValue === "string" ? committed.currentValue : model,
+      );
+      if (!this.thinkingDirty) this.readThinkingOption();
+      return;
+    }
+    const result = await driver.requestInit(
+      "session/set_model",
+      {
+        sessionId: this.conversationId,
+        modelId: model,
+      },
+      acpSessionResultSchema,
+    );
+    this.updateModelSelection(result.models?.currentModelId ?? model);
+  }
+
+  private readThinkingOption(): void {
+    const option = this.acpConfigOptions.find(
+      (candidate) => candidate.category === "thought_level",
+    );
+    this.thinkingOption = typeof option?.currentValue === "string" ? option.currentValue : null;
+  }
+
+  private async syncThinkingOption(driver: DriverProcess): Promise<void> {
+    if (!this.thinkingDirty || this.thinkingOption === null) {
+      this.readThinkingOption();
+      return;
+    }
+    const option = this.acpConfigOptions.find(
+      (candidate) => candidate.category === "thought_level",
+    );
+    if (typeof option?.id === "string" && option.currentValue !== this.thinkingOption) {
+      const result = await driver.requestInit(
+        "session/set_config_option",
+        {
+          sessionId: this.conversationId,
+          configId: option.id,
+          value: this.thinkingOption,
+        },
+        acpSessionResultSchema,
+      );
+      this.acpConfigOptions = result.configOptions ?? this.acpConfigOptions;
+    }
+    this.thinkingDirty = false;
+    this.readThinkingOption();
   }
 
   private async syncNativeAcpMode(
@@ -1489,7 +1563,7 @@ export class Session {
         this.options.emit({
           type: "timeline.item",
           sessionId: this.id,
-          item: mapAcpToolCall(settledPayload),
+          item: mapAcpToolCall(settledPayload, Object.keys(this.options.config.mcpServers ?? {})),
           ...(timestamp ? { timestamp } : {}),
         });
       }
@@ -1583,7 +1657,7 @@ export class Session {
         this.options.emit({
           type: "timeline.item",
           sessionId: this.id,
-          item: mapAcpToolCall(payload),
+          item: mapAcpToolCall(payload, Object.keys(this.options.config.mcpServers ?? {})),
           ...(step.createdAt ? { timestamp: step.createdAt } : {}),
         });
       }
@@ -1625,7 +1699,7 @@ export class Session {
       this.options.emit({
         type: "timeline.item",
         sessionId: this.id,
-        item: mapAcpToolCall(updatedPayload),
+        item: mapAcpToolCall(updatedPayload, Object.keys(this.options.config.mcpServers ?? {})),
         ...(step.createdAt ? { timestamp: step.createdAt } : {}),
       });
     }
@@ -1807,14 +1881,14 @@ export class Session {
         this.options.emit({
           type: "timeline.item",
           sessionId: this.id,
-          item: mapAcpToolCall(merged),
+          item: mapAcpToolCall(merged, Object.keys(this.options.config.mcpServers ?? {})),
         });
       } else if (!auto.receivedAcpUpdates) {
         emittedFailedIds.add(pending.toolCallId);
         this.options.emit({
           type: "timeline.item",
           sessionId: this.id,
-          item: mapAcpToolCall(failedPayload),
+          item: mapAcpToolCall(failedPayload, Object.keys(this.options.config.mcpServers ?? {})),
         });
       }
     }
@@ -1832,7 +1906,7 @@ export class Session {
         this.options.emit({
           type: "timeline.item",
           sessionId: this.id,
-          item: mapAcpToolCall(failedTool),
+          item: mapAcpToolCall(failedTool, Object.keys(this.options.config.mcpServers ?? {})),
         });
       }
     }
@@ -2130,6 +2204,7 @@ export class Session {
   ): void {
     this.availableCommands = update.availableCommands.map((cmd) => ({
       name: cmd.name,
+      kind: antigravityBuiltInCommands.has(cmd.name) ? ("command" as const) : ("skill" as const),
       description: cmd.description,
       ...(cmd.input?.hint ? { argumentHint: cmd.input.hint } : {}),
     }));
@@ -2178,7 +2253,7 @@ export class Session {
     this.options.emit({
       type: "timeline.item",
       sessionId: this.id,
-      item: mapAcpToolCall(merged),
+      item: mapAcpToolCall(merged, Object.keys(this.options.config.mcpServers ?? {})),
     });
   }
 
@@ -2503,7 +2578,7 @@ export class Session {
     this.options.emit({
       type: "timeline.item",
       sessionId: this.id,
-      item: mapAcpToolCall(updated),
+      item: mapAcpToolCall(updated, Object.keys(this.options.config.mcpServers ?? {})),
     });
   }
 
@@ -2618,7 +2693,7 @@ export class Session {
       this.options.emit({
         type: "timeline.item",
         sessionId: this.id,
-        item: mapAcpToolCall(settled),
+        item: mapAcpToolCall(settled, Object.keys(this.options.config.mcpServers ?? {})),
       });
     }
   }
@@ -2654,7 +2729,11 @@ export class Session {
         mode: this.mode,
         models: catalog.models,
         modes: catalog.modes,
-        thinkingOptions: catalog.thinkingOptions ?? [],
+        ...(this.thinkingOption !== null ? { thinkingOption: this.thinkingOption } : {}),
+        thinkingOptions:
+          catalog.models.find((model) => model.id === this.effectiveModelId())?.thinkingOptions ??
+          catalog.thinkingOptions ??
+          [],
         settings: [],
       },
     });

@@ -224,8 +224,13 @@ it("switches time ranges, filters by computer/model/tool, and displays token com
     });
   };
 
-  // Initial 30d combined view shows composition strip and host sub-filter chips
+  // Initial 30d combined view shows composition strip, family legend, and host sub-filter chips
   expect(view.getByTestId("usage-history-composition").textContent).toContain("Cache read");
+  expect(view.getByTestId("usage-history-chart-legend").textContent).toContain("GPT");
+  expect(view.getByTestId("usage-history-chart-legend").textContent).toContain("Gemini");
+  expect(view.getByTestId("usage-history-chart-legend").textContent).toContain("Claude");
+  expect(view.getByTestId("usage-history-models").textContent).toContain("Gemini 4 Neon");
+  expect(view.getByTestId("usage-history-models").textContent).not.toContain("(XHigh)");
   expect(view.getByTestId("usage-history-host-chips").textContent).toContain("MacBook Pro");
   expect(view.getByTestId("usage-history-host-chips").textContent).toContain("Windows PC");
   expect(view.getByTestId("usage-history-today-tokens").textContent).toBe("80M");

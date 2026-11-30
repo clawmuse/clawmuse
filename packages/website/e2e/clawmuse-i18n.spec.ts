@@ -92,7 +92,14 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.goto(href("/agents", language));
       await page.locator('[data-category="plugin"]').focus();
       await page.keyboard.press("Enter");
-      await expect(page.locator(".agent-directory-card")).toHaveCount(3);
+      const pluginRoutes = agentRoutes.filter(
+        (route) => agentFor(route, language).category === "plugin",
+      );
+      const cards = page.locator(".agent-directory-card");
+      await expect(cards).toHaveCount(pluginRoutes.length);
+      for (const route of pluginRoutes) {
+        await expect(cards.locator(`a[href="${href(route, language)}"]`)).toHaveCount(1);
+      }
       await search.fill("no-such-agent-12345");
       await expect(page.getByTestId("agent-empty-state")).toBeVisible();
       await page.getByTestId("agent-clear-filters").click();

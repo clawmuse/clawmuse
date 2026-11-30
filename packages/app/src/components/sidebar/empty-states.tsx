@@ -10,7 +10,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useVisibleHosts,
 } from "@/runtime/host-runtime";
-import { useNetworkStatus } from "@/runtime/network-status/model";
+import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 
 function SidebarEmptyStateCard({
@@ -84,18 +84,17 @@ export function SidebarProjectEmptyState({
   onRefresh?: () => void;
 }) {
   const { t } = useTranslation();
-  const networkStatus = useNetworkStatus();
-  const awayState = useAwayHosts();
+  const connectivity = useProjectConnectivity();
 
-  if (!networkStatus.online) {
+  if (connectivity.kind === "network-offline") {
     return <SidebarNetworkOfflineEmptyState onRefresh={onRefresh} />;
   }
 
-  if (awayState) {
+  if (connectivity.kind === "hosts-away") {
     return (
       <SidebarHostAwayEmptyState
-        hosts={awayState.hosts}
-        isFiltered={awayState.isFiltered}
+        hosts={connectivity.hosts}
+        isFiltered={connectivity.isFiltered}
         onRefresh={onRefresh}
       />
     );
@@ -136,33 +135,36 @@ interface AwayHost {
   connecting: boolean;
 }
 
-/**
- * The active target hosts (pinned hosts when filtered, otherwise every visible host) when none
- * of them is online, else null. A host that is away has no directory to list, so "no projects
- * yet" would be false: the projects are there, the host is not.
- */
-function useAwayHosts(): { hosts: AwayHost[]; isFiltered: boolean } | null {
+type SidebarProjectConnectivity =
+  | { kind: "network-offline" }
+  | { kind: "hosts-away"; hosts: AwayHost[]; isFiltered: boolean }
+  | { kind: "available" };
+
+function useProjectConnectivity(): SidebarProjectConnectivity {
   const hosts = useVisibleHosts();
   const hostFilters = useSidebarViewStore((state) => state.hostFilters);
   const deviceLabel = useClawMuseDeviceLabel();
-  const isFiltered = hostFilters.length > 0;
-  const targets = useMemo(() => {
-    if (!isFiltered) return hosts;
-    return hosts.filter((host) => hostFilters.includes(host.serverId));
-  }, [hostFilters, hosts, isFiltered]);
+  const filteredHosts = useMemo(
+    () => hosts.filter((host) => hostFilters.includes(host.serverId)),
+    [hostFilters, hosts],
+  );
+  const isFiltered = filteredHosts.length > 0;
+  const targets = isFiltered ? filteredHosts : hosts;
   const targetIds = useMemo(() => targets.map((host) => host.serverId), [targets]);
   const statuses = useHostRuntimeConnectionStatuses(targetIds);
-  return useMemo(() => {
-    if (targets.length === 0) return null;
-    if (targets.some((host) => statuses.get(host.serverId) === "online")) return null;
-    return {
-      isFiltered,
-      hosts: targets.map((host) => ({
-        label: deviceLabel(host.serverId, host.label),
-        connecting: statuses.get(host.serverId) === "connecting",
-      })),
-    };
-  }, [deviceLabel, isFiltered, statuses, targets]);
+  const isNetworkOffline = useNetworkOfflineForHosts(statuses);
+  if (isNetworkOffline) return { kind: "network-offline" };
+  if (targets.length === 0 || targets.some((host) => statuses.get(host.serverId) === "online")) {
+    return { kind: "available" };
+  }
+  return {
+    kind: "hosts-away",
+    isFiltered,
+    hosts: targets.map((host) => ({
+      label: deviceLabel(host.serverId, host.label),
+      connecting: statuses.get(host.serverId) === "connecting",
+    })),
+  };
 }
 
 function SidebarNetworkOfflineEmptyState({ onRefresh }: { onRefresh?: () => void }) {

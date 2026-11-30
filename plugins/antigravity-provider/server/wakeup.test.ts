@@ -21,7 +21,6 @@ import {
   inferToolName,
 } from "./internal/timeline.js";
 import { JsonlTranscriptReader, parseSystemWakeupMessage } from "./internal/transcript.js";
-import { Usage } from "./usage.js";
 import { CredentialMonitor, readCredentialFile } from "./internal/credentials.js";
 
 const fakeAgy = fileURLToPath(new URL("../test/agy.mjs", import.meta.url));
@@ -52,9 +51,8 @@ async function setupHarness(env: Record<string, string> = {}) {
     path.join(dataDir, "antigravity-oauth-token"),
     JSON.stringify({ id_token_email: "fixture@example.com", token: { refresh_token: "fixture" } }),
   );
-  const usage = new Usage();
   const provider = createAntigravityProvider(
-    usage,
+    undefined,
     new CredentialMonitor({ read: readCredentialFile }),
   );
 
@@ -327,7 +325,6 @@ async function setupHarness(env: Record<string, string> = {}) {
 
   return {
     connection,
-    usage,
     events,
     cwd,
     dataDir,
@@ -352,10 +349,9 @@ async function setupHarness(env: Record<string, string> = {}) {
 }
 
 describe("antigravity wakeups, subagents, usage, and runtime safety", () => {
-  it("reports cachedReadTokens + contextWindowUsedTokens and captures session tier for Usage", async () => {
-    const h = await setupHarness({ AGY_TEST_TIER: "Google AI Ultra" });
+  it("reports cache reads and context window usage from ACP", async () => {
+    const h = await setupHarness();
     await h.open();
-    await writeFile(path.join(h.dataDir, "jetski_state.pbtxt"), 'tier: "ultra"\n', "utf8");
 
     const turnId = await h.prompt("PROMPT_CACHED_USAGE");
     const usageEvent = h.events.find(
@@ -368,14 +364,6 @@ describe("antigravity wakeups, subagents, usage, and runtime safety", () => {
       outputTokens: 300,
       contextWindowUsedTokens: 23300,
       contextWindowMaxTokens: 1_048_576,
-    });
-
-    const reg = h.usage.registration();
-    const [account] = await reg.discover({ kind: "global" });
-    const report = await reg.fetch(account!.input);
-    expect(report).toMatchObject({
-      status: "available",
-      planLabel: "Google AI Ultra",
     });
   });
 

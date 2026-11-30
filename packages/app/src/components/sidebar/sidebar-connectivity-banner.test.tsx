@@ -107,6 +107,52 @@ describe("sidebar offline and unreachable states", () => {
     expect(container?.querySelector('[data-testid="sidebar-connectivity-banner"]')).toBeNull();
   });
 
+  it("clears the network warning when a target host connects while the device still reports offline", async () => {
+    const onlineHost = makeHost("srv-online", "Work Mac");
+    const offlineHost = makeHost("srv-offline", "Other Mac");
+    setHostProfiles([onlineHost, offlineHost]);
+    setNetworkStatus({ online: false, type: "none" });
+
+    const runtime = getHostRuntimeStore();
+    const getSnapshot = runtime.getSnapshot.bind(runtime);
+    let hostConnected = false;
+    vi.spyOn(runtime, "getSnapshot").mockImplementation((serverId) => {
+      const snapshot = getSnapshot(serverId);
+      if (snapshot && serverId === onlineHost.serverId && hostConnected) {
+        return { ...snapshot, connectionStatus: "online" };
+      }
+      return snapshot;
+    });
+
+    function renderSidebarStates() {
+      renderElement(
+        <>
+          <SidebarConnectivityBanner hasProjects />
+          <SidebarProjectEmptyState />
+        </>,
+      );
+    }
+
+    renderSidebarStates();
+    expect(container?.querySelector('[data-testid="sidebar-connectivity-banner"]')).not.toBeNull();
+    expect(
+      container?.querySelector('[data-testid="sidebar-network-offline-empty-state"]'),
+    ).not.toBeNull();
+
+    hostConnected = true;
+    renderSidebarStates();
+    expect(container?.querySelector('[data-testid="sidebar-connectivity-banner"]')).toBeNull();
+    expect(container?.querySelector('[data-testid="sidebar-project-empty-state"]')).not.toBeNull();
+
+    await act(async () => {
+      useSidebarViewStore.getState().selectOnlyHost(offlineHost.serverId);
+    });
+    expect(container?.querySelector('[data-testid="sidebar-connectivity-banner"]')).not.toBeNull();
+    expect(
+      container?.querySelector('[data-testid="sidebar-network-offline-empty-state"]'),
+    ).not.toBeNull();
+  });
+
   it("shows a clear offline empty state with retry when the device has no network", () => {
     setNetworkStatus({ online: false, type: "none" });
     const onRefresh = vi.fn();

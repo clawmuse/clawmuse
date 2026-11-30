@@ -3,6 +3,7 @@ import type {
   ProviderTimelineItem,
   ProviderToolCallDetail,
 } from "@getpaseo/plugin/server/provider";
+import { mapToolCall } from "../tool-calls.js";
 import type { AcpToolCallPayload, JsonValue } from "./wire.js";
 
 export interface SubagentLaunchInfo {
@@ -128,11 +129,26 @@ function inferFallbackFileToolName(input: Record<string, unknown>): string | und
 
 export function mapAcpToolCall(
   tool: AcpToolCallPayload,
+  mcpServerNames: readonly string[] = [],
 ): Extract<ProviderTimelineItem, { type: "tool_call" }> {
-  const name = inferToolName(tool);
-  const input = jsonRecord(tool.rawInput);
+  const inferredName = inferToolName(tool);
+  const nativeName = tool.title?.trim() || inferredName;
   const output = extractToolOutputText(tool);
-  const detail = mapAcpToolDetail(tool, name, input, output);
+  const upstream = mapToolCall(
+    {
+      id: tool.toolCallId,
+      name: nativeName,
+      title: tool.title ?? inferredName,
+      kind: tool.kind ?? undefined,
+      status: tool.status ?? "in_progress",
+      input: (tool.rawInput as JsonValue | undefined) ?? null,
+      output: (tool.rawOutput as JsonValue | undefined) ?? output ?? null,
+      locations: tool.locations?.map((location) => location.path) ?? [],
+    },
+    { mcpServerNames },
+  );
+  const name = nativeName.startsWith("mcp_") ? (upstream.name ?? inferredName) : inferredName;
+  const detail = upstream.detail ?? mapAcpToolDetail(tool, name, jsonRecord(tool.rawInput), output);
   if (tool.status === "failed") {
     return {
       type: "tool_call",

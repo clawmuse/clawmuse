@@ -10,7 +10,7 @@ test("Chinese host settings translate long descriptions", async ({ page }, testI
   });
   await gotoAppShell(page);
   await openSettings(page);
-  await openSettingsHostSection(page, getServerId(), "agents");
+  await openSettingsHostSection(page, getServerId(), "tools");
   const browserTools = page.getByTestId("host-page-browser-tools-card");
   await expect(browserTools).toContainText(
     "允许代理访问和控制 ClawMuse 的浏览器标签页，包括已登录的账号状态。",
@@ -42,7 +42,7 @@ test("Chinese schedules translate the compact empty state and creation form", as
   await openSettingsSection(page, "general");
   await page.getByRole("button", { name: "System", exact: true }).click();
   await page.getByRole("menuitem", { name: "简体中文 - Simplified Chinese", exact: true }).click();
-  await expect(page.getByText("默认发送", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("语言", { exact: true }).first()).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(buildSchedulesRoute());
@@ -90,12 +90,12 @@ test("Settings language selector switches General labels", async ({ page }, test
   await openSettings(page);
   await openSettingsSection(page, "general");
 
-  await expect(page.getByText("Default send", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "System", exact: true }).click();
   await page.getByRole("menuitem", { name: "简体中文 - Simplified Chinese", exact: true }).click();
 
-  await expect(page.getByText("默认发送", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("语言", { exact: true }).first()).toBeVisible();
   await expect(accountButtons).toHaveText(["登录 ClawMuse"]);
   await expect(page.getByTestId("clawmuse-account")).toContainText("ClawMuse 账号");
   await expect(page.getByTestId("clawmuse-account")).toContainText("邮箱");
@@ -104,7 +104,7 @@ test("Settings language selector switches General labels", async ({ page }, test
   await page.getByRole("button", { name: "简体中文", exact: true }).click();
   await page.getByRole("menuitem", { name: "English - 英语", exact: true }).click();
 
-  await expect(page.getByText("Default send", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
   await expect(accountButtons).toHaveText(["Sign in to ClawMuse"]);
   await expect(page.getByTestId("clawmuse-account")).toContainText("ClawMuse account");
 });
@@ -119,7 +119,7 @@ test("Settings language selector switches to Korean", async ({ page }) => {
   await page.getByRole("button", { name: "System", exact: true }).click();
   await page.getByRole("menuitem", { name: "한국어 - Korean", exact: true }).click();
 
-  await expect(page.getByText("기본 전송", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("언어", { exact: true }).first()).toBeVisible();
   await expect(page.getByTestId("clawmuse-open-account").filter({ hasText: /./ })).toHaveText([
     "ClawMuse 로그인",
   ]);
@@ -128,7 +128,7 @@ test("Settings language selector switches to Korean", async ({ page }) => {
   await page.getByRole("button", { name: "한국어", exact: true }).click();
   await page.getByRole("menuitem", { name: "English - 영어", exact: true }).click();
 
-  await expect(page.getByText("Default send", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
 });
 
 test("Compact home account entry uses the app language", async ({ page }, testInfo) => {

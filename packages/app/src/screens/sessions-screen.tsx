@@ -21,7 +21,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useVisibleHosts,
 } from "@/runtime/host-runtime";
-import { useNetworkStatus } from "@/runtime/network-status/model";
+import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 
 /** Long enough that a typed word is one request, short enough to feel live. */
@@ -212,7 +212,6 @@ function SessionsScreenContent() {
   const { t } = useTranslation();
   const importSession = useImportSession();
   const hosts = useVisibleHosts();
-  const networkStatus = useNetworkStatus();
   const [selectedHost, setSelectedHost] = useState(ALL_HOSTS_OPTION_ID);
   const [searchInput, setSearchInput] = useState("");
   const search = useDebouncedValue(searchInput, SEARCH_DEBOUNCE_MS).trim();
@@ -222,6 +221,7 @@ function SessionsScreenContent() {
     [historyServerId, hosts],
   );
   const connectionStatuses = useHostRuntimeConnectionStatuses(targetServerIds);
+  const isNetworkOffline = useNetworkOfflineForHosts(connectionStatuses);
   const allTargetsOffline = useMemo(() => {
     if (targetServerIds.length === 0) return false;
     return targetServerIds.every((serverId) => {
@@ -329,10 +329,10 @@ function SessionsScreenContent() {
           ) : null}
         </View>
       ) : null}
-      {!networkStatus.online && agents.length > 0 ? (
+      {isNetworkOffline && agents.length > 0 ? (
         <SessionsOfflineBanner onRetry={handleRefresh} t={t} />
       ) : null}
-      {hostErrors.length > 0 && networkStatus.online && !allTargetsOffline ? (
+      {hostErrors.length > 0 && !isNetworkOffline && !allTargetsOffline ? (
         <SessionHostErrorsBanner errors={hostErrors} t={t} />
       ) : null}
       <SessionsScreenBody
@@ -340,7 +340,7 @@ function SessionsScreenContent() {
         emptyText={emptyText}
         isInitialLoad={isInitialLoad}
         isManualRefresh={isManualRefresh}
-        isOnline={networkStatus.online}
+        isOnline={!isNetworkOffline}
         isSearching={isSearching}
         allTargetsOffline={allTargetsOffline}
         listFooterComponent={listFooterComponent}

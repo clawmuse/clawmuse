@@ -2,12 +2,11 @@ import { expect, type Locator, type TestInfo, type Page } from "@playwright/test
 import { buildAgentRoute, seedMockAgentWorkspace, type MockAgentWorkspace } from "./mock-agent";
 import { readReplicaCache } from "./replica-cache-storage";
 import {
-  delayAgentBootstrapTailResponse,
+  delayAgentTimelineResumeResponse,
   delayAgentOlderTimelineResponse,
   holdDaemonHydration,
   holdAgentOlderTimelinePages,
   type AgentTimelineResponseGate,
-  type BootstrapTimelineGate,
   type OlderTimelinePagesGate,
   type OlderTimelinePagesOptions,
 } from "./agent-timeline-gate";
@@ -384,6 +383,7 @@ export async function expectLoadedTimelineDoesNotScroll(page: Page): Promise<voi
 export async function reloadAgentTimelineFromPersistedReplica(
   page: Page,
   agent: LongTimelineAgent,
+  url = page.url(),
 ): Promise<void> {
   await expect
     .poll(async () => {
@@ -391,11 +391,17 @@ export async function reloadAgentTimelineFromPersistedReplica(
       const timeline = cache?.hosts
         ?.flatMap((host) => host.timelines)
         .find((candidate) => candidate.agentId === agent.agentId);
-      return timeline?.items?.length === 50;
+      return Boolean(
+        timeline?.range &&
+        timeline.items?.some(
+          (item) => item.kind === "user_message" && item.text === agent.newestPrompt,
+        ),
+      );
     })
     .toBe(true);
 
-  await page.reload();
+  if (page.url() === url) await page.reload();
+  else await page.goto(url);
   await expectTimelinePromptVisible(page, agent.newestPrompt);
 }
 
@@ -605,11 +611,11 @@ export async function expectTimelineAtHistoryStart(page: Page): Promise<void> {
     .toBeLessThanOrEqual(HISTORY_START_THRESHOLD_PX);
 }
 
-export async function holdBootstrapTimelinePage(
+export async function holdTimelineResumePage(
   page: Page,
   agent: LongTimelineAgent,
-): Promise<BootstrapTimelineGate> {
-  return delayAgentBootstrapTailResponse(page, agent.agentId);
+): Promise<AgentTimelineResponseGate> {
+  return delayAgentTimelineResumeResponse(page, agent.agentId);
 }
 
 export async function sendLiveTurnBeforeHydration(agent: LongTimelineAgent): Promise<string> {

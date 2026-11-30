@@ -26,6 +26,6 @@ describe("iOS PaseoScrollViewComponentView gesture attachment", () => {
     const iosSource = readFileSync(join(__dirname, "ios/PaseoScrollViewComponentView.mm"), "utf8");
     expect(iosSource).not.toMatch(/-\s*\([^)]*\)\s*contentView\b/);
     expect(iosSource).not.toMatch(/@property[^;]*\bcontentView\b/);
-    expect(iosSource).toContain("- (UIView *)scrollContentView");
+    expect(iosSource).toContain("- (UIView *)paseoScrollContentView");
   });
 });

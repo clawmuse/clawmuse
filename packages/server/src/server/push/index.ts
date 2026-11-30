@@ -1,6 +1,12 @@
 import type pino from "pino";
 import type { AgentNotificationReason } from "@getpaseo/protocol/agent-attention-notification";
 import type { PushNotificationPreferences } from "@getpaseo/protocol/messages";
+import {
+  normalizeNotificationPreferences,
+  shouldDeliverNotification,
+  type NotificationKind,
+  type NotificationPreferences,
+} from "@getpaseo/protocol/notification-preferences";
 
 import { PushService, type PushPayload } from "./push-service.js";
 import { PushTokenStore } from "./token-store.js";
@@ -17,10 +23,28 @@ export interface SendAgentPushEventInput {
   withoutPreviewPayload: PushPayload;
 }
 
+// COMPAT(pushNotificationPreferences): added in v0.18.0, remove after 2027-06-01.
+// Mobile apps predating notification preferences cannot opt back into finished pushes, so
+// tokens registered without explicit preferences retain the pre-v0.18 push filter.
+const LEGACY_PUSH_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  enabled: true,
+  events: {
+    agentPermission: true,
+    agentError: false,
+    agentFinished: true,
+    terminalNeedsInput: true,
+    terminalFinished: true,
+  },
+  plugins: {
+    enabled: true,
+    muted: [],
+  },
+};
+
 export interface PushNotifications {
   renew(token: string, preferences?: PushNotificationPreferences): void;
   revoke(token: string): void;
-  send(payload: PushPayload): Promise<void>;
+  send(payload: PushPayload, kind?: NotificationKind): Promise<void>;
   sendAgentEvent(input: SendAgentPushEventInput): Promise<void>;
   hasAlertSubscriber?(input: {
     reason: AgentNotificationReason;
@@ -35,18 +59,16 @@ function allowsReason(
   reason: AgentNotificationReason,
   preferences: PushNotificationPreferences | undefined,
 ): boolean {
-  switch (reason) {
-    case "permission":
-      return preferences?.permission ?? true;
-    case "finished":
-      return preferences?.finished ?? true;
-    case "error":
-      // Legacy clients without preferences retain pre-v1.5.11 behavior; modern
-      // clients send explicit preferences (with `error: true` by default).
-      return preferences?.error ?? false;
-    case "running":
-      return preferences?.running ?? false;
-  }
+  if (preferences?.enabled === false) return false;
+  const explicit = preferences?.[reason];
+  if (explicit !== undefined) return explicit;
+  if (reason === "running") return false;
+  const hasStructuredPreferences =
+    preferences?.enabled !== undefined || preferences?.events || preferences?.plugins;
+  const normalized = hasStructuredPreferences
+    ? normalizeNotificationPreferences(preferences)
+    : LEGACY_PUSH_NOTIFICATION_PREFERENCES;
+  return shouldDeliverNotification(normalized, { kind: "agent", reason });
 }
 
 export function createPushNotifications(options: {
@@ -69,9 +91,22 @@ export function createPushNotifications(options: {
     revoke(token) {
       store.revokeToken(token);
     },
-    async send(payload) {
-      const tokens = store.getActiveTokens();
-      options.logger.info({ tokenCount: tokens.length }, "Sending push notification");
+    async send(payload, kind) {
+      const subscriptions = store.getActiveSubscriptions();
+      const tokens = subscriptions
+        .filter((entry) => {
+          const preferences =
+            entry.preferences !== undefined
+              ? normalizeNotificationPreferences(entry.preferences)
+              : LEGACY_PUSH_NOTIFICATION_PREFERENCES;
+          if (kind?.kind === "agent") return allowsReason(kind.reason, entry.preferences);
+          return kind ? shouldDeliverNotification(preferences, kind) : preferences.enabled;
+        })
+        .map((entry) => entry.token);
+      options.logger.info(
+        { tokenCount: tokens.length, activeTokenCount: subscriptions.length, kind },
+        "Sending push notification",
+      );
       if (tokens.length === 0) return;
       await deliver(tokens, payload);
     },

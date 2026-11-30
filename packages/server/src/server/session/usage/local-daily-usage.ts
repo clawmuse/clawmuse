@@ -106,24 +106,12 @@ export interface LocalDailyUsageCollectorOptions {
   getExtraEnvs?: () => readonly (ProviderEnvMap | undefined)[];
 }
 
+const PAREN_EFFORT_SUFFIX_PATTERN =
+  /\s*\((?:minimal|low|medium|high|xhigh|extra[\s-]?high|max|thinking)(?:[\s,/]+(?:minimal|low|medium|high|xhigh|extra[\s-]?high|max|thinking))*\)\s*$/iu;
+
 function capitalizeWord(word: string): string {
   if (!word) return word;
   return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
-}
-
-function formatEffortLabel(effort: string): string {
-  switch (effort.toLowerCase()) {
-    case "xhigh":
-      return "XHigh";
-    case "high":
-      return "High";
-    case "medium":
-      return "Medium";
-    case "low":
-      return "Low";
-    default:
-      return capitalizeWord(effort);
-  }
 }
 
 function formatAntigravityModelShort(withoutSuffix: string): string | null {
@@ -138,31 +126,32 @@ function formatAntigravityModelShort(withoutSuffix: string): string | null {
     return "Gemini Flash Worker";
   }
   const geminiMatch = withoutSuffix.match(
-    /^gemini-([\d.]+)-([a-z0-9]+)(?:-(low|medium|high|xhigh))?$/iu,
+    /^gemini-([\d.]+)-([a-z0-9]+)(?:-(?:minimal|low|medium|high|xhigh|thinking))?$/iu,
   );
   if (geminiMatch) {
     const version = geminiMatch[1] ?? "";
     const variant = capitalizeWord(geminiMatch[2] ?? "");
-    const effort = geminiMatch[3] ? ` (${formatEffortLabel(geminiMatch[3])})` : "";
-    return `Gemini ${version} ${variant}${effort}`;
+    return `Gemini ${version} ${variant}`;
   }
-  const gptOssMatch = withoutSuffix.match(/^gpt-oss-(\d+b)-(low|medium|high|xhigh)$/iu);
+  const gptOssMatch = withoutSuffix.match(
+    /^gpt-oss-(\d+b)(?:-(?:minimal|low|medium|high|xhigh|thinking))?$/iu,
+  );
   if (gptOssMatch) {
-    return `GPT-OSS ${(gptOssMatch[1] ?? "").toUpperCase()} (${formatEffortLabel(gptOssMatch[2] ?? "")})`;
+    return `GPT-OSS ${(gptOssMatch[1] ?? "").toUpperCase()}`;
   }
   return null;
 }
 
 function formatClaudeModelShort(withoutSuffix: string): string | null {
   const claudeEffortMatch = withoutSuffix.match(
-    /^claude-([a-z]+)-(\d+)(?:-(\d+))?-(low|medium|high|xhigh)$/iu,
+    /^claude-([a-z]+)-(\d+)(?:-(\d+))?-(?:minimal|low|medium|high|xhigh|max|thinking)$/iu,
   );
   if (claudeEffortMatch) {
     const family = capitalizeWord(claudeEffortMatch[1] ?? "Claude");
     const major = claudeEffortMatch[2] ?? "";
     const minor = claudeEffortMatch[3];
     const ver = minor ? `${major}.${minor}` : major;
-    return `Claude ${family} ${ver} (${formatEffortLabel(claudeEffortMatch[4] ?? "")})`;
+    return `Claude ${family} ${ver}`;
   }
 
   const claudeMatch = withoutSuffix.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?$/iu);
@@ -180,8 +169,10 @@ export function formatUsageModelShort(id: string): string {
   if (!trimmed) return id;
   const withoutSuffix = trimmed
     .replace(/\[[^\]]*\]\s*$/u, "")
+    .replace(PAREN_EFFORT_SUFFIX_PATTERN, "")
     .replace(/-\d{6,8}$/u, "")
-    .replace(/^.*\//u, "");
+    .replace(/^.*\//u, "")
+    .trim();
 
   const agyFormatted = formatAntigravityModelShort(withoutSuffix);
   if (agyFormatted) return agyFormatted;
@@ -190,7 +181,9 @@ export function formatUsageModelShort(id: string): string {
   if (claudeFormatted) return claudeFormatted;
 
   if (/^gpt-/iu.test(withoutSuffix)) {
-    return withoutSuffix.toUpperCase();
+    return withoutSuffix
+      .replace(/-(?:minimal|low|medium|high|xhigh|thinking)$/iu, "")
+      .toUpperCase();
   }
   return withoutSuffix || trimmed;
 }

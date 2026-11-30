@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/horizontal-scroll-boundary";
 import { STATUS_RING_HALO_INSET } from "@/components/status-ring/geometry";
 import { COMPACT_ACTION_BUTTON_SIZE } from "@/components/ui/control-geometry";
+import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { isWeb } from "@/constants/platform";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePanelAwareHorizontalScrollGesture } from "@/mobile-panels/gestures";
@@ -83,7 +84,7 @@ export function ComposerTrackBar({
     );
   }
   return (
-    <View style={styles.bar} pointerEvents="box-none">
+    <View style={styles.bar} dataSet={CHAT_COLUMN_RAIL_DATASET} pointerEvents="box-none">
       <View style={styles.trackViewport} pointerEvents="box-none">
         <GestureDetector gesture={scrollGesture}>
           <Animated.ScrollView

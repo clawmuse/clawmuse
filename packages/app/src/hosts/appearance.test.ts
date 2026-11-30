@@ -4,6 +4,7 @@ import {
   defaultHostAppearance,
   normalizeStoredHostAppearance,
   resolveHostBadgeDisplay,
+  resolveHostIcon,
   selectHostBadges,
 } from "@/hosts/appearance";
 
@@ -16,7 +17,7 @@ function host(
 }
 
 describe("normalizeStoredHostAppearance", () => {
-  it("defaults when the stored registry predates the field or holds junk", () => {
+  it("defaults without writing an icon field so untouched records stay downgrade-safe", () => {
     const expected = { color: "none", badgeDisplay: null, hidden: false };
     expect(normalizeStoredHostAppearance(undefined)).toEqual(expected);
     expect(normalizeStoredHostAppearance(null)).toEqual(expected);
@@ -24,11 +25,52 @@ describe("normalizeStoredHostAppearance", () => {
     expect(normalizeStoredHostAppearance({})).toEqual(expected);
     expect(normalizeStoredHostAppearance({ color: "chartreuse" })).toEqual(expected);
     expect(normalizeStoredHostAppearance({ badgeDisplay: "loud" })).toEqual(expected);
+    expect("icon" in defaultHostAppearance()).toBe(false);
+  });
+
+  it("preserves an unknown stored icon on disk while falling back at render time", () => {
+    const normalized = normalizeStoredHostAppearance({
+      color: "teal",
+      icon: "spaceship",
+      badgeDisplay: "icon",
+    });
+    expect(normalized).toEqual({
+      color: "teal",
+      icon: "spaceship",
+      badgeDisplay: "icon",
+      hidden: false,
+    });
+    expect(resolveHostIcon({ appearance: normalized })).toBe("server");
+    expect(resolveHostIcon({ appearance: normalized, detectedMachineKind: "laptop" })).toBe(
+      "laptop",
+    );
+  });
+
+  it("keeps icon absent on stored entries that predate host icons", () => {
+    const normalized = normalizeStoredHostAppearance({
+      color: "teal",
+      badgeDisplay: "icon",
+      hidden: false,
+    });
+    expect(normalized).toEqual({
+      color: "teal",
+      badgeDisplay: "icon",
+      hidden: false,
+    });
+    expect("icon" in normalized).toBe(false);
   });
 
   it("round-trips a value the user actually chose", () => {
-    expect(normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon" })).toEqual({
+    expect(
+      normalizeStoredHostAppearance({
+        color: "teal",
+        icon: "laptop",
+        badgeDisplay: "icon",
+        hidden: false,
+      }),
+    ).toEqual({
       color: "teal",
+      icon: "laptop",
       badgeDisplay: "icon",
       hidden: false,
     });
@@ -38,11 +80,49 @@ describe("normalizeStoredHostAppearance", () => {
     expect(
       normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon", hidden: true }),
     ).toEqual({ color: "teal", badgeDisplay: "icon", hidden: true });
-    expect(normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon" })).toEqual({
+    expect(
+      normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon", hidden: false }),
+    ).toEqual({
       color: "teal",
       badgeDisplay: "icon",
       hidden: false,
     });
+  });
+});
+
+describe("resolveHostIcon", () => {
+  it("prefers an explicit user icon over daemon auto-detection", () => {
+    expect(
+      resolveHostIcon({
+        appearance: { color: "none", icon: "workstation", badgeDisplay: null, hidden: false },
+        detectedMachineKind: "laptop",
+      }),
+    ).toBe("workstation");
+  });
+
+  it("uses the daemon-detected machine kind while the user icon is auto (null)", () => {
+    expect(
+      resolveHostIcon({
+        appearance: defaultHostAppearance(),
+        detectedMachineKind: "laptop",
+      }),
+    ).toBe("laptop");
+    expect(
+      resolveHostIcon({
+        appearance: defaultHostAppearance(),
+        detectedMachineKind: "container",
+      }),
+    ).toBe("container");
+  });
+
+  it("falls back to server when the detected machine kind is absent or unknown", () => {
+    expect(resolveHostIcon({ appearance: defaultHostAppearance() })).toBe("server");
+    expect(
+      resolveHostIcon({ appearance: defaultHostAppearance(), detectedMachineKind: null }),
+    ).toBe("server");
+    expect(
+      resolveHostIcon({ appearance: defaultHostAppearance(), detectedMachineKind: "future-kind" }),
+    ).toBe("server");
   });
 });
 
@@ -62,13 +142,13 @@ describe("resolveHostBadgeDisplay", () => {
   it("prefers an explicit choice over either default", () => {
     expect(
       resolveHostBadgeDisplay({
-        appearance: { color: "none", badgeDisplay: "icon", hidden: false },
+        appearance: { color: "none", icon: "server", badgeDisplay: "icon", hidden: false },
         isLocalHost: true,
       }),
     ).toBe("icon");
     expect(
       resolveHostBadgeDisplay({
-        appearance: { color: "none", badgeDisplay: "hidden", hidden: false },
+        appearance: { color: "none", icon: "server", badgeDisplay: "hidden", hidden: false },
         isLocalHost: false,
       }),
     ).toBe("hidden");
@@ -84,7 +164,7 @@ describe("resolveHostBadgeDisplay", () => {
     ).toBeNull();
     expect(
       resolveHostBadgeDisplay({
-        appearance: { color: "none", badgeDisplay: "icon", hidden: false },
+        appearance: { color: "none", icon: "server", badgeDisplay: "icon", hidden: false },
         isLocalHost: false,
         localHostResolutionPending: true,
       }),
@@ -105,7 +185,12 @@ describe("selectHostBadges", () => {
   it("omits a host the user hid and keeps its sibling", () => {
     const badges = selectHostBadges({
       hosts: [
-        host("alpha", "Alpha", { color: "none", badgeDisplay: "hidden", hidden: false }),
+        host("alpha", "Alpha", {
+          color: "none",
+          icon: "server",
+          badgeDisplay: "hidden",
+          hidden: false,
+        }),
         host("beta", "Beta"),
       ],
       localServerId: null,
@@ -116,13 +201,21 @@ describe("selectHostBadges", () => {
       serverId: "beta",
       label: "Beta",
       color: "none",
+      icon: "server",
       showLabel: true,
     });
   });
 
   it("keeps an icon-only host in the map without its label", () => {
     const badges = selectHostBadges({
-      hosts: [host("alpha", "Alpha", { color: "teal", badgeDisplay: "icon", hidden: false })],
+      hosts: [
+        host("alpha", "Alpha", {
+          color: "teal",
+          icon: "mini",
+          badgeDisplay: "icon",
+          hidden: false,
+        }),
+      ],
       localServerId: null,
       enabled: true,
     });
@@ -130,6 +223,7 @@ describe("selectHostBadges", () => {
       serverId: "alpha",
       label: "Alpha",
       color: "teal",
+      icon: "mini",
       showLabel: false,
     });
   });
@@ -161,5 +255,27 @@ describe("selectHostBadges", () => {
       enabled: true,
     });
     expect(badges.size).toBe(0);
+  });
+
+  it("applies daemon-detected machine kind for auto icons while respecting explicit overrides", () => {
+    const badges = selectHostBadges({
+      hosts: [
+        host("alpha", "Alpha"),
+        host("beta", "Beta", {
+          color: "sky",
+          icon: "workstation",
+          badgeDisplay: "name",
+          hidden: false,
+        }),
+      ],
+      localServerId: null,
+      detectedMachineKindByServerId: new Map([
+        ["alpha", "laptop"],
+        ["beta", "cloud"],
+      ]),
+      enabled: true,
+    });
+    expect(badges.get("alpha")?.icon).toBe("laptop");
+    expect(badges.get("beta")?.icon).toBe("workstation");
   });
 });

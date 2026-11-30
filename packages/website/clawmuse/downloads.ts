@@ -11,6 +11,7 @@ export interface DownloadFile {
   size: number;
   sha256: string;
   version?: string;
+  mirrored?: boolean;
 }
 
 export interface ReleaseManifest {
@@ -84,11 +85,12 @@ const INSTALLER_MIRROR_BASE = "https://agent-relay.clawmuse.com/updates/installe
 
 // Publication must verify the mirror before updating the manifest; see docs/release.md.
 export function installerMirrorUrl(file: DownloadFile): string {
-  return `${INSTALLER_MIRROR_BASE}/v${fileVersion(file)}/${encodeURIComponent(file.filename)}`;
+  const versionFromDownload = /\/releases\/download\/v([^/]+)\//.exec(file.url)?.[1];
+  return `${INSTALLER_MIRROR_BASE}/v${fileVersion(file, versionFromDownload)}/${encodeURIComponent(file.filename)}`;
 }
 
 export function installerDownloadUrl(file: DownloadFile, mirrored = true): string {
-  return mirrored ? installerMirrorUrl(file) : file.url;
+  return (file.mirrored ?? mirrored) ? installerMirrorUrl(file) : file.url;
 }
 
 // The release page lists every installer with its checksums for anyone who wants them.

@@ -5,6 +5,7 @@ import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { isMainModule } from "./is-main-module.mjs";
+import { compareReleaseVersions } from "./release-version-utils.mjs";
 import { prepareDesktopUpdates, verifyDesktopUpdateManifests } from "./prepare-desktop-updates.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -217,19 +218,17 @@ function buildDownloadManifest({
   };
 }
 
-async function loadSameVersionBetaFiles(manifestPath, version) {
+async function loadBetaManifest(manifestPath) {
   let raw;
   try {
     raw = await readFile(manifestPath, "utf8");
   } catch (error) {
-    if (error?.code === "ENOENT") return [];
+    if (error?.code === "ENOENT") return null;
     throw error;
   }
   const existing = JSON.parse(raw);
-  if (!existing || existing.version !== version || !Array.isArray(existing.files)) {
-    return [];
-  }
-  return existing.files.filter(
+  if (!existing || !Array.isArray(existing.files)) return null;
+  const files = existing.files.filter(
     (item) =>
       item &&
       typeof item.filename === "string" &&
@@ -238,34 +237,58 @@ async function loadSameVersionBetaFiles(manifestPath, version) {
       Number.isInteger(item.size) &&
       item.size >= 1_000_000,
   );
+  return { ...existing, files };
 }
 
-export async function prepareClawmuseDownloads(
-  directory,
-  {
-    beta = false,
-    mergeExisting = false,
-    noMirror = false,
-    metadataPath,
-    version: explicitVersion,
-    rootDir = root,
-  } = {},
-) {
-  const version =
-    explicitVersion ||
-    JSON.parse(await readFile(resolve(rootDir, "packages/desktop/package.json"), "utf8")).version;
-  const isBeta = beta || version.includes("-beta.");
-  const manifestPath = resolve(
-    rootDir,
-    isBeta
-      ? "packages/website/clawmuse/beta-releases.json"
-      : "packages/website/clawmuse/releases.json",
+function mergeInstallerFiles({ previous, version, rollingPlatform, files }) {
+  // Retain checksums for existing downloads while pointing Windows users to the latest rebuild.
+  const mergedFilesMap = new Map();
+
+  if (
+    rollingPlatform &&
+    previous?.files.length &&
+    compareReleaseVersions(previous.version, version) > 0
+  ) {
+    throw new Error(`Beta downloads have advanced to ${previous.version}`);
+  }
+  if (previous) {
+    for (const prev of previous.files) {
+      if ((prev.version ?? previous.version) !== version) continue;
+      const replacing = files.find((file) => file.filename === prev.filename);
+      if (
+        rollingPlatform &&
+        replacing &&
+        (replacing.sha256 !== prev.sha256 || replacing.size !== prev.size)
+      ) {
+        throw new Error(`Refusing to change published installer ${prev.filename}`);
+      }
+      mergedFilesMap.set(
+        prev.filename,
+        rollingPlatform ? { ...prev, mirrored: prev.mirrored ?? previous.mirrored } : prev,
+      );
+    }
+  }
+  for (const file of files) {
+    mergedFilesMap.set(file.filename, file);
+  }
+  const allFiles = [...mergedFilesMap.values()].sort((a, b) =>
+    a.filename.localeCompare(b.filename),
   );
-  const stableManifest = JSON.parse(
-    await readFile(resolve(rootDir, "packages/website/clawmuse/releases.json"), "utf8"),
+  const windowsRevision = (file) => Number(file.filename.match(/-r(\d+)\.exe$/)?.[1] ?? 0);
+  const currentFiles = allFiles.filter(
+    (file) =>
+      file.platform !== "windows" ||
+      !allFiles.some(
+        (other) =>
+          other.platform === "windows" &&
+          other.arch === file.arch &&
+          windowsRevision(other) > windowsRevision(file),
+      ),
   );
-  const metadataByName = await loadMetadataMap(metadataPath);
-  const downloadBase = `https://github.com/endvin/clawmuse-releases/releases/download/v${version}`;
+  return { allFiles, currentFiles };
+}
+
+async function collectReleaseFiles({ directory, metadataByName, version, downloadBase }) {
   const candidateNames = [
     ...new Set([...(await readdir(directory)), ...metadataByName.keys()]),
   ].sort();
@@ -289,6 +312,56 @@ export async function prepareClawmuseDownloads(
     });
   }
   if (files.length === 0) throw new Error("No completed ClawMuse installers found");
+  return files;
+}
+
+function retainPendingPlatformFiles(manifest, previous) {
+  if (previous) {
+    const updated = new Set(manifest.files.map((file) => file.platform));
+    manifest.files = [...manifest.files];
+    for (const file of previous.files) {
+      if (updated.has(file.platform)) continue;
+      manifest.files.push({
+        ...file,
+        version: file.version ?? previous.version,
+        mirrored: file.mirrored ?? previous.mirrored,
+      });
+    }
+  }
+}
+
+export async function prepareClawmuseDownloads(
+  directory,
+  {
+    beta = false,
+    mergeExisting = false,
+    noMirror = false,
+    metadataPath,
+    version: explicitVersion,
+    rootDir = root,
+    rollingPlatform,
+    writeManifest = true,
+  } = {},
+) {
+  const version =
+    explicitVersion ||
+    JSON.parse(await readFile(resolve(rootDir, "packages/desktop/package.json"), "utf8")).version;
+  const isBeta = beta || version.includes("-beta.");
+  const manifestPath = resolve(
+    rootDir,
+    isBeta
+      ? "packages/website/clawmuse/beta-releases.json"
+      : "packages/website/clawmuse/releases.json",
+  );
+  const stableManifest = JSON.parse(
+    await readFile(resolve(rootDir, "packages/website/clawmuse/releases.json"), "utf8"),
+  );
+  const metadataByName = await loadMetadataMap(metadataPath);
+  const downloadBase = `https://github.com/endvin/clawmuse-releases/releases/download/v${version}`;
+  const files = await collectReleaseFiles({ directory, metadataByName, version, downloadBase });
+  if (rollingPlatform && (!isBeta || files.some((file) => file.platform !== rollingPlatform))) {
+    throw new Error(`Expected only ${rollingPlatform} installers for the beta rollout`);
+  }
 
   // A website installer must have a usable update feed from the same build.
   const desktopPlatforms = new Set(
@@ -305,30 +378,13 @@ export async function prepareClawmuseDownloads(
   ) {
     throw new Error("Expected an Apple App Store URL");
   }
-  // Retain checksums for existing downloads while pointing Windows users to the latest rebuild.
-  const mergedFilesMap = new Map();
-  if (isBeta && mergeExisting) {
-    for (const prev of await loadSameVersionBetaFiles(manifestPath, version)) {
-      mergedFilesMap.set(prev.filename, prev);
-    }
-  }
-  for (const file of files) {
-    mergedFilesMap.set(file.filename, file);
-  }
-  const allFiles = [...mergedFilesMap.values()].sort((a, b) =>
-    a.filename.localeCompare(b.filename),
-  );
-  const windowsRevision = (file) => Number(file.filename.match(/-r(\d+)\.exe$/)?.[1] ?? 0);
-  const currentFiles = allFiles.filter(
-    (file) =>
-      file.platform !== "windows" ||
-      !allFiles.some(
-        (other) =>
-          other.platform === "windows" &&
-          other.arch === file.arch &&
-          windowsRevision(other) > windowsRevision(file),
-      ),
-  );
+  const previous = isBeta && mergeExisting ? await loadBetaManifest(manifestPath) : null;
+  const { allFiles, currentFiles } = mergeInstallerFiles({
+    previous,
+    version,
+    rollingPlatform,
+    files,
+  });
   const manifest = buildDownloadManifest({
     isBeta,
     version,
@@ -337,7 +393,8 @@ export async function prepareClawmuseDownloads(
     currentFiles,
     appStoreUrl,
   });
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  if (rollingPlatform) retainPendingPlatformFiles(manifest, previous);
+  if (writeManifest) await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   await mkdir(directory, { recursive: true });
   const checksumsPath = resolve(directory, "SHA256SUMS.txt");
   await writeFile(
@@ -347,6 +404,7 @@ export async function prepareClawmuseDownloads(
   return {
     version,
     manifestPath,
+    manifest,
     checksumsPath,
     currentCount: currentFiles.length,
     totalCount: allFiles.length,

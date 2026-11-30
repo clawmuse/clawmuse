@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "../../app/e2e/support/fixtures";
 import { gotoAppShell, openSettings } from "../../app/e2e/support/helpers/app";
@@ -65,19 +65,21 @@ async function expectEditorOpened(input: {
   path: string;
   afterCount: number;
 }): Promise<void> {
+  const expectedPath = await realpath(input.path);
   await expect
     .poll(
       async () => {
         const records = await readEditorOpenRecords(input.recordPath);
-        return records
-          .slice(input.afterCount)
-          .some(
-            (record) => record.editorId === input.editorId && record.workspacePath === input.path,
-          );
+        return Promise.all(
+          records.slice(input.afterCount).map(async ({ editorId, workspacePath }) => ({
+            editorId,
+            workspacePath: await realpath(workspacePath).catch(() => workspacePath),
+          })),
+        );
       },
       { timeout: 30_000 },
     )
-    .toBe(true);
+    .toContainEqual({ editorId: input.editorId, workspacePath: expectedPath });
 }
 
 async function createEditorPreferenceFixture(page: Page, withWorkspace: WithWorkspace) {

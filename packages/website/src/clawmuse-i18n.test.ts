@@ -99,7 +99,7 @@ describe("ClawMuse website languages", () => {
   });
 
   it("publishes distinct bilingual agent pages with setup and source information", () => {
-    expect(agentRoutes.length).toBe(47);
+    expect(agentRoutes.length).toBe(48);
     expect(new Set(agentRoutes).size).toBe(agentRoutes.length);
     expect(isAgentPage("/agents/not-a-provider")).toBe(false);
     expect(agentRoutes).toContain("/agents/codewhale");

@@ -1,6 +1,10 @@
 import type pino from "pino";
 import { existsSync, readFileSync } from "node:fs";
-import type { PushNotificationPreferences } from "@getpaseo/protocol/messages";
+import { normalizeNotificationPreferences } from "@getpaseo/protocol/notification-preferences";
+import {
+  PushNotificationPreferencesSchema,
+  type PushNotificationPreferences,
+} from "@getpaseo/protocol/messages";
 
 import { ensurePrivateFile, writePrivateFileAtomicSync } from "../private-files.js";
 
@@ -16,42 +20,18 @@ interface InternalSubscriptionEntry {
 }
 
 function normalizePreferences(value: unknown): PushNotificationPreferences | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-  const candidate = value as Record<string, unknown>;
-  const normalized: PushNotificationPreferences = {};
-  let hasAny = false;
-  for (const key of [
-    "permission",
-    "finished",
-    "error",
-    "running",
-    "showPreview",
-    "suppressWhenActive",
-  ] as const) {
-    if (typeof candidate[key] === "boolean") {
-      normalized[key] = candidate[key];
-      hasAny = true;
-    }
-  }
-  return hasAny ? normalized : {};
+  const parsed = PushNotificationPreferencesSchema.safeParse(value);
+  if (!parsed.success) return undefined;
+  const { enabled, events, plugins, ...legacy } = parsed.data;
+  if (enabled === undefined && events === undefined && plugins === undefined) return legacy;
+  return { ...legacy, ...normalizeNotificationPreferences(parsed.data) };
 }
 
 function arePreferencesEqual(
   left: PushNotificationPreferences | undefined,
   right: PushNotificationPreferences | undefined,
 ): boolean {
-  if (left === right) return true;
-  if (!left || !right) return false;
-  return (
-    left.permission === right.permission &&
-    left.finished === right.finished &&
-    left.error === right.error &&
-    left.running === right.running &&
-    left.showPreview === right.showPreview &&
-    left.suppressWhenActive === right.suppressWhenActive
-  );
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 /**
@@ -186,7 +166,13 @@ export class PushTokenStore {
         const expiresAt = this.now() + this.leaseMs;
         for (const token of legacyTokens) {
           const normalized = token.trim();
-          if (normalized) migrated.set(normalized, { expiresAt });
+          if (normalized) {
+            const existing = migrated.get(normalized);
+            migrated.set(normalized, {
+              expiresAt,
+              ...(existing?.preferences !== undefined ? { preferences: existing.preferences } : {}),
+            });
+          }
         }
         this.persist(migrated);
         this.subscriptions = migrated;

@@ -1,6 +1,8 @@
 import { findMountedWindowStart } from "@/agent-stream/history-window";
 import { z } from "zod";
 import {
+  AgentBackgroundWorkSummarySchema,
+  AgentMetricSchema,
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   ForgeWebSchema,
@@ -74,7 +76,7 @@ export interface CachedTimeline {
 }
 
 const PERSIST_DELAY_MS = 1_000;
-const MAX_TIMELINE_ITEMS = 50;
+const MAX_TIMELINE_ITEMS = 150;
 const MAX_CACHE_BYTES = 32 * 1024 * 1024;
 const IsoDateSchema = z.iso.datetime();
 const TimelinePositionSchema = z.strictObject({
@@ -128,6 +130,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     ...TimelineItemBaseShape,
     kind: z.literal("assistant_message"),
     messageId: z.string().optional(),
+    turnMetrics: z.array(AgentMetricSchema).optional(),
     text: z.string(),
     // Reject old caches containing display fragments; refetch the complete source text.
   }),
@@ -162,6 +165,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     ...TimelineItemBaseShape,
     kind: z.literal("tool_call"),
     provider: AgentProviderSchema,
+    turnMetrics: z.array(AgentMetricSchema).optional(),
     item: AgentTimelineItemPayloadSchema.refine((item) => item.type === "tool_call"),
   }),
   z.strictObject({
@@ -236,7 +240,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   updatedAt: IsoDateSchema,
   lastUserMessageAt: IsoDateSchema.nullable(),
   status: AgentStatusSchema,
-  backgroundWork: z.object({ count: z.number().int().nonnegative() }).optional(),
+  backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
   activeTurn: z
     .strictObject({
       turnId: z.string(),
@@ -397,15 +401,19 @@ const DirectoryCheckpointSchema = z.strictObject({
   agents: DirectoryCursorSchema.optional(),
 });
 
-// Old checkpoints could describe a baseline that an overlapping refresh had discarded.
-// Revalidate directory contents once without evicting cached rows or timelines.
+// A checkpoint is trusted only when this version wrote it. Earlier writers could store one for a
+// directory the cache no longer held: unversioned ones after an overlapping refresh, version 1
+// after an eviction, version 2 after another tab evicted the host. Rejecting them revalidates
+// directory contents once without evicting cached rows or timelines.
+const DIRECTORY_CHECKPOINT_VERSION = 3;
+
 const StoredDirectoryCheckpointSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
   cursors: DirectoryCheckpointSchema,
 });
 
 function serializeDirectoryCheckpoint(cursors: DirectoryCheckpoint) {
-  return { version: 1 as const, cursors };
+  return { version: DIRECTORY_CHECKPOINT_VERSION, cursors };
 }
 
 function deserializeDirectoryCheckpoint(payload: string): DirectoryCheckpoint {
@@ -478,6 +486,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         ...base,
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
+        ...(item.turnMetrics ? { turnMetrics: item.turnMetrics } : {}),
         text: item.text,
       };
     case "thought":
@@ -512,6 +521,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         ...base,
         kind: item.kind,
         provider: item.payload.data.provider,
+        ...(item.turnMetrics ? { turnMetrics: item.turnMetrics } : {}),
         item: serializeAgentToolCall(item.payload.data),
       };
     case "plugin":
@@ -571,6 +581,7 @@ function deserializeBuiltinTimelineItem(
         ...base,
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
+        ...(item.turnMetrics ? { turnMetrics: item.turnMetrics } : {}),
         text: item.text,
       };
     case "thought":
@@ -607,6 +618,7 @@ function deserializeBuiltinTimelineItem(
       return {
         ...base,
         kind: item.kind,
+        ...(item.turnMetrics ? { turnMetrics: item.turnMetrics } : {}),
         payload: {
           source: "agent",
           data: {
@@ -791,13 +803,84 @@ function serializeProject(project: ProjectDescriptor): StoredProject {
 
 function isTimelineItemStoredLosslessly(item: StreamItem): boolean {
   switch (item.kind) {
-    case "user_message":
-      return (item.images?.length ?? 0) === 0 && (item.attachments?.length ?? 0) === 0;
     case "tool_call":
       return item.payload.source === "agent";
     default:
       return true;
   }
+}
+
+interface PersistedTimelineCoverage {
+  range: { epoch: string; startSeq: number; endSeq: number } | null;
+  hasOlder: boolean;
+}
+
+function hasExactSingleEventStartSeq(item: StreamItem | undefined): boolean {
+  if (!item) return false;
+  return item.kind === "user_message" || item.kind === "notification" || item.kind === "compaction";
+}
+
+function resolvePersistedTimelineCoverage(input: {
+  canonicalItems: StreamItem[];
+  keptItems: StreamItem[];
+  serializedCount: number;
+  start: number;
+  range: AgentTimelineCursorState | null;
+  hasOlder: boolean;
+}): PersistedTimelineCoverage {
+  const { canonicalItems, keptItems, serializedCount, start, range } = input;
+  const hasCompleteKeptCoverage =
+    range !== null &&
+    range.retainedRanges === undefined &&
+    serializedCount === keptItems.length &&
+    keptItems.every(
+      (item) =>
+        isTimelineItemStoredLosslessly(item) &&
+        item.timelineCursor?.epoch === range.epoch &&
+        item.timelineCursor.seq >= range.startSeq &&
+        item.timelineCursor.seq <= range.endSeq,
+    ) &&
+    keptItems.some((item) => item.timelineCursor?.seq === range.endSeq);
+  if (!hasCompleteKeptCoverage || range === null) {
+    return { range: null, hasOlder: false };
+  }
+
+  if (start === 0) {
+    return {
+      range: { epoch: range.epoch, startSeq: range.startSeq, endSeq: range.endSeq },
+      hasOlder: input.hasOlder,
+    };
+  }
+
+  // When older turns were trimmed, a non-merging turn starter owns an exact seqStart
+  // as long as no discarded item before `start` extends to or past that sequence.
+  const firstKept = keptItems[0];
+  const firstKeptSeq = firstKept?.timelineCursor?.seq;
+  if (!hasExactSingleEventStartSeq(firstKept) || firstKeptSeq === undefined) {
+    return { range: null, hasOlder: false };
+  }
+
+  for (let index = 0; index < start; index += 1) {
+    const discarded = canonicalItems[index];
+    if (
+      discarded?.timelineCursor?.epoch !== range.epoch ||
+      discarded.timelineCursor.seq >= firstKeptSeq
+    ) {
+      return { range: null, hasOlder: false };
+    }
+  }
+
+  const allKeptAtOrAfterStart = keptItems.every(
+    (item) => item.timelineCursor !== undefined && item.timelineCursor.seq >= firstKeptSeq,
+  );
+  if (!allKeptAtOrAfterStart) {
+    return { range: null, hasOlder: false };
+  }
+
+  return {
+    range: { epoch: range.epoch, startSeq: firstKeptSeq, endSeq: range.endSeq },
+    hasOlder: true,
+  };
 }
 
 function serializeTimeline(timeline: CachedTimeline): StoredTimeline | null {
@@ -808,31 +891,21 @@ function serializeTimeline(timeline: CachedTimeline): StoredTimeline | null {
     items: canonicalItems,
     minMountedCount: MAX_TIMELINE_ITEMS,
   });
-  const items = canonicalItems
-    .slice(start)
-    .map(serializeTimelineItem)
-    .filter((item) => item !== null);
-  const range = timeline.range;
-  const canPersistCoverage =
-    range !== null &&
-    range.retainedRanges === undefined &&
-    canonicalItems.length <= MAX_TIMELINE_ITEMS &&
-    items.length === canonicalItems.length &&
-    canonicalItems.every(
-      (item) =>
-        isTimelineItemStoredLosslessly(item) &&
-        item.timelineCursor?.epoch === range.epoch &&
-        item.timelineCursor.seq >= range.startSeq &&
-        item.timelineCursor.seq <= range.endSeq,
-    ) &&
-    canonicalItems.some((item) => item.timelineCursor?.seq === range.endSeq);
+  const keptItems = canonicalItems.slice(start);
+  const items = keptItems.map(serializeTimelineItem).filter((item) => item !== null);
+  const coverage = resolvePersistedTimelineCoverage({
+    canonicalItems,
+    keptItems,
+    serializedCount: items.length,
+    start,
+    range: timeline.range,
+    hasOlder: timeline.hasOlder,
+  });
   return {
     agentId: timeline.agentId,
     items,
-    range: canPersistCoverage
-      ? { epoch: range.epoch, startSeq: range.startSeq, endSeq: range.endSeq }
-      : null,
-    hasOlder: canPersistCoverage ? timeline.hasOlder : false,
+    range: coverage.range,
+    hasOlder: coverage.hasOlder,
     ...(timeline.unsettledTurn
       ? {
           unsettledTurn: {
@@ -969,6 +1042,7 @@ export class ReplicaCache {
   private pendingUpserts = new Map<string, StructuredReplicaUpsert>();
   private pendingDeletes = new Map<string, ReplicaRowKey>();
   private pendingBaselines = new Set<string>();
+  // Hosts whose stored directory was evicted. Only a baseline stores their directory again.
   private readonly invalidatedHosts = new Set<string>();
   private readonly maxBytes: number;
   private totalBytes = 0;
@@ -1110,11 +1184,7 @@ export class ReplicaCache {
   private async deleteInvalidRow(row: ReplicaRow): Promise<void> {
     const invalidEntity = directoryEntityForRow(row);
     if (!invalidEntity) {
-      const changes = { upserts: [], deletes: [row] } satisfies ReplicaRowChanges;
-      await this.queueOperation(async () => {
-        await this.rowStore.apply(changes);
-        this.applyStoredChanges(changes);
-      });
+      await this.applyRepair(row.serverId, { upserts: [], deletes: [row] });
       return;
     }
 
@@ -1145,10 +1215,7 @@ export class ReplicaCache {
             ]
           : [],
     };
-    await this.queueOperation(async () => {
-      await this.rowStore.apply(changes);
-      this.applyStoredChanges(changes);
-    });
+    await this.applyRepair(row.serverId, changes);
   }
 
   private async repairInvalidDirectoryRows(
@@ -1171,9 +1238,17 @@ export class ReplicaCache {
             ]
           : [],
     };
-    await this.queueOperation(async () => {
-      await this.rowStore.apply(changes);
-      this.applyStoredChanges(changes);
+    await this.applyRepair(serverId, changes);
+  }
+
+  // A repair is queued behind writes that can evict its host. If one did, the host has no
+  // directory left for the repaired checkpoint to describe, so only the deletes still apply.
+  // A shared store also rejects the repair when another connection rewrote the directory.
+  private applyRepair(serverId: string, changes: ReplicaRowChanges): Promise<void> {
+    return this.queueOperation(async () => {
+      const applied = this.invalidatedHosts.has(serverId) ? { ...changes, upserts: [] } : changes;
+      const accepted = await this.rowStore.apply(applied, { directoryBaselines: new Set() });
+      this.applyStoredChanges(accepted ?? applied);
     });
   }
 
@@ -1183,7 +1258,6 @@ export class ReplicaCache {
     checkpoint?: DirectoryCheckpoint,
   ): void {
     if (!this.activeServerIds.has(serverId)) return;
-    if (this.invalidatedHosts.has(serverId)) return;
     for (const mutation of mutations) {
       if (mutation.type === "delete") {
         this.queueEntityDelete(serverId, mutation.kind, mutation.id);
@@ -1313,12 +1387,21 @@ export class ReplicaCache {
           await this.ensureStoredIndex();
           const changes = this.materializePendingChanges(pending);
           const { changes: boundedChanges, evicted } = await this.fitChangesToBudget(changes);
-          if (boundedChanges.upserts.length > 0 || boundedChanges.deletes.length > 0) {
-            await this.rowStore.apply(boundedChanges);
-            this.applyStoredChanges(boundedChanges);
+          const baselines = new Set(
+            [...pending.baselines].filter((serverId) => !evicted.has(serverId)),
+          );
+          if (
+            baselines.size > 0 ||
+            boundedChanges.upserts.length > 0 ||
+            boundedChanges.deletes.length > 0
+          ) {
+            const accepted = await this.rowStore.apply(boundedChanges, {
+              directoryBaselines: baselines,
+            });
+            this.applyStoredChanges(accepted ?? boundedChanges);
           }
-          for (const serverId of pending.baselines) {
-            if (!evicted.has(serverId)) this.invalidatedHosts.delete(serverId);
+          for (const serverId of baselines) {
+            this.invalidatedHosts.delete(serverId);
           }
         } catch {
           this.restorePendingChanges(pending);
@@ -1413,9 +1496,17 @@ export class ReplicaCache {
   }
 
   private materializePendingChanges(pending: PendingReplicaChanges): ReplicaRowChanges {
-    const deletes = new Map(pending.deletes.map((row) => [pendingRowKey(row), row]));
+    // Decided here, inside the serialized write, because eviction happens there too. A mutation
+    // queued before its host was evicted would otherwise store a checkpoint without its directory.
+    const isStorable = (row: ReplicaRowKey): boolean =>
+      row.kind === "timeline" ||
+      !this.invalidatedHosts.has(row.serverId) ||
+      pending.baselines.has(row.serverId);
+    const deletes = new Map(
+      pending.deletes.filter(isStorable).map((row) => [pendingRowKey(row), row]),
+    );
     const upserts: ReplicaRow[] = [];
-    for (const upsert of pending.upserts) {
+    for (const upsert of pending.upserts.filter(isStorable)) {
       const row = this.materializeUpsert(upsert);
       if (row) upserts.push(row);
       else deletes.set(pendingRowKey(upsert), upsert);
@@ -1564,8 +1655,10 @@ export class ReplicaCache {
       projectedTotal -= bytes;
       projectedBytes.delete(serverId);
       evicted.add(serverId);
-      this.invalidatedHosts.add(serverId);
       if (this.storedRows.has(serverId)) await this.rowStore.deleteHost(serverId);
+      // Only after the delete commits: a failed eviction leaves the rows stored, and writers that
+      // check this set must keep their checkpoint in step with those rows.
+      this.invalidatedHosts.add(serverId);
       this.removeStoredHost(serverId);
     }
 

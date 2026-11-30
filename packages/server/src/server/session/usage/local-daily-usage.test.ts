@@ -10,20 +10,75 @@ import {
 } from "./local-daily-usage.js";
 
 describe("local-daily-usage", () => {
-  it("formats Claude, GPT, and Antigravity model wire ids into compact widget labels", () => {
+  it("formats Claude, GPT, and Antigravity model wire ids into compact widget labels with effort levels merged", () => {
     expect(formatUsageModelShort("claude-opus-4-8[1m]")).toBe("Opus 4.8");
     expect(formatUsageModelShort("claude-haiku-4-5-20251001")).toBe("Haiku 4.5");
     expect(formatUsageModelShort("claude-fable-5-1")).toBe("Fable 5.1");
-    expect(formatUsageModelShort("claude-opus-5-5-high")).toBe("Claude Opus 5.5 (High)");
+    expect(formatUsageModelShort("claude-opus-5-5-high")).toBe("Claude Opus 5.5");
+    expect(formatUsageModelShort("Claude Opus 5.5 (Medium)")).toBe("Claude Opus 5.5");
     expect(formatUsageModelShort("openai-codex/gpt-6-astra")).toBe("GPT-6-ASTRA");
     expect(formatUsageModelShort("codex/gpt-5.4")).toBe("GPT-5.4");
-    expect(formatUsageModelShort("gemini-4-neon-xhigh")).toBe("Gemini 4 Neon (XHigh)");
-    expect(formatUsageModelShort("gemini-4-carbon-medium")).toBe("Gemini 4 Carbon (Medium)");
-    expect(formatUsageModelShort("gemini-3.8-flash-high")).toBe("Gemini 3.8 Flash (High)");
+    expect(formatUsageModelShort("codex/gpt-5.1-codex-max")).toBe("GPT-5.1-CODEX-MAX");
+    expect(formatUsageModelShort("gemini-4-neon-xhigh")).toBe("Gemini 4 Neon");
+    expect(formatUsageModelShort("Gemini 4 Neon (High)")).toBe("Gemini 4 Neon");
+    expect(formatUsageModelShort("gemini-4-carbon-medium")).toBe("Gemini 4 Carbon");
+    expect(formatUsageModelShort("gemini-3.8-flash-high")).toBe("Gemini 3.8 Flash");
     expect(formatUsageModelShort("gemini-pro-orchestrator")).toBe("Orchestrator (Carbon)");
     expect(formatUsageModelShort("gemini-pro-orchestrator-neon")).toBe("Orchestrator (Neon)");
     expect(formatUsageModelShort("gemini-flash-worker-agy")).toBe("Gemini Flash Worker");
-    expect(formatUsageModelShort("gpt-oss-120b-medium")).toBe("GPT-OSS 120B (Medium)");
+    expect(formatUsageModelShort("gpt-oss-120b-medium")).toBe("GPT-OSS 120B");
+  });
+
+  it("merges thinking effort variants of the same model into one series with summed breakdowns", () => {
+    const nowMs = Date.parse("2026-11-26T12:00:00Z");
+    const timestampMs = nowMs - 3600_000;
+    const history = buildUsageDailyHistoryFromSamples(
+      [
+        {
+          timestampMs,
+          harness: "antigravity",
+          model: "gemini-4-neon-xhigh",
+          tokens: 1000,
+          breakdown: {
+            inputTokens: 100,
+            cacheReadTokens: 800,
+            cacheWriteTokens: 0,
+            outputTokens: 100,
+          },
+        },
+        {
+          timestampMs,
+          harness: "antigravity",
+          model: "Gemini 4 Neon (High)",
+          tokens: 500,
+          breakdown: {
+            inputTokens: 50,
+            cacheReadTokens: 400,
+            cacheWriteTokens: 0,
+            outputTokens: 50,
+          },
+        },
+        {
+          timestampMs,
+          harness: "antigravity",
+          model: "gemini-4-neon-medium",
+          tokens: 250,
+          breakdown: {
+            inputTokens: 25,
+            cacheReadTokens: 200,
+            cacheWriteTokens: 0,
+            outputTokens: 25,
+          },
+        },
+      ],
+      nowMs,
+    );
+    const todayIdx = history.days.indexOf(formatLocalDayKey(timestampMs));
+    expect(history.models).toEqual([{ name: "Gemini 4 Neon", harness: "antigravity" }]);
+    expect(history.daily[todayIdx]?.modelTokens).toEqual([1750, 0]);
+    expect(history.daily[todayIdx]?.modelInputTokens).toEqual([175, 0]);
+    expect(history.daily[todayIdx]?.modelCacheReadTokens).toEqual([1400, 0]);
+    expect(history.daily[todayIdx]?.modelOutputTokens).toEqual([175, 0]);
   });
 
   it("aggregates 30-day Claude and Codex JSONL session logs with deduplication and incremental deltas", async () => {
@@ -148,7 +203,7 @@ describe("local-daily-usage", () => {
       expect(history.models).toEqual([
         { name: "GPT-6-ASTRA", harness: "codex" },
         { name: "Opus 4.8", harness: "claude-code" },
-        { name: "Gemini 4 Argon (High)", harness: "antigravity" },
+        { name: "Gemini 4 Argon", harness: "antigravity" },
       ]);
       // modelTokens has length models.length + 1 (top models + "other")
       expect(history.daily[todayIdx]?.modelTokens).toEqual([95_000, 6500, 2600, 0]);
@@ -400,7 +455,7 @@ describe("local-daily-usage", () => {
       // Antigravity: child-flash (800)
       expect(history.daily[todayIdx]?.tokens).toEqual([0, 0, 0, 25_800]);
       expect(history.models).toEqual([
-        { name: "Gemini 4 Carbon (High)", harness: "antigravity" },
+        { name: "Gemini 4 Carbon", harness: "antigravity" },
         { name: "Antigravity", harness: "antigravity" },
       ]);
       expect(history.daily[todayIdx]?.modelTokens).toEqual([25_000, 800, 0]);

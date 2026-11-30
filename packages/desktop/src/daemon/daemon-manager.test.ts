@@ -16,13 +16,21 @@ import {
 const mocks = vi.hoisted(() => ({
   paseoHome: "",
   isPackaged: true,
+  settingsError: null as Error | null,
   settings: {
-    releaseChannel: "stable",
+    releaseChannel: "stable" as "stable" | "beta",
+    updates: {
+      mode: "automatic" as "automatic" | "notify" | "off",
+    },
+    notifications: {
+      playSound: true,
+    },
     daemon: {
       manageBuiltInDaemon: true,
       keepRunningAfterQuit: true,
     },
   },
+  checkForAppUpdate: vi.fn(),
   runExternalCliJsonCommand: vi.fn(),
   runExternalCliTextCommand: vi.fn(),
   createNodeEntrypointInvocation: vi.fn(() => ({
@@ -50,6 +58,8 @@ vi.mock("electron", () => ({
       return mocks.isPackaged;
     },
   },
+  autoUpdater: undefined,
+  BrowserWindow: { getAllWindows: vi.fn(() => []) },
   ipcMain: { handle: vi.fn() },
   powerMonitor: { getSystemIdleTime: vi.fn(() => 0) },
 }));
@@ -68,7 +78,7 @@ vi.mock("electron-log/main", () => ({
 
 // Daemon command tests run outside Electron; updater behavior has its own suite.
 vi.mock("../features/auto-updater.js", () => ({
-  checkForAppUpdate: vi.fn(),
+  checkForAppUpdate: mocks.checkForAppUpdate,
   downloadAndInstallUpdate: mocks.downloadAndInstallUpdate,
 }));
 
@@ -82,7 +92,12 @@ vi.mock("@getpaseo/server/daemon-control", async (importOriginal) => ({
 
 vi.mock("../settings/desktop-settings-electron.js", () => ({
   getDesktopSettingsStore: () => ({
-    get: async () => mocks.settings,
+    get: async () => {
+      if (mocks.settingsError) {
+        throw mocks.settingsError;
+      }
+      return mocks.settings;
+    },
     patch: vi.fn(),
     migrateLegacyRendererSettings: vi.fn(),
   }),
@@ -126,6 +141,8 @@ describe("daemon-manager commands", () => {
     mocks.isPackaged = true;
     mocks.appLogPath = path.join(fixtureRoot, "main.log");
     mocks.settings = DEFAULT_DESKTOP_SETTINGS;
+    mocks.checkForAppUpdate.mockReset();
+    mocks.downloadAndInstallUpdate.mockReset();
     mocks.runExternalCliJsonCommand.mockReset();
     mocks.runExternalCliTextCommand.mockReset();
     mocks.createNodeEntrypointInvocation.mockReset();
@@ -156,7 +173,7 @@ describe("daemon-manager commands", () => {
         hostname: hostname(),
         uid: process.getuid?.() ?? 0,
         listen: "127.0.0.1:6799",
-        desktopManaged: true,
+        desktopManaged: input.mode === "managed",
       };
       writeFileSync(lockPath, JSON.stringify(instance));
       input.onAcquired?.(instance);
@@ -297,7 +314,7 @@ describe("daemon-manager commands", () => {
       command: "node",
       args: [],
       env: {},
-      mode: "managed",
+      mode: "standalone",
     });
     mocks.downloadAndInstallUpdate.mockImplementation(async (_input, beforeQuit) => {
       await beforeQuit?.();
@@ -435,6 +452,54 @@ describe("daemon-manager commands", () => {
     expect(await handler({ listen: "remote:6799" })).toBeNull();
     writeFileSync(lockPath, JSON.stringify({ ...lock, desktopManaged: false }));
     expect(await handler({ listen: "localhost:6799" })).toBeNull();
+  });
+
+  it("delegates update checks to checkForAppUpdate even when desktop-settings.json cannot be read", async () => {
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mocks.checkForAppUpdate.mockResolvedValue({
+      hasUpdate: true,
+      readyToInstall: false,
+      downloading: true,
+      currentVersion: "1.2.3",
+      latestVersion: "1.2.4",
+      body: null,
+      date: null,
+      errorMessage: null,
+    });
+    mocks.downloadAndInstallUpdate.mockResolvedValue({
+      installed: true,
+      version: "1.2.4",
+      message: "Update downloaded.",
+    });
+
+    mocks.settingsError = new SyntaxError("Unexpected token } in JSON");
+    try {
+      await createDaemonCommandHandlers().check_app_update({
+        intent: "manual",
+        releaseChannel: "beta",
+      });
+      expect(mocks.checkForAppUpdate).toHaveBeenLastCalledWith({
+        currentVersion: "1.2.3",
+        releaseChannel: "beta",
+        intent: "manual",
+      });
+
+      await createDaemonCommandHandlers().check_app_update({ intent: "automatic" });
+      expect(mocks.checkForAppUpdate).toHaveBeenLastCalledWith({
+        currentVersion: "1.2.3",
+        releaseChannel: "stable",
+        intent: "automatic",
+      });
+
+      await createDaemonCommandHandlers().install_app_update({});
+      expect(mocks.downloadAndInstallUpdate).toHaveBeenLastCalledWith(
+        { currentVersion: "1.2.3", releaseChannel: "stable" },
+        expect.any(Function),
+      );
+    } finally {
+      mocks.settingsError = null;
+      consoleWarn.mockRestore();
+    }
   });
 });
 

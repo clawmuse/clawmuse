@@ -345,6 +345,18 @@ export const englishAgentCopy = {
     question: "Does ClawMuse include a Grok subscription?",
     answer: "No. xAI decides access. Make sure the CLI runs with your account first.",
   },
+  fx: {
+    intro: "Vercel Labs' tiny, open, native coding agent.",
+    about:
+      "fx is a small native CLI from Vercel Labs that talks to ChatGPT, Grok, or Vercel AI Gateway models. ClawMuse ships its ACP bridge as a plugin, so fx runs beside your other agents and inherits ClawMuse's local tools.",
+    setup: "Run fx login vercel (or codex or grok) to connect a model provider.",
+    connectNote: "Add fx from the provider catalog; ClawMuse starts it through fx acp.",
+    useCase:
+      "Hand a small fix to fx while a heavier agent keeps its session, then review the diff on your phone.",
+    question: "Which models does fx use?",
+    answer:
+      "Whichever provider you sign in to — ChatGPT, Grok, or Vercel AI Gateway. ClawMuse doesn't supply model access.",
+  },
   hoplite: {
     intro: "Cloud coding workspaces, with a small local CLI as the bridge.",
     about:

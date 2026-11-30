@@ -139,7 +139,12 @@ async function installVersionDirectory(staging, releaseDirectory) {
   try {
     await rename(staging, releaseDirectory);
   } catch (error) {
-    if (error.code !== "EEXIST" && error.code !== "ENOTEMPTY") throw error;
+    const windowsExistingDirectory =
+      process.platform === "win32" &&
+      error.code === "EPERM" &&
+      (await stat(releaseDirectory).catch(() => null))?.isDirectory();
+    if (error.code !== "EEXIST" && error.code !== "ENOTEMPTY" && !windowsExistingDirectory)
+      throw error;
     // Another platform may publish this version later. Add its files without replacing bytes
     // already referenced by a public manifest.
     for (const name of await readdir(staging)) {

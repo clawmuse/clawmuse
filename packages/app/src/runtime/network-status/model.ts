@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 
 export type NetworkType = "wifi" | "cellular" | "ethernet" | "other" | "none" | "unknown";
 
@@ -7,7 +8,7 @@ export interface NetworkStatus {
   type: NetworkType;
 }
 
-/** Device network reachability as the platform reports it. Emits the current status on subscribe. */
+/** Device network connection as the platform reports it. Emits the current status on subscribe. */
 export interface NetworkStatusSource {
   subscribe(listener: (status: NetworkStatus) => void): () => void;
 }
@@ -87,6 +88,14 @@ export function subscribeNetworkStatus(listener: Listener): () => void {
   };
 }
 
-export function useNetworkStatus(): NetworkStatus {
-  return useSyncExternalStore(subscribeNetworkStatus, getNetworkStatus, getNetworkStatus);
+export function useNetworkOfflineForHosts(
+  connectionStatuses: ReadonlyMap<string, HostRuntimeConnectionStatus>,
+): boolean {
+  const networkStatus = useSyncExternalStore(
+    subscribeNetworkStatus,
+    getNetworkStatus,
+    getNetworkStatus,
+  );
+  // Generic internet reachability can fail while a LAN or relay connection still works.
+  return !networkStatus.online && ![...connectionStatuses.values()].includes("online");
 }

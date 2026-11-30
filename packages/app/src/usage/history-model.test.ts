@@ -171,7 +171,7 @@ describe("history-model", () => {
       nowMs,
     });
     expect(macAgy.rangeTotalTokens).toBe(20_000_000);
-    expect(macAgy.models.map((m) => m.name)).toEqual(["Gemini 4 Neon (XHigh)"]);
+    expect(macAgy.models.map((m) => m.name)).toEqual(["Gemini 4 Neon"]);
     expect(macAgy.activeFilterLabel).toBe("Antigravity");
 
     // Filter to a specific model keeps sibling models visible in the list for one-tap switching
@@ -190,5 +190,99 @@ describe("history-model", () => {
     expect(modelFiltered.rangeTotalTokens).toBe(50_000_000);
     expect(modelFiltered.models).toHaveLength(3);
     expect(modelFiltered.activeFilterLabel).toBe("GPT-6.2-ASTRA");
+    expect(modelFiltered.chartLegend.map((item) => item.label)).toEqual(["GPT"]);
+  });
+
+  it("merges thinking effort levels, colors models by family, and never emits gray tail segments", () => {
+    const days = ["2026-11-25", "2026-11-26"];
+    const models: NonNullable<UsageDailyHistory["models"]> = [
+      { name: "Gemini 4 Neon (XHigh)", harness: "antigravity" },
+      { name: "Gemini 4 Neon (High)", harness: "antigravity" },
+      { name: "Gemini 4 Carbon (Medium)", harness: "antigravity" },
+      { name: "Gemini Flash Worker", harness: "antigravity" },
+      { name: "Orchestrator (Neon)", harness: "antigravity" },
+      { name: "GPT-6.2-ASTRA", harness: "codex" },
+      { name: "GPT-6.2-SOL", harness: "codex" },
+      { name: "Claude Opus 5.5 (High)", harness: "antigravity" },
+      { name: "Claude Opus 5.5 (Medium)", harness: "antigravity" },
+      { name: "Opus 4.8", harness: "claude-code" },
+    ];
+    const daily: UsageDailyHistory["daily"] = [
+      {
+        money: [0, 0, 0, 0],
+        paid: 0,
+        costAvailable: false,
+        tokens: [100, 300, 0, 1000],
+        modelTokens: [400, 200, 200, 100, 100, 200, 100, 0, 0, 100, 0],
+      },
+      {
+        money: [0, 0, 0, 0],
+        paid: 0,
+        costAvailable: false,
+        tokens: [0, 200, 0, 900],
+        modelTokens: [300, 300, 100, 0, 0, 150, 50, 150, 50, 0, 0],
+      },
+    ];
+
+    const vm = buildUsageHistoryViewModel({
+      hosts: [
+        {
+          serverId: "gd32",
+          label: "GD32",
+          dailyUsage: makeHostHistory(days, daily, models),
+        },
+      ],
+      scope: "local",
+      rangeDays: 30,
+      selectedHostIds: [],
+      selectedHarness: "all",
+      selectedModelKey: null,
+      activeTab: "models",
+      selectedDay: "2026-11-26",
+      locale: "zh-CN",
+      nowMs: new Date(2026, 10, 26, 22, 0).getTime(),
+    });
+
+    // Effort variants merge into single model rows (10 raw entries -> 8 merged rows).
+    expect(vm.models.map((m) => [m.name, m.tokens])).toEqual([
+      ["Gemini 4 Neon", 1200],
+      ["GPT-6.2-ASTRA", 350],
+      ["Gemini 4 Carbon", 300],
+      ["Claude Opus 5.5", 200],
+      ["GPT-6.2-SOL", 150],
+      ["Gemini Flash Worker", 100],
+      ["Orchestrator (Neon)", 100],
+      ["Opus 4.8", 100],
+    ]);
+
+    // Same-family models share one color across variants and harnesses.
+    const colorOf = (name: string) => vm.models.find((m) => m.name === name)?.color;
+    expect(colorOf("Gemini 4 Neon")).toBe(colorOf("Gemini 4 Carbon"));
+    expect(colorOf("Gemini 4 Neon")).toBe(colorOf("Gemini Flash Worker"));
+    expect(colorOf("Gemini 4 Neon")).toBe(colorOf("Orchestrator (Neon)"));
+    expect(colorOf("GPT-6.2-ASTRA")).toBe(colorOf("GPT-6.2-SOL"));
+    expect(colorOf("Claude Opus 5.5")).toBe(colorOf("Opus 4.8"));
+    expect(
+      new Set([colorOf("Gemini 4 Neon"), colorOf("GPT-6.2-ASTRA"), colorOf("Opus 4.8")]).size,
+    ).toBe(3);
+
+    // Chart stacks by family with zero gray tail segments even when > 5 models exist.
+    expect(vm.chartLegend.map((item) => item.label)).toEqual(["Gemini", "GPT", "Claude"]);
+    for (const day of vm.chartDays) {
+      expect(day.segments.every((seg) => seg.key !== "tail" && typeof seg.color === "string")).toBe(
+        true,
+      );
+    }
+    expect(vm.chartDays[1]?.segments).toEqual([
+      {
+        key: "family:gemini",
+        tokens: 700,
+        color: "#4285F4",
+        gradient: ["#1BA1E3", "#4285F4", "#9B72CB", "#F06292"],
+      },
+      { key: "family:gpt", tokens: 200, color: "#10A37F" },
+      { key: "family:claude", tokens: 200, color: "#D97757" },
+    ]);
+    expect(vm.selectedDayDetail?.hosts[0]?.topModel).toBe("Gemini 4 Neon");
   });
 });

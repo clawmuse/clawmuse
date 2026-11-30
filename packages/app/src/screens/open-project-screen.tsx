@@ -26,7 +26,7 @@ import {
   HEADER_INNER_HEIGHT_MOBILE,
   HEADER_TOP_PADDING_MOBILE,
 } from "@/constants/layout";
-import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import { buildClientHostSettingsRoute, buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { WINDOW_CONTENT_DATASET } from "@/components/desktop/titlebar-drag-region";
 import { MobileHomeScreen } from "./mobile-home-screen";
 import { Button } from "@/components/ui/button";
@@ -325,7 +325,7 @@ function HostError({ serverId, label }: { serverId: string; label: string }) {
   const router = useRouter();
   const error = useHostRuntimeLastError(serverId);
   const manageHost = useCallback(
-    () => router.push(buildSettingsHostSectionRoute(serverId, "connections")),
+    () => router.push(buildClientHostSettingsRoute(serverId)),
     [router, serverId],
   );
   return error ? (

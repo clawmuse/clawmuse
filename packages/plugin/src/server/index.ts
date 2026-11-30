@@ -23,6 +23,9 @@ export type {
   PluginHookWorkspace,
   PluginHookWorktree,
   PluginWorktreeCreateRequest,
+  PluginLaunchWrap,
+  PluginTerminalCreateRequest,
+  PluginCommandRunRequest,
   PluginHookAgent,
   PluginSessionOpenRequest,
   PluginTurnOutcome,
@@ -42,6 +45,24 @@ export type {
   PluginTextPreparationRequest,
   PluginTextPreparer,
 } from "./text-generation.js";
+export type { SpawnProcessOptions } from "./process.js";
 
 export { defineAgentTool } from "./agent-tools.js";
 export type { AgentToolDefinition, AgentToolResult, AgentToolContext } from "./agent-tools.js";
+export type {
+  PluginNotifications,
+  PluginNotificationSendInput,
+  PluginNotificationSendResult,
+  PluginNotificationOpenTarget,
+} from "./notifications.js";
+export type {
+  PluginWorktreeContext,
+  PluginWorktreeCreateInput,
+  PluginWorktreeCreateResult,
+  PluginWorktreeRemoveRequest,
+  PluginWorktreeRemoveResult,
+  PluginWorktreeRestoreTarget,
+  PluginWorktreeRestoreRequest,
+  PluginWorktreeRestoreResult,
+  WorktreeManagerRegistration,
+} from "./worktree.js";

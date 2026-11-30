@@ -78,7 +78,7 @@ export async function verifyAttachedDaemonControls({ repo, root, env, home, port
     await connectDesktopTestHost(page);
     await hideDeveloperToasts(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click({ timeout: 90_000 });
-    await page.getByTestId("settings-host-section-host").click();
+    await page.getByTestId("settings-host-section-daemon").click();
     await expect(page.getByText("Attached to an existing daemon", { exact: true })).toBeVisible();
     await expect(
       page.getByText("Removes localhost from this device and stops the built-in daemon", {

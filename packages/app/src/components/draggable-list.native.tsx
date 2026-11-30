@@ -16,7 +16,7 @@ import DraggableFlatList, {
 import type { GestureType } from "react-native-gesture-handler";
 import { useUnistyles } from "react-native-unistyles";
 import { useAttachSheetContentDrag } from "@/components/ui/bottom-sheet-scope";
-import { useContentDrag } from "@/components/ui/scroll-view";
+import { useContentDrag } from "@/components/ui/content-drag";
 import { createDragHold } from "./drag-reorder/drag-hold";
 import { movedItemKey } from "./drag-reorder/native-drop";
 import type {

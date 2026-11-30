@@ -11,8 +11,13 @@ import { i18n } from "@/i18n/i18next";
 
 export const DESKTOP_SETTINGS_QUERY_KEY = ["desktop-settings"] as const;
 
+export type DesktopUpdateMode = "automatic" | "notify" | "off";
+
 export interface DesktopSettings {
   releaseChannel: ReleaseChannel;
+  updates: {
+    mode: DesktopUpdateMode;
+  };
   notifications: {
     enabled: boolean;
     playSound: boolean;
@@ -32,12 +37,16 @@ export interface DesktopSettings {
 
 export interface DesktopSettingsPatch {
   releaseChannel?: ReleaseChannel;
+  updates?: Partial<DesktopSettings["updates"]>;
   notifications?: Partial<DesktopSettings["notifications"]>;
   daemon?: Partial<DesktopSettings["daemon"]>;
 }
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   releaseChannel: "stable",
+  updates: {
+    mode: "automatic",
+  },
   notifications: {
     enabled: true,
     playSound: true,
@@ -180,14 +189,25 @@ function readBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+function parseUpdateMode(value: unknown): DesktopUpdateMode {
+  if (value === "automatic" || value === "notify" || value === "off") {
+    return value;
+  }
+  return DEFAULT_DESKTOP_SETTINGS.updates.mode;
+}
+
 function parseDesktopSettings(raw: unknown): DesktopSettings {
   const record = isRecord(raw) ? raw : {};
+  const updates = isRecord(record.updates) ? record.updates : {};
   const notifications = isRecord(record.notifications) ? record.notifications : {};
   const daemon = isRecord(record.daemon) ? record.daemon : {};
   const defaults = DEFAULT_DESKTOP_SETTINGS.notifications;
 
   return {
     releaseChannel: record.releaseChannel === "beta" ? "beta" : "stable",
+    updates: {
+      mode: parseUpdateMode(updates.mode),
+    },
     notifications: {
       enabled: readBoolean(notifications.enabled, defaults.enabled),
       playSound: readBoolean(notifications.playSound, defaults.playSound),
@@ -221,6 +241,10 @@ function mergeDesktopSettings(
 ): DesktopSettings {
   return {
     releaseChannel: updates.releaseChannel ?? current.releaseChannel,
+    updates: {
+      ...current.updates,
+      ...updates.updates,
+    },
     notifications: {
       ...current.notifications,
       ...updates.notifications,
@@ -235,6 +259,7 @@ function mergeDesktopSettings(
 function normalizePatch(updates: DesktopSettingsPatch): Record<string, unknown> {
   return {
     ...(updates.releaseChannel ? { releaseChannel: updates.releaseChannel } : {}),
+    ...(updates.updates ? { updates: updates.updates } : {}),
     ...(updates.notifications ? { notifications: updates.notifications } : {}),
     ...(updates.daemon ? { daemon: updates.daemon } : {}),
   };

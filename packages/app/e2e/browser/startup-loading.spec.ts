@@ -2,7 +2,9 @@ import { test } from "../support/fixtures";
 import { startupScenario } from "../support/helpers/startup-dsl";
 
 test.describe("Startup loading presentation", () => {
-  test("mobile reconnect preserves the saved host shell", async ({ page }) => {
+  test("mobile startup preserves the saved host shell when the host is unavailable", async ({
+    page,
+  }) => {
     const startup = await startupScenario(page)
       .withMobileViewport()
       .withSavedHost({
@@ -13,7 +15,7 @@ test.describe("Startup loading presentation", () => {
       .openRoot();
 
     await startup.expectsSavedHostShell({ serverId: "srv_unreachable_mobile", label: "Dev" });
-    await startup.expectsNoSavedHostErrorStatus();
+    await startup.expectsSavedHostOffline();
     await startup.expectsNoLocalServerStartupCopy();
   });
 });

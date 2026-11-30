@@ -1,27 +1,24 @@
+import type NetInfo from "@react-native-community/netinfo";
+import type { NetInfoState } from "@react-native-community/netinfo";
 import type { NetworkStatus, NetworkStatusSource, NetworkType } from "./model";
 
-/** The slice of `@react-native-community/netinfo` this source reads. */
-interface NetInfoState {
-  type: string;
-  isConnected: boolean | null;
-  isInternetReachable: boolean | null | undefined;
-}
+let netInfo: typeof NetInfo | null | undefined;
 
-interface NetInfoModule {
-  addEventListener(listener: (state: NetInfoState) => void): () => void;
-}
-
-function loadNetInfo(): NetInfoModule | null {
+function loadNetInfo(): typeof NetInfo | null {
+  if (netInfo !== undefined) return netInfo;
   // A development build made before the NetInfo dependency was added has no native
   // module; Metro treats a require inside try as optional. Without it the app keeps
   // its timer-based reconnect and foreground verification.
   try {
-    const loaded: { default?: NetInfoModule } = require("@react-native-community/netinfo");
-    return loaded.default ?? null;
+    const loaded: { default?: typeof NetInfo } = require("@react-native-community/netinfo");
+    // Host connections verify their own reachability. NetInfo only supplies interface changes.
+    loaded.default?.configure({ reachabilityShouldRun: () => false });
+    netInfo = loaded.default ?? null;
   } catch (error) {
     console.warn("[network-status] NetInfo is unavailable", error);
-    return null;
+    netInfo = null;
   }
+  return netInfo;
 }
 
 function toNetworkType(type: string): NetworkType {
@@ -42,15 +39,14 @@ function toNetworkType(type: string): NetworkType {
 }
 
 function toNetworkStatus(state: NetInfoState): NetworkStatus {
-  // isInternetReachable is null until NetInfo has probed; only a definite false is offline.
-  const online = state.isConnected !== false && state.isInternetReachable !== false;
+  const online = state.isConnected !== false;
   return { online, type: online ? toNetworkType(state.type) : "none" };
 }
 
 export const networkStatusSource: NetworkStatusSource = {
   subscribe(listener) {
-    const netInfo = loadNetInfo();
-    if (!netInfo) return () => undefined;
-    return netInfo.addEventListener((state) => listener(toNetworkStatus(state)));
+    const module = loadNetInfo();
+    if (!module) return () => undefined;
+    return module.addEventListener((state) => listener(toNetworkStatus(state)));
   },
 };

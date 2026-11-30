@@ -12,7 +12,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useVisibleHosts,
 } from "@/runtime/host-runtime";
-import { useNetworkStatus } from "@/runtime/network-status/model";
+import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
 import { sortProjectsByLastRun } from "@/projects/workspace-structure";
 import { sidebarGroupModeIncludes, useSidebarViewStore } from "@/stores/sidebar-view-store";
 import {
@@ -142,7 +142,7 @@ export function useSidebarWorkspacesList(options?: {
 
   const directoryServerIds = useWorkspaceDirectoryServerIds(serverIds);
   const connectionStatuses = useHostRuntimeConnectionStatuses(serverIds);
-  const networkStatus = useNetworkStatus();
+  const isNetworkOffline = useNetworkOfflineForHosts(connectionStatuses);
   const hasPendingUnhydratedHosts = useMemo(() => {
     const hydrated = new Set(directoryServerIds);
     return serverIds.some((serverId) => {
@@ -199,7 +199,7 @@ export function useSidebarWorkspacesList(options?: {
     serverIds,
     hydratedServerIds: directoryServerIds,
     hasProjects: projects.length > 0,
-    networkOnline: networkStatus.online,
+    networkOnline: !isNetworkOffline,
     hasPendingUnhydratedHosts,
   });
 

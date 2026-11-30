@@ -63,7 +63,10 @@ for (const hostStatus of ["ready", "unavailable"] as const) {
     test.setTimeout(150_000);
     const workspace = await seedWorkspace({ repoPrefix: "model-memory-scope-" });
     const binDir = await mkdtemp(path.join(tmpdir(), "paseo-model-memory-bin-"));
-    const executable = path.join(binDir, "provider-node");
+    const executable = path.join(
+      binDir,
+      process.platform === "win32" ? "provider-node.exe" : "provider-node",
+    );
     await symlink(process.execPath, executable);
     const provider = await seedModelProvider({
       id: PROVIDER,

@@ -283,6 +283,15 @@ export const agentInstalls = {
     ],
     signInCommand: "hermes setup",
   },
+  fx: {
+    methods: [
+      {
+        label: macLinux,
+        code: "curl -fsSL https://fx.sh/setup.sh | bash",
+      },
+    ],
+    signInCommand: "fx login vercel",
+  },
   hoplite: {
     methods: [
       { label: "npm", code: "npm i -g @usehoplite/cli" },

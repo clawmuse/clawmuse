@@ -63,6 +63,10 @@ vi.mock("react-native-gesture-handler", () => ({
   GestureDetector: ({ children }: { children?: React.ReactNode }) => children,
 }));
 
+vi.mock("react-native-keyboard-controller", async () => ({
+  KeyboardAwareScrollView: (await import("react-native")).ScrollView,
+}));
+
 vi.mock("@gorhom/portal", () => ({
   Portal: ({ children }: { children?: React.ReactNode }) => children,
 }));

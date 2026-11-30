@@ -8,6 +8,7 @@ import type { GoalDetail, GoalRepo } from "@/clawmuse-status/goals/types";
 import { GoalCreateSheet } from "./goal-create-sheet";
 import { ClawMuseStatusApiClient } from "@/clawmuse-status/api";
 import { publishClawMuseStatusApiClient } from "@/clawmuse-status/api-access";
+import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
 import { TaskBoard } from "./task-board";
 import { TaskReviewForm } from "./task-review-form";
 import { GoalDetailSheet } from "./goal-detail-sheet";
@@ -84,13 +85,15 @@ function mount(onClose: () => void, parentGoal?: GoalDetail) {
   act(() =>
     root?.render(
       <QueryClientProvider client={new QueryClient()}>
-        <GoalCreateSheet
-          visible
-          onClose={onClose}
-          repos={[repo]}
-          initialRepoKey={null}
-          parentGoal={parentGoal}
-        />
+        <KeyboardActionDispatcherProvider>
+          <GoalCreateSheet
+            visible
+            onClose={onClose}
+            repos={[repo]}
+            initialRepoKey={null}
+            parentGoal={parentGoal}
+          />
+        </KeyboardActionDispatcherProvider>
       </QueryClientProvider>,
     ),
   );
@@ -205,7 +208,9 @@ describe("goal start form in Chromium", () => {
     act(() =>
       root?.render(
         <QueryClientProvider client={new QueryClient()}>
-          <GoalDetailSheet visible onClose={onClose} />
+          <KeyboardActionDispatcherProvider>
+            <GoalDetailSheet visible onClose={onClose} />
+          </KeyboardActionDispatcherProvider>
         </QueryClientProvider>,
       ),
     );

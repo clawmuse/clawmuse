@@ -123,11 +123,12 @@ beforeEach(() => {
 });
 
 describe("ModelBrowser sheet scrolling", () => {
-  it("renders the horizontal provider tab bar through the sheet-aware ScrollView", () => {
+  it("renders providers and model rows through the sheet-aware scroll views", () => {
     render(<Harness selectedProvider="claude" scrolling="sheet" />);
 
-    expect(sheetScrollViewSpy).toHaveBeenCalled();
-    expect(sheetScrollViewSpy.mock.calls.some(([props]) => props.horizontal === true)).toBe(true);
+    expect(
+      sheetScrollViewSpy.mock.calls.some(([props]) => props.testID === "compact-provider-list"),
+    ).toBe(true);
     expect(sheetFlatListSpy).toHaveBeenCalled();
   });
 

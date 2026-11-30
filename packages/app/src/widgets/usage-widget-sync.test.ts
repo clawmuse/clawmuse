@@ -9,9 +9,66 @@ import {
   reconcileUsageWidgetComputers,
   selectAutoUsageWidgetDeviceId,
   parseUsageWidgetStore,
+  toWidgetUsageHistory,
 } from "./usage-widget-sync";
 
 describe("usage-widget-sync", () => {
+  it("merges thinking effort variants when normalizing and merging host histories", () => {
+    const single = toWidgetUsageHistory(
+      {
+        days: ["2026-11-26"],
+        daily: [
+          {
+            money: [0, 0, 0, 0],
+            paid: 0,
+            tokens: [0, 0, 0, 9000],
+            modelTokens: [5000, 3000, 1000, 0],
+            modelInputTokens: [500, 300, 100, 0],
+            modelCacheReadTokens: [4000, 2400, 800, 0],
+            modelCacheWriteTokens: [0, 0, 0, 0],
+            modelOutputTokens: [500, 300, 100, 0],
+          },
+        ],
+        models: [
+          { name: "Gemini 4 Neon (XHigh)", harness: "antigravity" },
+          { name: "Gemini 4 Neon (High)", harness: "antigravity" },
+          { name: "Gemini 4 Carbon (Medium)", harness: "antigravity" },
+        ],
+      },
+      "local",
+    );
+    expect(single.models).toEqual([
+      { name: "Gemini 4 Neon", harness: "antigravity" },
+      { name: "Gemini 4 Carbon", harness: "antigravity" },
+    ]);
+    expect(single.daily[0]?.modelTokens).toEqual([8000, 1000, 0]);
+    expect(single.daily[0]?.modelInputTokens).toEqual([800, 100, 0]);
+    expect(single.daily[0]?.modelCacheReadTokens).toEqual([6400, 800, 0]);
+    expect(single.daily[0]?.modelOutputTokens).toEqual([800, 100, 0]);
+
+    const merged = mergeWidgetUsageHistories([
+      single,
+      {
+        scope: "local",
+        days: ["2026-11-26"],
+        daily: [
+          {
+            money: [0, 0, 0, 0],
+            paid: 0,
+            tokens: [0, 0, 0, 2000],
+            modelTokens: [2000, 0],
+          },
+        ],
+        models: [{ name: "Gemini 4 Neon (Medium)", harness: "antigravity" }],
+      },
+    ]);
+    expect(merged.models).toEqual([
+      { name: "Gemini 4 Neon", harness: "antigravity" },
+      { name: "Gemini 4 Carbon", harness: "antigravity" },
+    ]);
+    expect(merged.daily[0]?.modelTokens).toEqual([10_000, 1000, 0]);
+  });
+
   it("keeps every model series when merging host histories", () => {
     const names = ["m7", "m6", "m5", "m4", "m3", "m2", "m1"];
     const merged = mergeWidgetUsageHistories([

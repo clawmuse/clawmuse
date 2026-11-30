@@ -1,14 +1,76 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import { collectAssets, uploadWithRetry } from "./upload-release-assets.mjs";
 import { assertDraftRelease, planPrereleaseAssetAction } from "./cnb/upload-github-draft.mjs";
 import {
   classifyUploadTier,
+  parseRelayConfig,
   planDraftUploads,
   resolveCnbArtifactsImage,
+  validatePlatformStage,
   verifyFinalAssets,
 } from "./cnb/relay-release-upload.mjs";
+
+test("rolling beta rejects a different source or an asset from a second platform", async () => {
+  const metadataDir = await mkdtemp(join(tmpdir(), "release-platform-"));
+  try {
+    const source = "a".repeat(40);
+    const version = "1.6.2-beta.5";
+    const config = { platform: "android", source, metadataDir, releaseInfo: { version } };
+    await writeFile(
+      join(metadataDir, "release-source-android.json"),
+      JSON.stringify({ version, sourceCommit: source, sourceTag: `android-v${version}` }),
+    );
+    const files = [
+      { filename: `ClawMuse-${version}-android.apk` },
+      { filename: "release-source-android.json" },
+    ];
+    await validatePlatformStage(config, files);
+    await assert.rejects(
+      validatePlatformStage({ ...config, source: "b".repeat(40) }, files),
+      /artifact source differs/,
+    );
+    await assert.rejects(
+      validatePlatformStage(config, [...files, { filename: "beta-mac.yml" }]),
+      /Unexpected asset/,
+    );
+  } finally {
+    await rm(metadataDir, { recursive: true, force: true });
+  }
+});
+
+test("beta platform rollouts isolate artifacts and activate only the selected feed", () => {
+  const options = {
+    tag: "android-v1.6.2-beta.5",
+    platform: "android",
+    source: "a".repeat(40),
+    "publish-release": true,
+    "pull-metadata-dir": "rollout",
+    "mirror-host": "mirror",
+  };
+  const android = parseRelayConfig(options);
+  assert.match(android.remoteInstallersDir, /\/v1\.6\.2-beta\.5\/android\/installers$/);
+  assert.equal(android.prepareDownloads, true);
+  assert.equal(android.syncInstallersMirror, true);
+  assert.equal(android.syncDesktopUpdates, false);
+  const windows = parseRelayConfig({
+    ...options,
+    platform: "windows",
+    tag: "desktop-windows-v1.6.2-beta.5",
+  });
+  assert.notEqual(windows.remoteInstallersDir, android.remoteInstallersDir);
+  assert.equal(windows.syncDesktopUpdates, true);
+  assert.throws(() => parseRelayConfig({ ...options, source: "bad" }), /--source SHA/);
+  assert.throws(() => parseRelayConfig({ ...options, "no-upload": true }), /platform rollout/);
+  assert.throws(
+    () => parseRelayConfig({ ...options, tag: "android-v1.6.2" }),
+    /matching beta tags|only permitted/,
+  );
+});
 
 test("ClawMuse uploads refuse public stable releases while allowing additive beta prereleases", () => {
   const stable = { tag: "v1.0.0", prerelease: "false" };
@@ -124,7 +186,7 @@ test("collects release files and skips manifests", () => {
     stat: (file) => ({ isFile: () => !file.endsWith("nested") }),
   });
 
-  assert.deepEqual(files, ["/release/Paseo.dmg", "/release/Paseo.zip"]);
+  assert.deepEqual(files, [join("/release", "Paseo.dmg"), join("/release", "Paseo.zip")]);
 });
 
 test("resolves CNB desktop-artifacts image tags and rejects macOS/mobile tags", () => {

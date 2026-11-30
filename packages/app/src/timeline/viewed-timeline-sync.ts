@@ -1,5 +1,6 @@
 import {
   planTimelineCatchUpAfter,
+  planTimelineCatchUpPastApplied,
   planTimelineResumeFetch,
   type ProjectedTimelineForwardFetchPlan,
 } from "./timeline-sync-plan";
@@ -10,6 +11,7 @@ import {
   useSessionStore,
   type AgentTimelineCursorState,
   type AgentTimelineState,
+  type SessionState,
 } from "@/stores/session-store";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { AgentSnapshotPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
@@ -101,6 +103,8 @@ export interface TimelineReplica {
   timelineUpdated(agentId: string): void;
   catchUpOwed(agentId: string): void;
   catchUpSettled(agentId: string): void;
+  /** Forgets a released chat's cached range, so showing it again reads the cache afresh. */
+  release(agentId: string): void;
 }
 
 class TimelineReplicaOwner implements TimelineReplica {
@@ -179,6 +183,10 @@ class TimelineReplicaOwner implements TimelineReplica {
   catchUpSettled(agentId: string): void {
     if (this.preparations.has(agentId)) this.settledDuringPreparation.add(agentId);
     useSessionStore.getState().setAgentTimelineUnsettledTurn(this.serverId, agentId, null);
+  }
+
+  release(agentId: string): void {
+    this.cachedRanges.delete(agentId);
   }
 }
 
@@ -334,10 +342,11 @@ function applyAuthoritativeTimelineResponse(input: {
 }
 
 /**
- * Measured on a dev daemon: set_subscription answers in a mean of 1.4 ms, p99 per-window max
- * 107 ms, max 227 ms. A check slower than this is slow enough to say so on screen.
+ * An opening freshness check stays silent during normal mobile and relay round trips and only
+ * surfaces Updating messages once the daemon's answer is genuinely slow.
  */
-export const FRESHNESS_CHECK_QUIET_MS = 500;
+export const FRESHNESS_CHECK_QUIET_MS = 1_500;
+export const MOBILE_CATCH_UP_QUIET_MS = 1_500;
 
 export type TimelineFreshness = "current" | "behind";
 
@@ -368,6 +377,11 @@ function buildCurrentTimelinePage(
 
 export interface ViewedTimelineSyncPorts {
   prepare(agentId: string): Promise<void>;
+  /**
+   * Whether the agent left the active list: it, or its workspace, is archived. A hidden chat
+   * of an archived agent leaves the opened chats, so showing it again reads it afresh.
+   */
+  isArchived(agentId: string): boolean;
   replaceDemandedAgentIds(agentIds: string[]): void;
   /** Whether the daemon answers with each cursor's freshness in the subscribe response. */
   canCheckFreshness(): boolean;
@@ -388,7 +402,13 @@ export interface ViewedTimelineSyncPorts {
     agentId: string,
     request: ProjectedTimelineForwardFetchPlan,
   ): Promise<TimelinePageResult>;
+  prefetchPage?(
+    agentId: string,
+    request: ProjectedTimelineForwardFetchPlan,
+  ): Promise<TimelinePageResult>;
   fetchLatestTail(agentId: string): Promise<TimelinePageResult>;
+  catchUpQuietMs?: number | (() => number);
+  hasCachedTimeline?(agentId: string): boolean;
   /**
    * The sync no longer owes this chat a catch-up: it reached current, or it left the
    * demanded set. Disconnect and backgrounding keep the obligation and do not report here.
@@ -434,15 +454,25 @@ export interface ViewedTimelineSync extends ViewedTimelineUiBridge {
    * restored from disk at launch and those tabs are chats the user opened days ago.
    */
   replaceOpenTabAgentIds(agentIds: string[]): void;
+  isAgentDemanded(agentId: string): boolean;
+  hasPendingVisibleCatchUp(): boolean;
   setActive(active: boolean): void;
   setConnected(connected: boolean): void;
   recoverGap(agentId: string, cursor: { epoch: string; endSeq: number }): void;
   dispose(): void;
 }
 
+/** What the timeline owner needs from membership beyond the UI-facing surface. */
+export interface ViewedTimelineMembership extends ViewedTimelineSync {
+  isVisible(agentId: string): boolean;
+  /** Re-reads `isArchived` for the opened chats, after the active list changed. */
+  archiveChanged(): void;
+}
+
 export type ViewedTimelineOwnerPorts = Omit<
   ViewedTimelineSyncPorts,
   | "prepare"
+  | "isArchived"
   | "replaceDemandedAgentIds"
   | "onCatchUpEnded"
   | "onCatchUpOwed"
@@ -459,6 +489,8 @@ export interface ViewedTimelineOwner extends ViewedTimelineSync {
    */
   applyStreamEvent(agentId: string, event: AgentStreamReducerEvent): void;
   flushStreamAgent(agentId: string): void;
+  hasTimelineCursor(agentId: string): boolean;
+  prefetchAgentTimeline(agentId: string): Promise<void>;
 }
 
 export function createViewedTimelineOwner(input: {
@@ -470,21 +502,42 @@ export function createViewedTimelineOwner(input: {
   ports: ViewedTimelineOwnerPorts;
 }): ViewedTimelineOwner {
   const forcedTailReplacements = new Set<string>();
+  const forcedTailCounts = new Map<string, number>();
+  const readCombinedCursor = (agentId: string) =>
+    input.replica.readCursor(agentId) ?? input.ports.readCursor(agentId);
+  const fetchLatestTail = async (agentId: string): Promise<TimelinePageResult> => {
+    const nextCount = (forcedTailCounts.get(agentId) ?? 0) + 1;
+    forcedTailCounts.set(agentId, nextCount);
+    forcedTailReplacements.add(agentId);
+    try {
+      return await input.ports.fetchLatestTail(agentId);
+    } finally {
+      const remaining = (forcedTailCounts.get(agentId) ?? 1) - 1;
+      if (remaining <= 0) {
+        forcedTailCounts.delete(agentId);
+        forcedTailReplacements.delete(agentId);
+      } else {
+        forcedTailCounts.set(agentId, remaining);
+        forcedTailReplacements.add(agentId);
+      }
+    }
+  };
+  const isArchived = (agentId: string) =>
+    isAgentArchived(useSessionStore.getState().sessions[input.serverId], agentId);
+  const isResident = (agentId: string) => sync.isVisible(agentId) || !isArchived(agentId);
   const sync = createViewedTimelineSync({
     ...input.ports,
-    fetchLatestTail: async (agentId) => {
-      forcedTailReplacements.add(agentId);
-      try {
-        return await input.ports.fetchLatestTail(agentId);
-      } finally {
-        forcedTailReplacements.delete(agentId);
-      }
+    isArchived,
+    fetchLatestTail,
+    prepare: async (agentId) => {
+      await input.replica.prepare(agentId);
+      // A cache read that lands after its archived chat was left paints a chat nobody shows.
+      releaseHiddenArchivedTimelines();
     },
-    prepare: (agentId) => input.replica.prepare(agentId),
-    readCursor: (agentId) => input.replica.readCursor(agentId) ?? input.ports.readCursor(agentId),
+    readCursor: readCombinedCursor,
     replaceDemandedAgentIds: input.replaceDemandedAgentIds,
     applyCurrentTimeline: (agentId) => {
-      const cursor = input.replica.readCursor(agentId) ?? input.ports.readCursor(agentId);
+      const cursor = readCombinedCursor(agentId);
       if (!cursor) return;
       const accepted = applyAuthoritativeTimelineResponse({
         serverId: input.serverId,
@@ -507,9 +560,40 @@ export function createViewedTimelineOwner(input: {
     recoverTimelineGap: (agentId, cursor) => sync.recoverGap(agentId, cursor),
     onCommitted: (agentId) => input.replica.timelineUpdated(agentId),
   });
+  const releaseHiddenArchivedTimelines = () => {
+    const session = useSessionStore.getState().sessions[input.serverId];
+    if (!session) return;
+    for (const agentId of selectResidentTimelineAgentIds(session)) {
+      if (isResident(agentId)) continue;
+      streamQueue.flushAgent(agentId);
+      input.replica.release(agentId);
+      useSessionStore.getState().releaseAgentTimeline(input.serverId, agentId);
+    }
+  };
+  // Archiving an agent or its workspace reaches this host as the agent leaving the active list.
+  let observedSession = useSessionStore.getState().sessions[input.serverId];
+  const stopObservingArchive = useSessionStore.subscribe((state) => {
+    const session = state.sessions[input.serverId];
+    const changed =
+      session?.agents !== observedSession?.agents ||
+      session?.agentDetails !== observedSession?.agentDetails ||
+      session?.hasHydratedAgents !== observedSession?.hasHydratedAgents ||
+      session?.workspaces !== observedSession?.workspaces ||
+      session?.hasHydratedWorkspaces !== observedSession?.hasHydratedWorkspaces;
+    observedSession = session;
+    if (!changed) return;
+    sync.archiveChanged();
+    releaseHiddenArchivedTimelines();
+  });
   return {
     ...sync,
+    replaceVisibleAgentIds(sourceId, agentIds) {
+      sync.replaceVisibleAgentIds(sourceId, agentIds);
+      releaseHiddenArchivedTimelines();
+    },
     applyTimelineResponse(receivedPayload) {
+      // A read that answers after its archived chat was released must not bring it back.
+      if (!isResident(receivedPayload.agentId)) return;
       const payload = consumeForcedTimelineTailReplacement(receivedPayload, forcedTailReplacements);
       const accepted = applyAuthoritativeTimelineResponse({
         serverId: input.serverId,
@@ -521,6 +605,7 @@ export function createViewedTimelineOwner(input: {
       if (accepted) input.replica.timelineUpdated(payload.agentId);
     },
     applyStreamEvent(agentId, event) {
+      if (!isResident(agentId)) return;
       streamQueue.enqueue(agentId, event);
       const turnLiveness = deriveAgentStreamTurnLiveness([event]);
       if (turnLiveness.length === 0) return;
@@ -531,19 +616,80 @@ export function createViewedTimelineOwner(input: {
     flushStreamAgent(agentId) {
       streamQueue.flushAgent(agentId);
     },
+    hasTimelineCursor(agentId) {
+      return readCombinedCursor(agentId) !== undefined;
+    },
+    async prefetchAgentTimeline(agentId) {
+      if (sync.isAgentDemanded(agentId)) return;
+      await input.replica.prepare(agentId);
+      if (sync.isAgentDemanded(agentId)) return;
+      const cursor = readCombinedCursor(agentId);
+      const request = planTimelineResumeFetch(cursor);
+      if (request.direction === "tail") {
+        await fetchLatestTail(agentId);
+        return;
+      }
+      const prefetchPage = input.ports.prefetchPage ?? input.ports.fetchPage;
+      const page = await prefetchPage(agentId, request);
+      if (sync.isAgentDemanded(agentId)) return;
+      if (page.hasNewer && page.endCursor) {
+        await fetchLatestTail(agentId);
+      }
+    },
     dispose() {
+      stopObservingArchive();
       streamQueue.dispose({ flush: true });
       sync.dispose();
     },
   };
 }
 
+/**
+ * An agent is archived once the hydrated active list lacks it, its row carries an archive
+ * timestamp, or the hydrated workspace list lacks its workspace. Workspace archive can leave
+ * an agent row without a timestamp. Until a list hydrates, it rules nothing out.
+ */
+function isAgentArchived(session: SessionState | undefined, agentId: string): boolean {
+  if (!session?.hasHydratedAgents) return false;
+  const agent = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+  if (!agent || agent.archivedAt != null) return true;
+  return (
+    session.hasHydratedWorkspaces &&
+    agent.workspaceId !== undefined &&
+    !session.workspaces.has(agent.workspaceId)
+  );
+}
+
+function selectResidentTimelineAgentIds(session: SessionState): Set<string> {
+  return new Set([
+    ...session.agentStreamTail.keys(),
+    ...session.agentStreamHead.keys(),
+    ...session.agentTimelineCursor.keys(),
+    ...session.agentAuthoritativeHistoryApplied.keys(),
+  ]);
+}
+
+const MAX_HIDDEN_CATCH_UPS = 2;
+
 type CatchUpStatus = "running" | "complete" | "error";
+
+interface CatchUpRequest {
+  page: ProjectedTimelineForwardFetchPlan;
+  kind: "resume" | "gap";
+}
 
 interface CatchUpState {
   generation: number;
   status: CatchUpStatus;
-  request?: ProjectedTimelineForwardFetchPlan;
+  request?: CatchUpRequest;
+}
+
+function planCatchUpRequest(
+  request: CatchUpRequest | undefined,
+  applied: { epoch: string; endSeq: number } | undefined,
+): CatchUpRequest {
+  if (!request) return { page: planTimelineResumeFetch(applied), kind: "resume" };
+  return { ...request, page: planTimelineCatchUpPastApplied(request.page, applied) };
 }
 
 function isSameCatchUpRequest(
@@ -566,11 +712,11 @@ function decideCatchUp(input: {
   if (input.supersede) {
     if (
       input.current.status === "running" &&
-      isSameCatchUpRequest(input.current.request, input.request)
+      isSameCatchUpRequest(input.current.request?.page, input.request)
     ) {
       return "keep";
     }
-    if (input.current.status === "running" && input.current.request?.direction === "tail") {
+    if (input.current.status === "running" && input.current.request?.page.direction === "tail") {
       return "keep-and-park";
     }
     return "replace";
@@ -586,13 +732,15 @@ function sameAgentIds(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((agentId, index) => agentId === right[index]);
 }
 
-export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): ViewedTimelineSync {
+export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): ViewedTimelineMembership {
   const sources = new Map<string, string[]>();
   const catchUps = new Map<string, CatchUpState>();
   const catchUpGenerations = new Map<string, number>();
-  // Authoritative fetch owed but not runnable yet: disconnected, unacknowledged, or parked.
+  // Fetches can outlive their catch-up generation when superseded or when a tab closes.
+  const inFlightCatchUps = new Set<{ agentId: string }>();
+  // Authoritative fetch owed but not runnable yet: disconnected, unacknowledged, or queued.
   // Membership acknowledgement and catch-up completion drain parked requests.
-  const pendingCatchUps = new Map<string, ProjectedTimelineForwardFetchPlan>();
+  const pendingCatchUps = new Map<string, CatchUpRequest>();
   const visibilityCatchUpPending = new Set<string>();
   const visibilityCatchUpErrors = new Map<string, string>();
   // A user-initiated retry owes a pending state until it settles.
@@ -609,6 +757,12 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       timer: ReturnType<typeof setTimeout> | null;
     }
   >();
+  const getCatchUpQuietMs = () =>
+    typeof ports.catchUpQuietMs === "function"
+      ? ports.catchUpQuietMs()
+      : (ports.catchUpQuietMs ?? 0);
+  const quietCatchUpEligible = new Set<string>();
+  const quietCatchUpTimers = new Map<string, ReturnType<typeof setTimeout> | "expired">();
   const listeners = new Set<() => void>();
   let active = true;
   let connected = false;
@@ -648,10 +802,48 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     for (const listener of listeners) listener();
   };
 
+  const clearQuietCatchUpTimer = (agentId: string) => {
+    const existing = quietCatchUpTimers.get(agentId);
+    if (existing && existing !== "expired") {
+      clearTimeout(existing);
+    }
+    quietCatchUpTimers.delete(agentId);
+  };
+
+  const endQuietCatchUp = (agentId: string) => {
+    quietCatchUpEligible.delete(agentId);
+    clearQuietCatchUpTimer(agentId);
+  };
+
+  const endAllQuietCatchUps = () => {
+    for (const agentId of quietCatchUpTimers.keys()) {
+      clearQuietCatchUpTimer(agentId);
+    }
+    quietCatchUpEligible.clear();
+  };
+
+  const armQuietCatchUpTimer = (agentId: string) => {
+    const quietMs = getCatchUpQuietMs();
+    if (quietMs <= 0 || !quietCatchUpEligible.has(agentId)) return;
+    if (quietCatchUpTimers.has(agentId)) return;
+    const timer = setTimeout(() => {
+      quietCatchUpTimers.set(agentId, "expired");
+      notifyListeners();
+    }, quietMs);
+    quietCatchUpTimers.set(agentId, timer);
+  };
+
+  const isQuietCachedCatchUp = (agentId: string): boolean => {
+    if (getCatchUpQuietMs() <= 0 || !quietCatchUpEligible.has(agentId)) return false;
+    if (quietCatchUpTimers.get(agentId) === "expired") return false;
+    return ports.hasCachedTimeline?.(agentId) === true;
+  };
+
   const setVisibilityCatchUpReady = (agentId: string) => {
     const wasPending = visibilityCatchUpPending.delete(agentId);
     const hadError = visibilityCatchUpErrors.delete(agentId);
     const wasRetrying = manualRetries.delete(agentId);
+    endQuietCatchUp(agentId);
     ports.onCatchUpSettled(agentId);
     ports.onCatchUpEnded(agentId);
     if (wasPending || hadError || wasRetrying) notifyListeners();
@@ -661,6 +853,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     const message = error instanceof Error ? error.message : String(error);
     let changed = false;
     for (const agentId of agentIds) {
+      endQuietCatchUp(agentId);
       ports.onCatchUpSettled(agentId);
       if (manualRetries.delete(agentId)) changed = true;
       if (visibilityCatchUpPending.delete(agentId)) changed = true;
@@ -716,16 +909,16 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   const fetchUntilCurrent = async (
     agentId: string,
     generation: number,
-    request: ProjectedTimelineForwardFetchPlan,
+    request: CatchUpRequest,
     fallbackToLatestTailOnOverflow: boolean,
   ): Promise<void> => {
     if (!ownsCatchUp(agentId, generation)) return;
 
     try {
-      const page = await ports.fetchPage(agentId, request);
+      const page = await ports.fetchPage(agentId, request.page);
       if (!ownsCatchUp(agentId, generation)) return;
       if (page.hasNewer && page.endCursor) {
-        if (fallbackToLatestTailOnOverflow) {
+        if (request.page.direction === "after" && fallbackToLatestTailOnOverflow) {
           await ports.fetchLatestTail(agentId);
           if (!ownsCatchUp(agentId, generation)) return;
           catchUps.set(agentId, { generation, status: "complete" });
@@ -735,7 +928,13 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         await fetchUntilCurrent(
           agentId,
           generation,
-          planTimelineCatchUpAfter(page.endCursor),
+          {
+            ...request,
+            page: planTimelineCatchUpPastApplied(
+              planTimelineCatchUpAfter(page.endCursor),
+              ports.readCursor(agentId),
+            ),
+          },
           false,
         );
         return;
@@ -744,29 +943,26 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         throw new Error(`Timeline page for ${agentId} hasNewer without an end cursor`);
       }
       catchUps.set(agentId, { generation, status: "complete" });
-      const pendingCatchUp = pendingCatchUps.get(agentId);
-      if (pendingCatchUp) {
-        startCatchUp(agentId, { request: pendingCatchUp, supersede: true });
-        return;
-      }
-      setVisibilityCatchUpReady(agentId);
+      if (!pendingCatchUps.has(agentId)) setVisibilityCatchUpReady(agentId);
     } catch (error) {
       if (catchUps.get(agentId)?.generation === generation) {
+        // The parked follow-up belongs to the failed attempt. A retry owns the next request.
+        pendingCatchUps.delete(agentId);
         catchUps.set(agentId, { generation, status: "error", request });
         setVisibilityCatchUpError([agentId], error);
         ports.reportError(error);
       }
-    } finally {
-      startAcknowledgedCatchUps();
     }
   };
 
   const ensureCacheLoaded = (agentId: string): void => {
     if (loadedCache.has(agentId) || cacheLoads.has(agentId)) return;
-    const load = ports
+    const load: Promise<void> = ports
       .prepare(agentId)
       .catch((error) => ports.reportError(error))
       .finally(() => {
+        // A released chat forgot this load; showing it again starts its own.
+        if (cacheLoads.get(agentId) !== load) return;
         cacheLoads.delete(agentId);
         loadedCache.add(agentId);
         const pending = pendingCatchUps.get(agentId);
@@ -788,23 +984,29 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     );
   };
 
+  const hiddenCatchUpSlotsAreFull = (agentId: string) => {
+    const visible = new Set(visibleAgentIds());
+    if (visible.has(agentId)) return false;
+    let hidden = 0;
+    for (const attempt of inFlightCatchUps) {
+      if (!visible.has(attempt.agentId)) hidden += 1;
+    }
+    return hidden >= MAX_HIDDEN_CATCH_UPS;
+  };
+
   const startCatchUp = (
     agentId: string,
     options: {
-      request?: ProjectedTimelineForwardFetchPlan;
+      request?: CatchUpRequest;
       supersede?: boolean;
     } = {},
   ) => {
     const { request, supersede = false } = options;
-    if (freshnessChecks.has(agentId)) {
-      if (request) pendingCatchUps.set(agentId, request);
-      return;
-    }
-    if (!canCatchUp(agentId)) {
-      if (request) pendingCatchUps.set(agentId, request);
-      return;
-    }
-    if (shouldWaitForVisibleCatchUp(agentId)) {
+    if (
+      freshnessChecks.has(agentId) ||
+      !canCatchUp(agentId) ||
+      shouldWaitForVisibleCatchUp(agentId)
+    ) {
       if (request) pendingCatchUps.set(agentId, request);
       return;
     }
@@ -813,9 +1015,11 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       ensureCacheLoaded(agentId);
       return;
     }
-    const nextRequest = request ?? planTimelineResumeFetch(ports.readCursor(agentId));
+    armQuietCatchUpTimer(agentId);
+    const applied = ports.readCursor(agentId);
+    const nextRequest = planCatchUpRequest(request, applied);
     const current = catchUps.get(agentId);
-    const decision = decideCatchUp({ current, request: nextRequest, supersede });
+    const decision = decideCatchUp({ current, request: nextRequest.page, supersede });
     if (decision === "keep-and-park") {
       pendingCatchUps.set(agentId, nextRequest);
       return;
@@ -823,16 +1027,31 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     if (decision === "keep") {
       return;
     }
+    if (hiddenCatchUpSlotsAreFull(agentId)) {
+      if (request) pendingCatchUps.set(agentId, request);
+      return;
+    }
     const generation = (catchUpGenerations.get(agentId) ?? 0) + 1;
     catchUpGenerations.set(agentId, generation);
     catchUps.set(agentId, { generation, status: "running", request: nextRequest });
     pendingCatchUps.delete(agentId);
+    const attempt = { agentId };
+    inFlightCatchUps.add(attempt);
+    if (current?.status === "error" && !manualRetries.has(agentId)) {
+      visibilityCatchUpErrors.delete(agentId);
+      markCatchUpOwed(agentId);
+      notifyListeners();
+    }
+    // A queued gap uses the coverage available when its fetch starts.
     void fetchUntilCurrent(
       agentId,
       generation,
       nextRequest,
-      request === undefined && nextRequest.direction === "after",
-    );
+      nextRequest.kind === "resume" || !applied,
+    ).finally(() => {
+      inFlightCatchUps.delete(attempt);
+      startAcknowledgedCatchUps();
+    });
   };
 
   const startAcknowledgedCatchUps = () => {
@@ -844,13 +1063,19 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     for (const agentId of ordered) {
       const pendingCatchUp = pendingCatchUps.get(agentId);
       const current = catchUps.get(agentId);
-      // Completion of a different chat must not bypass a failed chat's error or
-      // supersede an in-flight tail that owns its parked gap recovery.
-      if (current && !(current.status === "complete" && pendingCatchUp)) continue;
+      // A running tail owns its parked gap. A failed catch-up can only have a queued retry.
+      if (current?.status === "running" || (current && !pendingCatchUp)) continue;
       startCatchUp(agentId, {
         request: pendingCatchUp,
         supersede: Boolean(pendingCatchUp),
       });
+    }
+  };
+
+  const retryFailedCatchUp = (agentId: string) => {
+    const catchUp = catchUps.get(agentId);
+    if (catchUp?.status === "error") {
+      startCatchUp(agentId, { request: catchUp.request, supersede: true });
     }
   };
 
@@ -899,6 +1124,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     for (const agentId of checked) {
       startFreshnessCheck(agentId);
       startFreshnessCheckDelay(agentId);
+      armQuietCatchUpTimer(agentId);
     }
     for (const agentId of freshnessChecks.keys()) {
       if (!checked.includes(agentId)) endFreshnessCheck(agentId);
@@ -960,9 +1186,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       void reconcileMembership();
       return;
     }
-    if (catchUp?.status === "error") {
-      startCatchUp(agentId, { request: catchUp.request, supersede: true });
-    }
+    retryFailedCatchUp(agentId);
   };
 
   const commitDesiredMembership = (
@@ -990,6 +1214,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (!nextDesired.includes(agentId)) {
         cancelCatchUp(agentId);
         endFreshnessCheck(agentId);
+        endQuietCatchUp(agentId);
         visibilityCatchUpPending.delete(agentId);
         visibilityCatchUpErrors.delete(agentId);
         manualRetries.delete(agentId);
@@ -1002,6 +1227,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         markCatchUpOwed(agentId);
         visibilityCatchUpErrors.delete(agentId);
         manualRetries.delete(agentId);
+        if (connected && getCatchUpQuietMs() > 0) quietCatchUpEligible.add(agentId);
         if (connected && ports.canCheckFreshness()) startFreshnessCheck(agentId);
         ensureCacheLoaded(agentId);
       }
@@ -1020,30 +1246,65 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     const check = freshnessChecks.get(agentId);
     if (check) {
       if (check.reason === "reconnect") return "reattaching";
-      return check.quiet ? "checking" : "pending";
+      if (check.quiet || isQuietCachedCatchUp(agentId)) return "checking";
+      return "pending";
     }
-    if (!ports.canCheckFreshness()) return "pending";
+    if (!ports.canCheckFreshness()) {
+      return isQuietCachedCatchUp(agentId) ? "checking" : "pending";
+    }
     if (!connected) return "reattaching";
-    return isDesired(agentId) ? "pending" : "checking";
+    if (!isDesired(agentId)) return "checking";
+    return isQuietCachedCatchUp(agentId) ? "checking" : "pending";
+  };
+
+  const getAgentTimelineStatus = (agentId: string): ViewedTimelineStatus => {
+    if (manualRetries.has(agentId)) return "retrying";
+    if (visibilityCatchUpErrors.has(agentId)) return "error";
+    if (isDesired(agentId) && !visibilityCatchUpPending.has(agentId)) return "ready";
+    return getUnconfirmedStatus(agentId);
   };
 
   const publishVisibleMembership = () => {
-    commitDesiredMembership(normalizeAgentIds([...openedAgentIds, ...visibleAgentIds()]));
+    const visible = visibleAgentIds();
+    const kept = openedAgentIds.filter(
+      (agentId) => visible.includes(agentId) || !ports.isArchived(agentId),
+    );
+    if (kept.length !== openedAgentIds.length) {
+      for (const agentId of openedAgentIds) {
+        if (kept.includes(agentId)) continue;
+        loadedCache.delete(agentId);
+        cacheLoads.delete(agentId);
+      }
+      openedAgentIds = kept;
+    }
+    commitDesiredMembership(normalizeAgentIds([...openedAgentIds, ...visible]));
   };
 
   return {
+    isVisible(agentId) {
+      for (const agentIds of sources.values()) if (agentIds.includes(agentId)) return true;
+      return false;
+    },
+    archiveChanged() {
+      publishVisibleMembership();
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    getAgentTimelineStatus(agentId) {
-      if (manualRetries.has(agentId)) return "retrying";
-      if (visibilityCatchUpErrors.has(agentId)) return "error";
-      if (isDesired(agentId) && !visibilityCatchUpPending.has(agentId)) return "ready";
-      return getUnconfirmedStatus(agentId);
-    },
+    getAgentTimelineStatus,
     getAgentTimelineError(agentId) {
       return visibilityCatchUpErrors.get(agentId) ?? null;
+    },
+    isAgentDemanded(agentId) {
+      return isDesired(agentId) || visibleAgentIds().includes(agentId);
+    },
+    hasPendingVisibleCatchUp() {
+      for (const agentId of visibleAgentIds()) {
+        const status = getAgentTimelineStatus(agentId);
+        if (status !== "ready" && status !== "error") return true;
+      }
+      return false;
     },
     replaceOpenTabAgentIds(agentIds) {
       const openTabs = new Set(agentIds);
@@ -1053,11 +1314,17 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       publishVisibleMembership();
     },
     replaceVisibleAgentIds(sourceId, agentIds) {
+      const previouslyVisible = new Set(visibleAgentIds());
       const normalized = normalizeAgentIds(agentIds);
       if (normalized.length === 0) sources.delete(sourceId);
       else sources.set(sourceId, normalized);
       rememberOpenedAgentIds(normalized);
       publishVisibleMembership();
+      if (active) {
+        for (const agentId of normalized) {
+          if (!previouslyVisible.has(agentId)) retryFailedCatchUp(agentId);
+        }
+      }
       startAcknowledgedCatchUps();
     },
     setActive(nextActive) {
@@ -1070,8 +1337,15 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       }
       const canCheck = connected && ports.canCheckFreshness();
       for (const agentId of visibleAgentIds()) {
-        if (visibilityCatchUpErrors.has(agentId)) continue;
+        if (visibilityCatchUpErrors.has(agentId)) {
+          retryFailedCatchUp(agentId);
+          continue;
+        }
         markCatchUpOwed(agentId);
+        if (connected && getCatchUpQuietMs() > 0) {
+          quietCatchUpEligible.add(agentId);
+          clearQuietCatchUpTimer(agentId);
+        }
         if (
           canCheck &&
           catchUps.get(agentId)?.status === "complete" &&
@@ -1095,6 +1369,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (connected === nextConnected) return;
       connected = nextConnected;
       if (!connected) {
+        endAllQuietCatchUps();
         commitDesiredMembership(desired, { resetCatchUpStatus: true });
         void observation?.handle.release().catch(ports.reportError);
         observation = null;
@@ -1117,7 +1392,10 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     recoverGap(agentId, cursor) {
       if (!isDesired(agentId) || catchUps.get(agentId)?.status === "error") return;
       startCatchUp(agentId, {
-        request: planTimelineCatchUpAfter({ epoch: cursor.epoch, seq: cursor.endSeq }),
+        request: {
+          page: planTimelineCatchUpAfter({ epoch: cursor.epoch, seq: cursor.endSeq }),
+          kind: "gap",
+        },
         supersede: true,
       });
     },
@@ -1139,6 +1417,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       visibilityCatchUpErrors.clear();
       manualRetries.clear();
       endAllFreshnessChecks();
+      endAllQuietCatchUps();
       notifyListeners();
       listeners.clear();
     },

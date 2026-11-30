@@ -1,5 +1,3 @@
-import { useClawMuseDeviceLabel } from "@/clawmuse/device-label";
-import { useTranslation } from "react-i18next";
 import {
   useCallback,
   useEffect,
@@ -8,24 +6,25 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import type { GestureResponderEvent } from "react-native";
-import { Check, GripVertical, Plus, Server, Settings } from "@/components/icons/app-icons";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { useTranslation } from "react-i18next";
+import { Text, View } from "react-native";
 import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
-import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
+import { useClawMuseDeviceLabel } from "@/clawmuse/device-label";
+import { useOrderedHosts, type HostOrderDrop } from "@/hosts/host-order";
+import { Check, GripVertical, Plus, Server, Settings } from "lucide-react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { HostStatusDot } from "@/components/host-status-dot";
+import { Combobox, SearchInput, type ComboboxProps } from "@/components/ui/combobox";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import { defaultHostAppearance, resolveHostIcon, type HostAppearance } from "@/hosts/appearance";
+import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
 import {
-  Combobox,
-  ComboboxEmpty,
-  ComboboxItem,
-  SearchInput,
-  type ComboboxProps,
-} from "@/components/ui/combobox";
-import { useIsCompactFormFactor } from "@/constants/layout";
-import { isNative } from "@/constants/platform";
-import { type HostOrderDrop, useOrderedHosts } from "@/hosts/host-order";
-import type { Theme } from "@/styles/theme";
+  getHostRuntimeStore,
+  useHostRuntimeConnectionStatus,
+  useHosts,
+} from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
+import { ICON_SIZE, type Theme } from "@/styles/theme";
 import {
   ADD_HOST_OPTION_ID,
   ALL_HOSTS_OPTION_ID,
@@ -41,39 +40,27 @@ export {
 };
 
 const SEARCHABLE_THRESHOLD = 10;
+const HOST_DRAG_ID = "host-picker-drag-handle-";
+const hostKey = (host: HostPickerHost) => host.serverId;
+const DEFAULT_DESKTOP_MIN_WIDTH = 328;
+const LEADING_RAIL_SIZE = 16;
+const HOST_ROW_ICON_SIZE = 14;
 type RenderHostOption = NonNullable<ComboboxProps["renderOption"]>;
+
+const ThemedCheck = withUnistyles(Check);
+const ThemedPlus = withUnistyles(Plus);
+const ThemedServer = withUnistyles(Server);
+const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+
 export interface HostPickerHost {
   serverId: string;
   label: string;
 }
 
-// The leading slot frames a 16px icon; the dot centres on that rail so it sits on the same
-// axis as the Server/Plus icons of the system rows.
-const STATUS_DOT_SIZE = 10;
-
-const ThemedCheck = withUnistyles(Check);
-const ThemedGripVertical = withUnistyles(GripVertical);
-const ThemedPlus = withUnistyles(Plus);
-const ThemedServer = withUnistyles(Server);
-const ThemedSettings = withUnistyles(Settings);
-
-const mutedSmIconProps = (theme: Theme) => ({
-  size: theme.iconSize.sm,
-  color: theme.colors.foregroundMuted,
-});
-const checkIconProps = (theme: Theme) => ({
-  size: 16,
-  color: theme.colors.foregroundMuted,
-});
-
-function hostKey(host: HostPickerHost): string {
-  return host.serverId;
-}
-
 export function HostStatusDotSlot({ serverId }: { serverId: string }): ReactElement {
   return (
     <View style={styles.statusDotSlot}>
-      <HostStatusDot serverId={serverId} size={STATUS_DOT_SIZE} />
+      <HostStatusDot serverId={serverId} />
     </View>
   );
 }
@@ -81,156 +68,230 @@ export function HostStatusDotSlot({ serverId }: { serverId: string }): ReactElem
 export interface HostPickerOptionProps {
   serverId: string;
   label: string;
-  showActiveConnection: boolean;
+  appearance: HostAppearance;
+  actions?: ReactNode;
+  onOpenSettings?: (serverId: string) => void;
   selected?: boolean;
   active: boolean;
   onPress: () => void;
-  onOpenHostSettings?: (serverId: string) => void;
-  showDragHandle?: boolean;
-  isDragging?: boolean;
   testID?: string;
 }
 
 export function HostPickerOption({
   serverId,
   label,
+  appearance,
+  actions,
+  onOpenSettings,
   selected,
   active,
   onPress,
-  onOpenHostSettings,
-  showDragHandle = false,
-  isDragging = false,
   testID,
 }: HostPickerOptionProps): ReactElement {
-  const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
-  // Trailing actions sit outside the row's button (see ComboboxItem's trailing branch), so they
-  // get no hover fill from the row. Reveal on row hover instead — and always show on native or
-  // compact layouts where there is no hover.
-  const [isHovered, setIsHovered] = useState(false);
-  const leadingSlot = useMemo(
-    () => (
-      <View style={styles.hostLeadingSlot}>
-        {selected ? (
-          <ThemedCheck uniProps={checkIconProps} />
-        ) : (
-          <HostStatusDot serverId={serverId} size={STATUS_DOT_SIZE} />
-        )}
-      </View>
-    ),
-    [selected, serverId],
+  const status = useHostRuntimeConnectionStatus(serverId);
+  const detectedMachineKind = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.machineKind ?? null,
   );
-  const handleSettingsPress = useCallback(
-    (event: GestureResponderEvent) => {
-      event.stopPropagation();
-      onOpenHostSettings?.(serverId);
-    },
-    [onOpenHostSettings, serverId],
-  );
-  const handleHoverIn = useCallback(() => setIsHovered(true), []);
-  const handleHoverOut = useCallback(() => setIsHovered(false), []);
-  const showActions = isNative || isCompact || isHovered || isDragging;
-  const trailingSlot = useMemo(() => {
-    if (!onOpenHostSettings && !showDragHandle) return undefined;
-    const gear = onOpenHostSettings ? (
-      <Pressable
-        onPress={handleSettingsPress}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel={`Open ${label} settings`}
-        style={styles.gearButton}
-      >
-        <ThemedSettings uniProps={mutedSmIconProps} />
-      </Pressable>
-    ) : null;
-    let gearControl: ReactElement | null = null;
-    if (gear) {
-      gearControl = showActions ? (
-        gear
-      ) : (
-        <View pointerEvents="none" style={styles.actionPlaceholder}>
-          {gear}
-        </View>
-      );
-    }
-    const dragHandle = showDragHandle ? (
-      <DraggableListHandle
-        accessibilityLabel={t("sidebar.display.hostFilter.reorderHost", { name: label })}
-        testID={`host-picker-drag-handle-${serverId}`}
-        style={[styles.dragHandleButton, !showActions && styles.actionPlaceholder]}
-      >
-        <ThemedGripVertical uniProps={mutedSmIconProps} />
-      </DraggableListHandle>
-    ) : null;
-    return (
-      <View style={styles.trailingActions}>
-        {dragHandle}
-        {gearControl}
-      </View>
-    );
-  }, [handleSettingsPress, label, onOpenHostSettings, serverId, showActions, showDragHandle, t]);
+  const resolvedIcon = resolveHostIcon({ appearance, detectedMachineKind });
+  const [hovered, setHovered] = useState(false);
+  const handlePointerEnter = useCallback(() => setHovered(true), []);
+  const handlePointerLeave = useCallback(() => setHovered(false), []);
+  const isOffline = status === "offline" || status === "error";
 
   return (
-    <View onPointerEnter={handleHoverIn} onPointerLeave={handleHoverOut}>
-      <ComboboxItem
-        label={label}
-        leadingSlot={leadingSlot}
-        trailingAction={trailingSlot}
-        active={active}
-        onPress={onPress}
+    <View
+      style={styles.hostRowEnvelope}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+    >
+      <PressHighlight
         testID={testID}
-      />
+        onPress={onPress}
+        highlightStyle={styles.rowHighlighted}
+        style={[styles.hostRow, (hovered || active) && styles.rowHighlighted]}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+      >
+        <View style={styles.leadingRailSlot}>
+          <HostStatusDot serverId={serverId} />
+        </View>
+        <View style={styles.hostBody}>
+          <View style={styles.hostHeaderRow}>
+            <HostIconGlyph
+              icon={resolvedIcon}
+              color={appearance.color}
+              size={HOST_ROW_ICON_SIZE}
+              style={styles.hostGlyph}
+            />
+            <Text style={[styles.hostName, isOffline && styles.hostNameMuted]} numberOfLines={1}>
+              {label}
+            </Text>
+          </View>
+          <HostConnectionLine serverId={serverId} />
+        </View>
+        <View style={styles.hostTrailing}>
+          <HostLatencyLabel serverId={serverId} />
+          {selected ? <ThemedCheck size={ICON_SIZE.sm} uniProps={mutedIconMapping} /> : null}
+        </View>
+      </PressHighlight>
+      {actions}
+      {onOpenSettings ? (
+        <HostSettingsButton serverId={serverId} label={label} onOpen={onOpenSettings} />
+      ) : null}
     </View>
   );
 }
 
-function SelectableHostPickerOption({
-  onSelect,
+function HostSettingsButton({
   serverId,
-  ...rest
-}: Omit<HostPickerOptionProps, "onPress"> & { onSelect: (serverId: string) => void }) {
-  const handlePress = useCallback(() => onSelect(serverId), [onSelect, serverId]);
-  return <HostPickerOption {...rest} serverId={serverId} onPress={handlePress} />;
+  label,
+  onOpen,
+}: {
+  serverId: string;
+  label: string;
+  onOpen: (serverId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const handlePress = useCallback(() => onOpen(serverId), [onOpen, serverId]);
+  return (
+    <PressHighlight
+      accessibilityRole="button"
+      accessibilityLabel={t("settings.title") + " " + label}
+      onPress={handlePress}
+      style={styles.rowAction}
+      testID={"host-picker-settings-" + serverId}
+    >
+      <Settings size={ICON_SIZE.sm} />
+    </PressHighlight>
+  );
 }
 
-const SYSTEM_HOST_PICKER_OPTION_LABEL_KEYS = {
-  add: "settings.addHost",
-  all: "sidebar.display.hostFilter.all",
-  enableBuiltInDaemon: "settings.enableBuiltInDaemon",
-} as const;
+function DraggableHostOption({
+  onSelect,
+  onOpenSettings,
+  isFiltered,
+  ...option
+}: Omit<HostPickerOptionProps, "onPress" | "actions" | "active"> & {
+  onSelect: (serverId: string) => void;
+  onOpenSettings?: (serverId: string) => void;
+  isFiltered: boolean;
+}) {
+  const { t } = useTranslation();
+  const { serverId, label } = option;
+  const onPress = useCallback(() => onSelect(serverId), [onSelect, serverId]);
+  const actions = useMemo(
+    () => (
+      <View style={styles.rowActions}>
+        {onOpenSettings ? (
+          <HostSettingsButton serverId={serverId} label={label} onOpen={onOpenSettings} />
+        ) : null}
+        {!isFiltered ? (
+          <DraggableListHandle
+            accessibilityLabel={t("sidebar.display.hostFilter.reorderHost", { name: label })}
+            testID={HOST_DRAG_ID + serverId}
+            style={styles.rowAction}
+          >
+            <GripVertical size={ICON_SIZE.sm} />
+          </DraggableListHandle>
+        ) : null}
+      </View>
+    ),
+    [isFiltered, label, onOpenSettings, serverId, t],
+  );
+  return <HostPickerOption {...option} active={false} onPress={onPress} actions={actions} />;
+}
 
-function SystemHostPickerOption({
+function AllHostsOption({
   active,
   selected,
   onPress,
-  kind,
   testID,
 }: {
   active: boolean;
   selected?: boolean;
   onPress: () => void;
-  kind: "add" | "all" | "enableBuiltInDaemon";
   testID?: string;
 }): ReactElement {
   const { t } = useTranslation();
-  const label = t(SYSTEM_HOST_PICKER_OPTION_LABEL_KEYS[kind]);
-  const leadingSlot = useMemo(() => {
-    if (selected) return <ThemedCheck uniProps={checkIconProps} />;
-    return kind === "add" ? (
-      <ThemedPlus uniProps={mutedSmIconProps} />
-    ) : (
-      <ThemedServer uniProps={mutedSmIconProps} />
-    );
-  }, [kind, selected]);
+  const [hovered, setHovered] = useState(false);
+  const handlePointerEnter = useCallback(() => setHovered(true), []);
+  const handlePointerLeave = useCallback(() => setHovered(false), []);
+  const label = t("sidebar.display.hostFilter.all");
 
   return (
-    <ComboboxItem
-      label={label}
-      leadingSlot={leadingSlot}
-      active={active}
-      onPress={onPress}
-      testID={testID}
-    />
+    <View
+      style={styles.rowEnvelope}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+    >
+      <PressHighlight
+        testID={testID}
+        onPress={onPress}
+        highlightStyle={styles.rowHighlighted}
+        style={[styles.actionRow, (hovered || active) && styles.rowHighlighted]}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+      >
+        <View style={styles.leadingRailSlot}>
+          <ThemedServer size={LEADING_RAIL_SIZE} uniProps={mutedIconMapping} />
+        </View>
+        <Text style={styles.actionLabel} numberOfLines={1}>
+          {label}
+        </Text>
+        {selected ? <ThemedCheck size={ICON_SIZE.sm} uniProps={mutedIconMapping} /> : null}
+      </PressHighlight>
+    </View>
+  );
+}
+
+function ActionOptionRow({
+  kind,
+  active,
+  showDivider,
+  onPress,
+  testID,
+}: {
+  kind: "add" | "enableBuiltInDaemon";
+  active: boolean;
+  showDivider: boolean;
+  onPress: () => void;
+  testID?: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const [hovered, setHovered] = useState(false);
+  const handlePointerEnter = useCallback(() => setHovered(true), []);
+  const handlePointerLeave = useCallback(() => setHovered(false), []);
+  const label = kind === "add" ? t("settings.addHost") : t("settings.enableBuiltInDaemon");
+
+  return (
+    <View>
+      {showDivider ? <View style={styles.actionSectionDivider} /> : null}
+      <View
+        style={styles.rowEnvelope}
+        onPointerEnter={handlePointerEnter}
+        onPointerLeave={handlePointerLeave}
+      >
+        <PressHighlight
+          testID={testID}
+          onPress={onPress}
+          highlightStyle={styles.rowHighlighted}
+          style={[styles.actionRow, (hovered || active) && styles.rowHighlighted]}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+        >
+          <View style={styles.leadingRailSlot}>
+            {kind === "add" ? (
+              <ThemedPlus size={LEADING_RAIL_SIZE} uniProps={mutedIconMapping} />
+            ) : (
+              <ThemedServer size={LEADING_RAIL_SIZE} uniProps={mutedIconMapping} />
+            )}
+          </View>
+          <Text style={styles.actionLabel} numberOfLines={1}>
+            {label}
+          </Text>
+        </PressHighlight>
+      </View>
+    </View>
   );
 }
 
@@ -241,21 +302,22 @@ export interface HostPickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   anchorRef: React.RefObject<View | null>;
+  restoreFocusRef?: ComboboxProps["restoreFocusRef"];
   includeAllHost?: boolean;
   includeAddHost?: boolean;
   onAddHost?: () => void;
   includeEnableBuiltInDaemon?: boolean;
   onEnableBuiltInDaemon?: () => void;
   showActiveConnection?: boolean;
-  onOpenHostSettings?: (serverId: string) => void;
   searchable?: boolean;
-  reorderable?: boolean;
-  onReorder?: (drop: HostOrderDrop) => void;
   title?: string;
   desktopPlacement?: ComboboxProps["desktopPlacement"];
   desktopMinWidth?: number;
   addHostTestID?: string;
   hostOptionTestID?: (serverId: string) => string;
+  onOpenHostSettings?: (serverId: string) => void;
+  reorderable?: boolean;
+  onReorder?: (drop: HostOrderDrop) => void;
   children: ReactNode;
 }
 
@@ -266,105 +328,102 @@ export function HostPicker({
   open,
   onOpenChange,
   anchorRef,
+  restoreFocusRef,
   includeAllHost,
   includeAddHost,
   onAddHost,
   includeEnableBuiltInDaemon,
   onEnableBuiltInDaemon,
-  showActiveConnection,
-  onOpenHostSettings,
   searchable,
-  reorderable = false,
-  onReorder,
   title,
   desktopPlacement = "bottom-start",
-  desktopMinWidth,
+  desktopMinWidth = DEFAULT_DESKTOP_MIN_WIDTH,
   addHostTestID,
   hostOptionTestID,
+  onOpenHostSettings,
+  reorderable,
+  onReorder,
   children,
 }: HostPickerProps): ReactElement {
   const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
-  const deviceLabel = useClawMuseDeviceLabel();
+  const allHostProfiles = useHosts();
   const orderedHosts = useOrderedHosts(hosts);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResetKey, setSearchResetKey] = useState(0);
+  const deviceLabel = useClawMuseDeviceLabel();
+
+  const appearanceByServerId = useMemo(() => {
+    const map = new Map<string, HostAppearance>();
+    for (const profile of allHostProfiles) {
+      map.set(profile.serverId, profile.appearance);
+    }
+    return map;
+  }, [allHostProfiles]);
 
   useEffect(() => {
-    if (open) {
-      setSearchQuery("");
-      setSearchResetKey((prev) => prev + 1);
-    }
-  }, [open]);
+    if (!open) return;
+    getHostRuntimeStore().refreshActiveLatencies(orderedHosts.map((host) => host.serverId));
+  }, [open, orderedHosts]);
 
   const options = useMemo(() => {
     const hostOptions = orderedHosts.map((host) => ({
       id: host.serverId,
       label: deviceLabel(host.serverId, host.label),
     }));
-    if (includeAllHost)
+    if (includeAllHost) {
       hostOptions.unshift({ id: ALL_HOSTS_OPTION_ID, label: t("sidebar.display.hostFilter.all") });
-    if (includeAddHost) hostOptions.push({ id: ADD_HOST_OPTION_ID, label: t("settings.addHost") });
-    if (includeEnableBuiltInDaemon)
+    }
+    if (includeAddHost) {
+      hostOptions.push({ id: ADD_HOST_OPTION_ID, label: t("settings.addHost") });
+    }
+    if (includeEnableBuiltInDaemon) {
       hostOptions.push({
         id: ENABLE_BUILT_IN_DAEMON_OPTION_ID,
         label: t("settings.enableBuiltInDaemon"),
       });
+    }
     return hostOptions;
   }, [orderedHosts, includeAllHost, includeAddHost, includeEnableBuiltInDaemon, deviceLabel, t]);
 
+  let firstActionOptionId: string | null = null;
+  if (includeAddHost) {
+    firstActionOptionId = ADD_HOST_OPTION_ID;
+  } else if (includeEnableBuiltInDaemon) {
+    firstActionOptionId = ENABLE_BUILT_IN_DAEMON_OPTION_ID;
+  }
+
   const isSearchable = searchable === true && orderedHosts.length > SEARCHABLE_THRESHOLD;
-  const useReorderBody = Boolean(reorderable && onReorder && orderedHosts.length > 1);
-  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const resolvedTitle = title ?? t("sidebar.actions.hosts");
 
   const handleSelect = useCallback(
     (id: string) => {
       if (id === ADD_HOST_OPTION_ID) {
+        onOpenChange(false);
         onAddHost?.();
-      } else if (id === ENABLE_BUILT_IN_DAEMON_OPTION_ID) {
-        onEnableBuiltInDaemon?.();
-      } else {
-        onSelect(id);
+        return;
       }
+      if (id === ENABLE_BUILT_IN_DAEMON_OPTION_ID) {
+        onOpenChange(false);
+        onEnableBuiltInDaemon?.();
+        return;
+      }
+      onSelect(id);
       onOpenChange(false);
     },
     [onAddHost, onEnableBuiltInDaemon, onOpenChange, onSelect],
   );
 
-  const handleOpenHostSettings = useCallback(
+  const openHostSettings = useCallback(
     (serverId: string) => {
-      onOpenHostSettings?.(serverId);
       onOpenChange(false);
+      onOpenHostSettings?.(serverId);
     },
-    [onOpenHostSettings, onOpenChange],
-  );
-
-  const handleHostDragEnd = useCallback(
-    (nextHosts: HostPickerHost[], moved: string) => {
-      onReorder?.({
-        moved,
-        after: nextHosts.map((host) => host.serverId),
-      });
-    },
-    [onReorder],
+    [onOpenChange, onOpenHostSettings],
   );
 
   const renderOption = useCallback<RenderHostOption>(
     ({ option, selected, active, onPress }) => {
-      if (option.id === ADD_HOST_OPTION_ID) {
-        return (
-          <SystemHostPickerOption
-            kind="add"
-            active={active}
-            onPress={onPress}
-            testID={addHostTestID}
-          />
-        );
-      }
       if (option.id === ALL_HOSTS_OPTION_ID) {
         return (
-          <SystemHostPickerOption
-            kind="all"
+          <AllHostsOption
             active={active}
             selected={selected}
             onPress={onPress}
@@ -372,234 +431,137 @@ export function HostPicker({
           />
         );
       }
-      if (option.id === ENABLE_BUILT_IN_DAEMON_OPTION_ID) {
+      if (option.id === ADD_HOST_OPTION_ID) {
         return (
-          <SystemHostPickerOption kind="enableBuiltInDaemon" active={active} onPress={onPress} />
+          <ActionOptionRow
+            kind="add"
+            active={active}
+            showDivider={firstActionOptionId === ADD_HOST_OPTION_ID && orderedHosts.length > 0}
+            onPress={onPress}
+            testID={addHostTestID}
+          />
         );
       }
+      if (option.id === ENABLE_BUILT_IN_DAEMON_OPTION_ID) {
+        return (
+          <ActionOptionRow
+            kind="enableBuiltInDaemon"
+            active={active}
+            showDivider={
+              firstActionOptionId === ENABLE_BUILT_IN_DAEMON_OPTION_ID && orderedHosts.length > 0
+            }
+            onPress={onPress}
+          />
+        );
+      }
+      const appearance = appearanceByServerId.get(option.id) ?? defaultHostAppearance();
       return (
         <HostPickerOption
           serverId={option.id}
           label={option.label}
-          showActiveConnection={showActiveConnection === true}
+          appearance={appearance}
+          onOpenSettings={onOpenHostSettings ? openHostSettings : undefined}
           selected={selected}
           active={active}
           onPress={onPress}
-          onOpenHostSettings={onOpenHostSettings ? handleOpenHostSettings : undefined}
           testID={hostOptionTestID?.(option.id)}
         />
       );
     },
     [
       addHostTestID,
+      appearanceByServerId,
+      firstActionOptionId,
       hostOptionTestID,
+      orderedHosts.length,
       onOpenHostSettings,
-      showActiveConnection,
-      handleOpenHostSettings,
+      openHostSettings,
     ],
   );
 
-  const renderReorderHostItem = useCallback(
-    ({ item, isActive }: DraggableRenderItemInfo<HostPickerHost>) => {
-      const displayLabel = deviceLabel(item.serverId, item.label);
-      return (
-        <SelectableHostPickerOption
-          serverId={item.serverId}
-          label={displayLabel}
-          showActiveConnection={showActiveConnection === true}
-          selected={value === item.serverId}
-          active={isActive}
-          onSelect={handleSelect}
-          onOpenHostSettings={onOpenHostSettings ? handleOpenHostSettings : undefined}
-          showDragHandle
-          isDragging={isActive}
-          testID={hostOptionTestID?.(item.serverId)}
-        />
-      );
-    },
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    if (!open) setSearch("");
+  }, [open]);
+  const canReorder = Boolean(reorderable && onReorder && orderedHosts.length > 1);
+  const normalSearch = search.trim().toLowerCase();
+  const matches = useCallback(
+    (label: string) => label.toLowerCase().includes(normalSearch),
+    [normalSearch],
+  );
+  const displayHosts = useMemo(
+    () => orderedHosts.filter((host) => matches(deviceLabel(host.serverId, host.label))),
+    [deviceLabel, matches, orderedHosts],
+  );
+
+  const reorderSearch = useMemo(
+    () =>
+      canReorder && isSearchable ? (
+        <SearchInput placeholder={t("sidebar.host.searchPlaceholder")} onChangeText={setSearch} />
+      ) : undefined,
+    [canReorder, isSearchable, t],
+  );
+  const renderSystemRow = useCallback(
+    (option: (typeof options)[number]) =>
+      renderOption({
+        option,
+        active: false,
+        selected: option.id === value,
+        onPress: () => handleSelect(option.id),
+      }),
+    [handleSelect, renderOption, value],
+  );
+  const listHeader = useMemo(
+    () => (includeAllHost && matches(options[0].label) ? renderSystemRow(options[0]) : null),
+    [includeAllHost, matches, options, renderSystemRow],
+  );
+  const listFooter = useMemo(
+    () => (
+      <View>
+        {options
+          .filter(
+            (option) =>
+              option.id === ADD_HOST_OPTION_ID || option.id === ENABLE_BUILT_IN_DAEMON_OPTION_ID,
+          )
+          .map((option) => (
+            <View key={option.id}>{renderSystemRow(option)}</View>
+          ))}
+      </View>
+    ),
+    [options, renderSystemRow],
+  );
+
+  const renderDraggableHost = useCallback(
+    ({ item }: { item: HostPickerHost }) => (
+      <DraggableHostOption
+        serverId={item.serverId}
+        label={deviceLabel(item.serverId, item.label)}
+        appearance={appearanceByServerId.get(item.serverId) ?? defaultHostAppearance()}
+        selected={item.serverId === value}
+        testID={hostOptionTestID?.(item.serverId)}
+        isFiltered={Boolean(normalSearch)}
+        onSelect={handleSelect}
+        onOpenSettings={onOpenHostSettings ? openHostSettings : undefined}
+      />
+    ),
     [
+      appearanceByServerId,
       deviceLabel,
-      handleOpenHostSettings,
       handleSelect,
       hostOptionTestID,
+      normalSearch,
       onOpenHostSettings,
-      showActiveConnection,
+      openHostSettings,
       value,
     ],
   );
 
-  const allHostsLabel = t("sidebar.display.hostFilter.all");
-  const allHostsMatches =
-    includeAllHost && (!normalizedSearch || allHostsLabel.toLowerCase().includes(normalizedSearch));
-  const handleSelectAllHosts = useCallback(() => handleSelect(ALL_HOSTS_OPTION_ID), [handleSelect]);
-  const handleSelectAddHost = useCallback(() => handleSelect(ADD_HOST_OPTION_ID), [handleSelect]);
-  const handleSelectEnableBuiltInDaemon = useCallback(
-    () => handleSelect(ENABLE_BUILT_IN_DAEMON_OPTION_ID),
-    [handleSelect],
+  const handleDragEnd = useCallback(
+    (updated: HostPickerHost[], moved: string) => {
+      if (!normalSearch) onReorder?.({ moved, after: updated.map(hostKey) });
+    },
+    [normalSearch, onReorder],
   );
-  const allHostsHeader = useMemo(
-    () =>
-      includeAllHost ? (
-        <SystemHostPickerOption
-          kind="all"
-          active={false}
-          selected={value === ALL_HOSTS_OPTION_ID}
-          onPress={handleSelectAllHosts}
-          testID={hostOptionTestID?.(ALL_HOSTS_OPTION_ID)}
-        />
-      ) : null,
-    [handleSelectAllHosts, hostOptionTestID, includeAllHost, value],
-  );
-
-  const systemFooter = useMemo(
-    () =>
-      includeAddHost || includeEnableBuiltInDaemon ? (
-        <>
-          {includeAddHost ? (
-            <SystemHostPickerOption
-              kind="add"
-              active={false}
-              onPress={handleSelectAddHost}
-              testID={addHostTestID}
-            />
-          ) : null}
-          {includeEnableBuiltInDaemon ? (
-            <SystemHostPickerOption
-              kind="enableBuiltInDaemon"
-              active={false}
-              onPress={handleSelectEnableBuiltInDaemon}
-            />
-          ) : null}
-        </>
-      ) : null,
-    [
-      addHostTestID,
-      handleSelectAddHost,
-      handleSelectEnableBuiltInDaemon,
-      includeAddHost,
-      includeEnableBuiltInDaemon,
-    ],
-  );
-
-  const filteredHosts = useMemo(() => {
-    if (!normalizedSearch) return orderedHosts;
-    return orderedHosts.filter((host) =>
-      deviceLabel(host.serverId, host.label).toLowerCase().includes(normalizedSearch),
-    );
-  }, [deviceLabel, normalizedSearch, orderedHosts]);
-
-  const reorderStickyHeader = useMemo(
-    () =>
-      useReorderBody && isSearchable ? (
-        <SearchInput
-          placeholder="Search hosts"
-          onChangeText={setSearchQuery}
-          autoFocus={!isCompact}
-          useBottomSheetInput={isCompact}
-          resetKey={searchResetKey}
-        />
-      ) : undefined,
-    [isCompact, isSearchable, searchResetKey, useReorderBody],
-  );
-
-  const reorderExtraData = useMemo(() => ({ value, deviceLabel }), [value, deviceLabel]);
-
-  const reorderBody = useMemo(() => {
-    if (!useReorderBody) return undefined;
-    if (normalizedSearch.length > 0) {
-      const filteredContent = (
-        <>
-          {allHostsMatches ? allHostsHeader : null}
-          {filteredHosts.length === 0 && !allHostsMatches ? (
-            <ComboboxEmpty>No hosts found</ComboboxEmpty>
-          ) : (
-            filteredHosts.map((host) => (
-              <SelectableHostPickerOption
-                key={host.serverId}
-                serverId={host.serverId}
-                label={deviceLabel(host.serverId, host.label)}
-                showActiveConnection={showActiveConnection === true}
-                selected={value === host.serverId}
-                active={false}
-                onSelect={handleSelect}
-                onOpenHostSettings={onOpenHostSettings ? handleOpenHostSettings : undefined}
-                testID={hostOptionTestID?.(host.serverId)}
-              />
-            ))
-          )}
-          {systemFooter}
-        </>
-      );
-      if (isCompact) {
-        return (
-          <ScrollView
-            style={styles.mobileReorderScroll}
-            contentContainerStyle={styles.mobileReorderContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            {filteredContent}
-          </ScrollView>
-        );
-      }
-      return <View style={styles.desktopReorderContainer}>{filteredContent}</View>;
-    }
-
-    if (isCompact) {
-      return (
-        <DraggableList
-          data={orderedHosts}
-          keyExtractor={hostKey}
-          renderItem={renderReorderHostItem}
-          onDragEnd={handleHostDragEnd}
-          useDragHandle
-          scrollEnabled
-          extraData={reorderExtraData}
-          ListHeaderComponent={allHostsHeader}
-          ListFooterComponent={systemFooter}
-          style={styles.mobileReorderScroll}
-          contentContainerStyle={styles.mobileReorderContent}
-          testID="host-picker-reorder-list"
-        />
-      );
-    }
-
-    return (
-      <View style={styles.desktopReorderContainer}>
-        {allHostsHeader}
-        <DraggableList
-          data={orderedHosts}
-          keyExtractor={hostKey}
-          renderItem={renderReorderHostItem}
-          onDragEnd={handleHostDragEnd}
-          useDragHandle
-          scrollEnabled={false}
-          extraData={reorderExtraData}
-          testID="host-picker-reorder-list"
-        />
-        {systemFooter}
-      </View>
-    );
-  }, [
-    allHostsHeader,
-    allHostsMatches,
-    deviceLabel,
-    filteredHosts,
-    handleHostDragEnd,
-    handleOpenHostSettings,
-    handleSelect,
-    hostOptionTestID,
-    isCompact,
-    normalizedSearch.length,
-    onOpenHostSettings,
-    orderedHosts,
-    renderReorderHostItem,
-    reorderExtraData,
-    showActiveConnection,
-    systemFooter,
-    useReorderBody,
-    value,
-  ]);
 
   return (
     <>
@@ -609,19 +571,29 @@ export function HostPicker({
         value={value}
         onSelect={handleSelect}
         renderOption={renderOption}
-        searchable={isSearchable}
-        searchPlaceholder="Search hosts"
-        title={title ?? "Host"}
+        searchable={!canReorder && isSearchable}
+        searchPlaceholder={t("sidebar.host.searchPlaceholder")}
+        title={resolvedTitle}
         open={open}
         onOpenChange={onOpenChange}
         anchorRef={anchorRef}
+        restoreFocusRef={restoreFocusRef}
         desktopPlacement={desktopPlacement}
         desktopMinWidth={desktopMinWidth}
-        stickyHeader={reorderStickyHeader}
-        mobileChildrenScrollEnabled={!useReorderBody}
-        desktopChildrenScrollEnabled
+        stickyHeader={reorderSearch}
       >
-        {reorderBody}
+        {canReorder ? (
+          <DraggableList
+            data={displayHosts}
+            keyExtractor={hostKey}
+            renderItem={renderDraggableHost}
+            onDragEnd={handleDragEnd}
+            ListHeaderComponent={listHeader}
+            ListFooterComponent={listFooter}
+            useDragHandle
+            testID="host-picker-reorder-list"
+          />
+        ) : null}
       </Combobox>
     </>
   );
@@ -634,37 +606,89 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  hostLeadingSlot: {
-    width: theme.iconSize.sm,
-    height: theme.iconSize.sm,
+  rowActions: {
+    flexDirection: "row",
+    gap: theme.spacing[1],
+  },
+  rowAction: {
+    padding: theme.spacing[2],
+  },
+  hostRowEnvelope: { flexDirection: "row", alignItems: "center" },
+  rowEnvelope: {
+    position: "relative",
+  },
+  // Shared leading rail: the status dot on host rows and the '+' / All hosts glyph share one
+  // centered 16px column aligned to the first line's 18px line-height.
+  leadingRailSlot: {
+    width: LEADING_RAIL_SIZE,
+    height: 18,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
-  trailingActions: {
+  hostRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: theme.spacing[2],
+    marginHorizontal: theme.spacing[1],
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+  },
+  rowHighlighted: {
+    backgroundColor: theme.colors.surface1,
+  },
+  hostBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  hostHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[0.5],
+    gap: 6,
+    minWidth: 0,
   },
-  dragHandleButton: {
-    padding: theme.spacing[1],
+  hostGlyph: {
+    flexShrink: 0,
   },
-  gearButton: {
-    padding: theme.spacing[1],
-    marginRight: theme.spacing[0.5],
-  },
-  actionPlaceholder: {
-    opacity: 0,
-  },
-  mobileReorderScroll: {
+  hostName: {
     flex: 1,
-    minHeight: 0,
+    minWidth: 0,
+    fontSize: theme.fontSize.base,
+    lineHeight: 18,
+    color: theme.colors.foreground,
   },
-  mobileReorderContent: {
-    paddingBottom: theme.spacing[8],
+  hostNameMuted: {
+    color: theme.colors.foregroundMuted,
+  },
+  hostTrailing: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 18,
+    gap: theme.spacing[2],
+    flexShrink: 0,
+  },
+  actionSectionDivider: {
+    height: theme.borderWidth[1],
+    backgroundColor: theme.colors.border,
+    marginVertical: theme.spacing[1],
+  },
+  actionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    marginHorizontal: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],
-    paddingTop: theme.spacing[1],
+    paddingVertical: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
   },
-  desktopReorderContainer: {
-    paddingVertical: theme.spacing[1],
+  actionLabel: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: theme.fontSize.base,
+    lineHeight: 18,
+    color: theme.colors.foreground,
   },
 }));

@@ -181,17 +181,37 @@ export function createStatusProbe(options: StatusProbeOptions = {}): StatusProbe
   };
 }
 
+export function resolveLegacyModel(model: string | undefined, catalog: ProviderCatalog) {
+  if (!model || catalog.models.some((option) => option.id === model)) return { model };
+  const parts = /^(.*)-(xhigh|high|medium|low|minimal)$/.exec(model);
+  const base = parts ? catalog.models.find((option) => option.id === parts[1]) : undefined;
+  if (!base || !parts) return { model };
+  const thinkingOption = base.thinkingOptions?.some((option) => option.id === parts[2])
+    ? parts[2]
+    : undefined;
+  return { model: base.id, thinkingOption };
+}
+
 export function validateSelection(
   config: { model?: string; mode?: string; thinkingOption?: string },
   catalog: ProviderCatalog,
 ): void {
-  if (config.model && !catalog.models.some((model) => model.id === config.model))
-    throw new AntigravityError(`Unknown Antigravity model: ${config.model}`, "INVALID_MODEL");
+  const model = catalog.models.find(
+    (option) => option.id === (config.model ?? catalog.defaultModel),
+  );
+  if (config.model && !model)
+    throw new AntigravityError("Unknown Antigravity model: " + config.model, "INVALID_MODEL");
   if (config.mode && !catalog.modes.some((mode) => mode.id === config.mode))
-    throw new AntigravityError(`Unknown Antigravity mode: ${config.mode}`, "INVALID_MODE");
-  if (config.thinkingOption)
+    throw new AntigravityError("Unknown Antigravity mode: " + config.mode, "INVALID_MODE");
+  if (
+    config.thinkingOption &&
+    !(model?.thinkingOptions ?? catalog.thinkingOptions ?? []).some(
+      (option) => option.id === config.thinkingOption,
+    )
+  ) {
     throw new AntigravityError(
-      "Antigravity effort is selected through the model ID",
+      "This Antigravity model does not support the selected thinking option",
       "UNSUPPORTED_THINKING",
     );
+  }
 }

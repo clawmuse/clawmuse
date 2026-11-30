@@ -3,8 +3,9 @@ import { observeVoiceTurns } from "@/voice/turn-observation";
 import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { Buffer } from "buffer";
 import { AppState } from "react-native";
+import { getIsElectron, isNative } from "@/constants/platform";
 import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useClientActivity } from "@/hooks/use-client-activity";
 import { useAppVisible } from "@/hooks/use-app-visible";
@@ -13,10 +14,13 @@ import {
   createSetAgentInitializing,
   refreshAgentInitializationTimeout,
 } from "@/hooks/use-agent-initialization";
-import type { StreamItem } from "@/types/stream";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
+import { createTimelinePrefetch, type TimelinePrefetch } from "@/timeline/prefetch";
 import { requestTimelineReplacement } from "@/timeline/timeline-replacement";
-import { type ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
+import {
+  MOBILE_CATCH_UP_QUIET_MS,
+  type ViewedTimelineOwner,
+} from "@/timeline/viewed-timeline-sync";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { parseServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import {
@@ -26,16 +30,21 @@ import {
   type NotificationPermissionRequest,
 } from "@getpaseo/protocol/agent-attention-notification";
 import { isAgentNotificationsMuted } from "@getpaseo/protocol/agent-labels";
-import { getIsElectron, isNative } from "@/constants/platform";
 import {
   DEFAULT_DESKTOP_SETTINGS,
   DESKTOP_SETTINGS_QUERY_KEY,
   getCachedDesktopSettings,
   type DesktopSettings,
 } from "@/desktop/settings/desktop-settings";
+import {
+  deliverPluginOsNotification,
+  deliverTerminalAttentionOsNotification,
+  getCurrentNotificationPreferences,
+} from "./session-notifications";
 
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
+import { useHostFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useVoiceAudioEngineOptional, useVoiceRuntimeOptional } from "@/contexts/voice-context";
 import type { AudioPlaybackSource } from "@/audio";
@@ -46,6 +55,7 @@ import {
   type SessionState,
 } from "@/stores/session-store";
 import { sendOsNotification } from "@/utils/os-notifications";
+import type { StreamItem } from "@/types/stream";
 import { getIsAppActivelyVisible, getIsAppVisible } from "@/utils/app-visibility";
 import {
   getInitKey,
@@ -106,6 +116,15 @@ function buildAudioPlaybackSource(chunks: BufferedAudioChunk[]): AudioPlaybackSo
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     },
   };
+}
+
+function notifyVoiceAbortFailure(
+  data: Extract<SessionOutboundMessage, { type: "activity_log" }>["payload"],
+  notifyError: (message: string) => void,
+): void {
+  if (data.type === "error" && data.metadata?.voiceAbortFailed === true) {
+    notifyError(data.content);
+  }
 }
 
 const findLatestAssistantMessageText = (items: StreamItem[]): string | null => {
@@ -195,13 +214,23 @@ function isDesktopNotificationReasonEnabled(
   }
 }
 
-function resolveDesktopNotificationPreferences(
-  cached: DesktopSettings | undefined,
+function resolveLocalAgentNotificationPreferences(
+  queryClient: QueryClient,
 ): DesktopSettings["notifications"] {
-  if (!getIsElectron()) {
-    return DEFAULT_DESKTOP_SETTINGS.notifications;
+  if (getIsElectron()) {
+    return (
+      queryClient.getQueryData<DesktopSettings>(DESKTOP_SETTINGS_QUERY_KEY)?.notifications ??
+      getCachedDesktopSettings().notifications
+    );
   }
-  return cached?.notifications ?? getCachedDesktopSettings().notifications;
+  const preferences = getCurrentNotificationPreferences(queryClient);
+  return {
+    ...DEFAULT_DESKTOP_SETTINGS.notifications,
+    enabled: preferences.enabled,
+    permission: preferences.events.agentPermission,
+    finished: preferences.events.agentFinished,
+    error: preferences.events.agentError,
+  };
 }
 
 function findLatestSessionAssistantMessage(
@@ -214,15 +243,6 @@ function findLatestSessionAssistantMessage(
   const head = session.agentStreamHead.get(agentId) ?? [];
   const tail = session.agentStreamTail.get(agentId) ?? [];
   return findLatestAssistantMessageText(head) ?? findLatestAssistantMessageText(tail);
-}
-
-function notifyVoiceAbortFailure(
-  data: Extract<SessionOutboundMessage, { type: "activity_log" }>["payload"],
-  notifyError: (message: string) => void,
-): void {
-  if (data.type === "error" && data.metadata?.voiceAbortFailed === true) {
-    notifyError(data.content);
-  }
 }
 
 interface SessionProviderSharedProps {
@@ -255,6 +275,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const voiceAudioEngine = useVoiceAudioEngineOptional();
   const queryClient = useQueryClient();
   const isConnected = useHostRuntimeIsConnected(serverId);
+  // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
+  const supportsPluginNotifications =
+    useHostFeature(serverId, "pluginNotifications") ||
+    client.getLastServerInfoMessage()?.features?.pluginNotifications === true;
   const toast = useToast();
 
   // Zustand store actions
@@ -279,7 +303,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const _sessionStateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attentionNotifiedRef = useRef<Map<string, number>>(new Map());
   const appStateRef = useRef(AppState.currentState);
+  const isConnectedRef = useRef(isConnected);
+  isConnectedRef.current = isConnected;
   const viewedTimelineSyncRef = useRef<ViewedTimelineOwner | null>(null);
+  const timelinePrefetchRef = useRef<TimelinePrefetch | null>(null);
   const audioOutputBuffersRef = useRef<Map<string, BufferedAudioChunk[]>>(new Map());
   const activeAudioGroupsRef = useRef<Set<string>>(new Set());
   const isAppVisible = useAppVisible();
@@ -296,6 +323,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
 
   useEffect(() => {
     viewedTimelineSyncRef.current?.setActive(isAppVisible);
+    timelinePrefetchRef.current?.setActive(isAppVisible);
   }, [isAppVisible]);
 
   // Client activity tracking (heartbeat, push token registration)
@@ -304,7 +332,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     focusedAgentId,
     focusedTerminalId,
   });
-  useEffect(() => startPushNotifications({ client, serverId }), [client, serverId]);
+  useEffect(
+    () => startPushNotifications({ client, serverId, queryClient }),
+    [client, queryClient, serverId],
+  );
 
   const notifyAgentAttention = useCallback(
     (params: {
@@ -321,9 +352,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       if (agent && isAgentNotificationsMuted(agent)) {
         return;
       }
-      const desktopPrefs = resolveDesktopNotificationPreferences(
-        queryClient.getQueryData<DesktopSettings>(DESKTOP_SETTINGS_QUERY_KEY),
-      );
+      const desktopPrefs = resolveLocalAgentNotificationPreferences(queryClient);
       if (!isDesktopNotificationReasonEnabled(desktopPrefs, params.reason)) {
         return;
       }
@@ -574,18 +603,82 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       },
       fetchLatestTail: (agentId) =>
         getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelineTailFetch()),
+      prefetchPage: (agentId, request) =>
+        getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, request),
+      catchUpQuietMs: isNative ? MOBILE_CATCH_UP_QUIET_MS : 0,
+      hasCachedTimeline: (agentId) =>
+        selectAgentTimelineState(useSessionStore.getState().sessions[serverId], agentId).status !==
+        "cold",
       reportError: (error) => {
         console.warn("[Session] viewed timeline synchronization failed", { serverId, error });
       },
     });
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
-    sync.setActive(getIsAppVisible(appStateRef.current));
+    const initiallyVisible = getIsAppVisible(appStateRef.current);
+    sync.setActive(initiallyVisible);
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
       sync.replaceOpenTabAgentIds(agentIds),
     );
 
+    let cleanupPrefetch = () => {};
+    if (isNative) {
+      const prefetch = createTimelinePrefetch({
+        readAgents: () => {
+          const session = useSessionStore.getState().sessions[serverId];
+          return {
+            hasHydrated: session?.hasHydratedAgents === true,
+            agents: session?.agents ?? new Map(),
+          };
+        },
+        isAgentDemanded: (agentId) => sync.isAgentDemanded(agentId),
+        hasPendingVisibleCatchUp: () => sync.hasPendingVisibleCatchUp(),
+        prepare: (agentId) => getHostRuntimeStore().prepareAgentTimeline(serverId, agentId),
+        isClosedAgentCacheCurrent: (agent) => {
+          const session = useSessionStore.getState().sessions[serverId];
+          const timeline = selectAgentTimelineState(session, agent.id);
+          if (timeline.status === "cold" || timeline.items.length === 0) return false;
+          if (!sync.hasTimelineCursor(agent.id)) return false;
+          const lastItem = timeline.items.at(-1);
+          const lastItemMs = lastItem ? lastItem.timestamp.getTime() : 0;
+          const lastUserMs = agent.lastUserMessageAt ? agent.lastUserMessageAt.getTime() : 0;
+          const activityMs = Math.max(agent.lastActivityAt.getTime(), lastUserMs);
+          return lastItemMs >= activityMs - 2_000;
+        },
+        prefetch: (agentId) => sync.prefetchAgentTimeline(agentId),
+        reportError: (error) => {
+          console.warn("[Session] background timeline prefetch failed", { serverId, error });
+        },
+      });
+      timelinePrefetchRef.current = prefetch;
+      prefetch.setActive(initiallyVisible);
+      prefetch.setConnected(isConnectedRef.current);
+      const stopSyncSubscribe = sync.subscribe(() => prefetch.notifySyncChanged());
+      const stopStoreSubscribe = useSessionStore.subscribe((state, prevState) => {
+        const nextSession = state.sessions[serverId];
+        const prevSession = prevState.sessions[serverId];
+        if (
+          nextSession?.agents !== prevSession?.agents ||
+          nextSession?.hasHydratedAgents !== prevSession?.hasHydratedAgents
+        ) {
+          prefetch.notifyDirectoryChanged();
+        }
+      });
+      if (useSessionStore.getState().sessions[serverId]?.hasHydratedAgents) {
+        prefetch.notifyDirectoryChanged();
+      }
+      cleanupPrefetch = () => {
+        stopSyncSubscribe();
+        stopStoreSubscribe();
+        if (timelinePrefetchRef.current === prefetch) {
+          timelinePrefetchRef.current = null;
+        }
+        prefetch.dispose();
+      };
+    }
+
     return () => {
+      cleanupPrefetch();
       stopObservingOpenChats();
       if (viewedTimelineSyncRef.current === sync) {
         viewedTimelineSyncRef.current = null;
@@ -597,6 +690,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
 
   useEffect(() => {
     viewedTimelineSyncRef.current?.setConnected(isConnected);
+    timelinePrefetchRef.current?.setConnected(isConnected);
   }, [isConnected]);
 
   // Daemon message handlers - directly update Zustand store
@@ -788,20 +882,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       if (message.type !== "terminal_attention_required") {
         return;
       }
-      if (!message.payload.shouldNotify) {
-        return;
-      }
-      void sendOsNotification({
-        title: message.payload.title,
-        body: message.payload.body,
-        // serverId + workspaceId + terminalId route a tap to the terminal tab; cwd is
-        // carried as a fallback identifier when the daemon resolved no workspace.
-        data: {
-          serverId: message.payload.serverId ?? serverId,
-          terminalId: message.payload.terminalId,
-          cwd: message.payload.cwd,
-          ...(message.payload.workspaceId ? { workspaceId: message.payload.workspaceId } : {}),
-        },
+      deliverTerminalAttentionOsNotification({
+        serverId,
+        payload: message.payload,
+        preferences: getCurrentNotificationPreferences(queryClient),
+        sendNotification: sendOsNotification,
       });
     });
 
@@ -838,6 +923,41 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     voiceRuntime,
     voiceAudioEngine,
   ]);
+
+  useEffect(() => {
+    // Native apps receive plugin alerts via remote push only (`sendOsNotification` is a no-op
+    // on native). Subscribing on native would mark the phone as the active in-app recipient and
+    // suppress its own Expo push without rendering anything in-app.
+    // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
+    if (isNative || !supportsPluginNotifications) {
+      return;
+    }
+    const pluginNotificationsFeed = client.observeEvents(["plugin.notification"], {
+      notifications: true,
+    });
+    const unsubPluginNotification = pluginNotificationsFeed.subscribe({
+      snapshot: () => {},
+      update: (message) => {
+        if (message.type !== "plugin.notification") {
+          return;
+        }
+        deliverPluginOsNotification({
+          serverId,
+          payload: message.payload,
+          preferences: getCurrentNotificationPreferences(queryClient),
+          sendNotification: sendOsNotification,
+        });
+      },
+    });
+    return () => {
+      unsubPluginNotification();
+      void pluginNotificationsFeed
+        .release()
+        .catch((error) =>
+          console.warn("[Session] Failed to release plugin notifications feed", error),
+        );
+    };
+  }, [client, queryClient, serverId, supportsPluginNotifications]);
 
   const _cancelAgentRun = useCallback(
     (agentId: string) => {

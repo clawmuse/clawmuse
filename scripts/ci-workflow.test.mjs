@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { relative as relativePath } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { load } from "js-yaml";
 import { runInNewContext } from "node:vm";
@@ -13,6 +14,8 @@ import {
   verifyMacDistribution,
 } from "../packages/desktop/scripts/mac-signing.mjs";
 
+import { PUBLISH_WORKSPACES } from "./publish-release-packages.mjs";
+
 const repoRoot = new URL("../", import.meta.url);
 const ciWorkflowPath = new URL(".github/workflows/ci.yml", repoRoot);
 const dockerWorkflowPath = new URL(".github/workflows/docker.yml", repoRoot);
@@ -21,12 +24,16 @@ const filtersPath = new URL(".github/ci-paths.yml", repoRoot);
 const serverTsconfigPath = new URL("packages/server/tsconfig.server.json", repoRoot);
 const desktopPackagePath = new URL("packages/desktop/package.json", repoRoot);
 
+function usesCnbVscode(pipeline) {
+  return pipeline.services?.some((service) => service === "vscode" || service.name === "vscode");
+}
+
 test("CNB never skips checks or packages through duplicate VSCode pipelines", () => {
   const config = load(readFileSync(new URL(".cnb.yml", repoRoot), "utf8"));
   for (const [ref, events] of Object.entries(config)) {
     for (const [event, pipelines] of Object.entries(events)) {
       assert.ok(
-        pipelines.filter((pipeline) => pipeline.services?.includes("vscode")).length <= 1,
+        pipelines.filter(usesCnbVscode).length <= 1,
         `${ref}/${event}: CNB permits only one VSCode pipeline per build`,
       );
     }
@@ -38,7 +45,7 @@ test("CNB only attaches the VSCode service to events that permit it", () => {
   const permitted = new Set(["push", "branch.create", "vscode", "web_trigger", "api_trigger"]);
   for (const [ref, events] of Object.entries(config)) {
     for (const [event, pipelines] of Object.entries(events)) {
-      if (!pipelines.some((pipeline) => pipeline.services?.includes("vscode"))) continue;
+      if (!pipelines.some(usesCnbVscode)) continue;
       assert.ok(
         permitted.has(event) ||
           event.startsWith("api_trigger_") ||
@@ -51,6 +58,7 @@ test("CNB only attaches the VSCode service to events that permit it", () => {
 
 const gatedCiJobs = new Map([
   ["quality", { name: "quality", contracts: ["format", "quality", "relay", "sdk"] }],
+  ["sdk-tests-windows", { name: "sdk-tests (self-hosted Windows)", contract: "sdk" }],
   ["typecheck", { name: "typecheck", contract: "quality" }],
   ["server-tests-ubuntu", { name: "server-tests (ubuntu-latest)", contracts: ["server", "hub"] }],
   [
@@ -110,7 +118,7 @@ function filesUnder(relativeDirectory, predicate) {
   return readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) =>
-      [relativeDirectory, relativePath(directory.pathname, entry.parentPath), entry.name]
+      [relativeDirectory, relativePath(fileURLToPath(directory), entry.parentPath), entry.name]
         .filter(Boolean)
         .join("/")
         .replaceAll("\\", "/"),
@@ -172,8 +180,8 @@ test("change gating allows superseded workflow runs to cancel", () => {
 
 test("published npm packages declare and ship the repository license", () => {
   const rootManifest = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
-  const workspaceArgs = rootManifest.scripts["release:publish"].match(/--workspace=\S+/g);
-  assert.notEqual(workspaceArgs, null, "release:publish must select public packages");
+  assert.match(rootManifest.scripts["release:publish"], /scripts\/publish-release-packages\.mjs/);
+  const workspaceArgs = PUBLISH_WORKSPACES.map((workspace) => `--workspace=${workspace}`);
   const packed = JSON.parse(
     execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json", ...workspaceArgs], {
       cwd: repoRoot,
@@ -194,8 +202,8 @@ test("published npm packages declare and ship the repository license", () => {
   }));
   assert.deepEqual(
     licenses,
-    workspaceArgs.map((workspace) => ({
-      name: workspace.slice("--workspace=".length),
+    PUBLISH_WORKSPACES.map((workspace) => ({
+      name: workspace,
       license: "Apache-2.0",
       files: ["LICENSE"],
     })),
@@ -275,11 +283,16 @@ test("PR routing declares stable behavior ownership", () => {
       "packages/app/*config.{cjs,js,ts}",
       "packages/app/package.json",
     ],
-    app: ["packages/app/**", "packages/expo-two-way-audio/**"],
+    app: [
+      "packages/app/**",
+      "packages/expo-two-way-audio/**",
+      "packages/react-native-enriched-markdown/**",
+    ],
     sdk: [
       "packages/plugin/**",
       "plugin-examples/**",
       "public-docs/plugins/**",
+      "skills/paseo-plugin/**",
       "packages/client/**",
       "packages/highlight/**",
       "packages/protocol/**",
@@ -305,6 +318,7 @@ test("PR routing declares stable behavior ownership", () => {
       "packages/app/index.ts",
       "packages/app/*config.{cjs,js,ts}",
       "packages/app/package.json",
+      "packages/react-native-enriched-markdown/**",
     ],
     relay: ["packages/relay/**"],
     cli: ["packages/cli/**"],
@@ -384,6 +398,7 @@ test("browser and desktop tests have exclusive, directory-owned suites", () => {
     "packages/app/index.ts",
     "packages/app/*config.{cjs,js,ts}",
     "packages/app/package.json",
+    "packages/react-native-enriched-markdown/**",
   ]);
 });
 
@@ -401,6 +416,19 @@ test("packaging avoids pull-request runners and Nix stays manual", () => {
     assert.doesNotMatch(trigger, /pull_request/);
     assert.doesNotMatch(source, /dorny\/paths-filter/);
   }
+  const docker = readFileSync(dockerWorkflowPath, "utf8");
+  assert.match(
+    docker,
+    /group: docker-\$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.publish == 'true' && format\('publish-\{0\}', inputs\.paseo_version \|\| github\.run_id\) \|\| github\.ref \}\}/,
+    "manual Docker release retries use their own concurrency group so main pushes never cancel them",
+  );
+  assert.match(
+    docker,
+    /cancel-in-progress: \$\{\{ !startsWith\(github\.ref, 'refs\/tags\/'\) && !\(github\.event_name == 'workflow_dispatch' && inputs\.publish == 'true'\) \}\}/,
+    "Docker cancels superseded non-tag main checks while preserving tag and manual publish runs",
+  );
+  const nix = readFileSync(nixWorkflowPath, "utf8");
+  assert.match(nix.split("jobs:", 1)[0], /^\s+workflow_dispatch:/m);
 });
 
 test("desktop packaging smokes only pull requests that touch packaging", () => {
@@ -409,6 +437,7 @@ test("desktop packaging smokes only pull requests that touch packaging", () => {
   assert.doesNotMatch(trigger, /^  push:/m);
   assert.match(trigger, /pull_request:\s*\n\s+paths:/);
   assert.match(trigger, /- "packages\/desktop\/\*\*"/);
+  assert.match(trigger, /^\s+cancel-in-progress: true$/m);
   assert.doesNotMatch(source, /dorny\/paths-filter/);
   for (const action of ["actions/checkout", "actions/setup-node", "actions/upload-artifact"]) {
     assert.match(source, new RegExp(`${action}@[0-9a-f]{40} # v\\d+\\.\\d+\\.\\d+`));
@@ -476,7 +505,6 @@ test("quality preserves commands and routes each domain independently after fail
     format: ["npm run format:check"],
     quality: [
       "npx --yes lockfile-lint --path package-lock.json --type npm --allowed-hosts npm --validate-https --validate-integrity",
-      "npm audit signatures",
       "npm run lint",
       "node --test scripts/oxlint/paseo-plugin.test.mjs",
     ],
@@ -629,14 +657,18 @@ test("Ubuntu server checks preserve unit, integration and Hub routing", () => {
   // Each vitest start costs about half a minute on Windows, so the
   // name-filtered files share one invocation and one combined filter.
   assert.equal(invocations.length, 2);
-  assert.ok(invocations.every((command) => command.startsWith("vitest run --maxWorkers=1 ")));
+  assert.ok(
+    invocations.every((command) =>
+      command.startsWith("vitest run --fileParallelism --maxWorkers=3 "),
+    ),
+  );
   assert.doesNotMatch(invocations[0], / -t /);
   assert.equal(
     invocations[1],
-    'vitest run --maxWorkers=1 src/server/agent/providers/omp/history.e2e.test.ts src/server/daemon-e2e/git-operations.e2e.test.ts src/server/session.create-agent-worktree-autoarchive.e2e.test.ts src/server/agent/providers/opencode-bridge.local.e2e.test.ts src/server/daemon-e2e/relay-transport.e2e.test.ts -t "merges into|creates a worktree and auto-archives both|versioned runtime|oversized attachments|connected hosts|password-protected daemon refuses|replays selected OMP history"',
+    'vitest run --fileParallelism --maxWorkers=3 src/server/agent/providers/omp/history.e2e.test.ts src/server/daemon-e2e/git-operations.e2e.test.ts src/server/session.create-agent-worktree-autoarchive.e2e.test.ts src/server/agent/providers/opencode-bridge.local.e2e.test.ts src/server/daemon-e2e/relay-transport.e2e.test.ts src/server/agent/agent-mcp.e2e.test.ts src/server/plugins/agent-tools.e2e.test.ts -t "agent MCP protocol negotiation|merges into|creates a worktree and auto-archives both|versioned runtime|oversized attachments|connected hosts|password-protected daemon refuses|replays selected OMP history|changes the launch wrap"',
   );
   const serverConfig = readFileSync(new URL("packages/server/vitest.config.ts", repoRoot), "utf8");
-  assert.doesNotMatch(serverConfig, /maxWorkers/);
+  assert.doesNotMatch(serverConfig, /maxWorkers:\s*1\b/);
 
   function condition(job) {
     return /    if: \$\{\{ (.+) \}\}/.exec(job)[1];
@@ -1022,7 +1054,10 @@ test("parallel gates preserve every suite and reject failed, skipped or incomple
   for (const group of Object.keys(gateGroups)) {
     const plan = childPipeline({ group, source: "a".repeat(40), branch: "ci/cnb-test" });
     const [pipeline] = plan["ci/cnb-test"].api_trigger;
-    assert.deepEqual(pipeline.services, ["docker", "vscode"]);
+    assert.deepEqual(pipeline.services, [
+      "docker",
+      { name: "vscode", options: { keepAliveTimeout: "1m" } },
+    ]);
     for (const stage of pipeline.stages) {
       assert.equal(
         stage.image,
@@ -1114,18 +1149,30 @@ test("parallel coordinator waits for independent results and resumes without dup
       builds.set(sn, plan);
       return { success: true, sn };
     }
-    const sn = endpoint.split("/")[1];
+    const logRequest = endpoint.startsWith("logs/stage/");
+    const sn = endpoint.split("/")[logRequest ? 2 : 1];
     const plan = builds.get(sn);
+    if (logRequest) {
+      const failed = failures && plan.name === "ci-browser1";
+      const status = failed ? "failed" : "flaky";
+      return {
+        content: [
+          `[runner] CNB_BROWSER_CASE ${JSON.stringify({ status, file: "usage.spec.ts", line: 3, title: "shows periods" })}`,
+          `[runner] CNB_BROWSER_SUMMARY ${JSON.stringify({ status: failed ? "failed" : "passed", failed: Number(failed), flaky: Number(!failed), incomplete: 0 })}`,
+        ],
+      };
+    }
     reads++;
     // All children must be started before status collection can finish.
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(starts, 5);
-    const stages = plan.stages.map((stage) => ({
+    const stages = plan.stages.map((stage, index) => ({
+      id: `stage-${index}`,
       name: stage.name,
       status: "success",
       duration: 5,
     }));
-    if (failures && plan.name === "ci-desktop") stages.at(-1).status = "skipped";
+    if (failures && plan.name === "ci-browser1") stages.at(-1).status = "error";
     return { status: "pending", pipelinesStatus: { p: { stages } } };
   }
   const options = {
@@ -1143,9 +1190,12 @@ test("parallel coordinator waits for independent results and resumes without dup
     const failed = JSON.parse(readFileSync(`${directory}/parallel-gates.json`, "utf8"));
     assert.equal(failed.passed, false);
     assert.equal(failed.groups.browser2.state, "passed");
+    assert.equal(failed.groups.browser1.browserResults.summary.failed, 1);
+    assert.equal(failed.groups.browser2.browserResults.summary.flaky, 1);
     failures = false;
     const resumed = await runGates(options);
     assert.equal(resumed.passed, true);
+    assert.equal(resumed.groups.browser1.browserResults.summary.failed, 0);
     assert.equal(starts, 5);
     await assert.rejects(runGates({ ...options, source: "b".repeat(40) }), /another source/);
     assert.equal(starts, 5);
@@ -1154,107 +1204,354 @@ test("parallel coordinator waits for independent results and resumes without dup
   }
 });
 
-test("macOS release retries only transient stapling failures without rebuilding the signed app", async (t) => {
+test("release promotion requires every successful stage at the candidate SHA and plan", async () => {
+  const { assertCandidateGates } =
+    await import("../.agents/skills/fabu/scripts/candidate-refs.mjs");
+  const { planGateBuilds } = await import("./cnb/gates.mjs");
+  const source = "a".repeat(40);
+  const branch = "release-candidate/v1.7.0-beta.1";
+  const { configs, planHash } = planGateBuilds({ source, branch });
+  const groups = Object.fromEntries(
+    Object.entries(configs).map(([group, plan]) => [
+      group,
+      {
+        sn: `cnb-${group}`,
+        state: "passed",
+        stages: plan[branch].api_trigger[0].stages.map(({ name }) => ({ name, status: "success" })),
+      },
+    ]),
+  );
+  const report = {
+    source,
+    branch,
+    repo: "ppb/clawmuse",
+    planHash,
+    groups,
+    passed: true,
+    finishedAt: new Date().toISOString(),
+    errors: [],
+  };
+  assert.doesNotThrow(() => assertCandidateGates(report, source, branch));
+  assert.throws(() => assertCandidateGates(report, "b".repeat(40), branch), /candidate SHA/);
+  groups.browser2.stages.at(-1).status = "skipped";
+  assert.throws(() => assertCandidateGates(report, source, branch), /browser2/);
+  groups.browser2.stages.at(-1).status = "success";
+  delete groups.browser2;
+  assert.throws(() => assertCandidateGates(report, source, branch), /Required CI/);
+});
+
+test("browser summaries flag losses from truncated or interrupted runs", async () => {
+  const { readBrowserResults } = await import("./cnb/browser-results.mjs");
+  const missed = { status: "incomplete", file: "usage.spec.ts", line: 3, title: "shows periods" };
+  const summary = { status: "interrupted", failed: 0, flaky: 0, incomplete: 1 };
+  const item = `[runner] CNB_BROWSER_CASE ${JSON.stringify(missed)}`;
+  const total = `[runner] CNB_BROWSER_SUMMARY ${JSON.stringify(summary)}`;
+  assert.deepEqual(readBrowserResults({ content: [item, total] }), {
+    complete: true,
+    summary,
+    cases: [missed],
+  });
+  assert.equal(readBrowserResults({ content: total }).complete, false);
+  assert.equal(readBrowserResults({ content: item }).complete, false);
+});
+
+test("desktop release creates release-manifests before entering it and uses the xcrun retry script", () => {
   const workflow = readFileSync(new URL(".github/workflows/desktop-release.yml", repoRoot), "utf8");
-  const wrapper = workflow
-    .match(/<<'STAPLER'\n([\s\S]*?)\n          STAPLER/)[1]
-    .replace(/^          /gm, "");
-  const networkError =
+  assert.match(workflow, /scripts\/macos-xcrun-retry\.sh/);
+  assert.match(workflow, /mkdir -p release-manifests\s*\n\s+cd release-manifests/);
+});
+
+test("desktop release stamps an 18-hour rollout on a tag push and by default on a manual run", () => {
+  const workflow = readFileSync(new URL(".github/workflows/desktop-release.yml", repoRoot), "utf8");
+  const manualRunDefault = /\n {6}rollout_hours:\n(?: {8}.*\n)*? {8}default: "(\d+)"/.exec(
+    workflow,
+  );
+  const tagPushDefault =
+    /\n {2}ROLLOUT_HOURS: \$\{\{.*inputs\.rollout_hours \|\| '(\d+)' \}\}/.exec(workflow);
+
+  assert.equal(manualRunDefault?.[1], "18");
+  assert.equal(tagPushDefault?.[1], "18");
+});
+
+test("macOS release xcrun wrapper retries transient stapling and notarization failures without rebuilding", async (t) => {
+  const wrapperSource = readFileSync(new URL("scripts/macos-xcrun-retry.sh", repoRoot), "utf8");
+  const networkLostError =
     'Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost."';
+  const notaryTimeoutWithId =
+    'Error: HTTPError(statusCode: nil, error: Error Domain=NSURLErrorDomain Code=-1001 "The request timed out." UserInfo={NSErrorFailingURLStringKey=https://appstoreconnect.apple.com/notary/v2/submissions/ee2872f3-65d9-49f7-b2b5-adcdfe2db6ba?})';
+  const notaryOfflineWithId =
+    'Error: HTTPError(statusCode: nil, error: Error Domain=NSURLErrorDomain Code=-1009 "The Internet connection appears to be offline." UserInfo={NSErrorFailingURLStringKey=https://appstoreconnect.apple.com/notary/v2/submissions/ee2872f3-65d9-49f7-b2b5-adcdfe2db6ba?})';
+  const notaryUploadTimeout =
+    'Error: HTTPError(statusCode: nil, error: Error Domain=NSURLErrorDomain Code=-1001 "The request timed out.")';
+  const acceptedJson = JSON.stringify({
+    id: "ee2872f3-65d9-49f7-b2b5-adcdfe2db6ba",
+    message: "Successfully received submission info",
+    status: "Accepted",
+  });
+  const invalidJson = JSON.stringify({
+    id: "ee2872f3-65d9-49f7-b2b5-adcdfe2db6ba",
+    message: "Submission invalid",
+    status: "Invalid",
+  });
+
   const cases = [
     {
-      name: "success",
-      outcomes: [0],
-      output: "stapled",
-      command: "stapler",
+      name: "stapler success",
+      steps: [{ code: 0, output: "stapled" }],
+      args: ["stapler", "staple", "-v", "Paseo signed.app"],
       expected: 0,
-      attempts: 1,
+      expectedCalls: [["stapler", "staple", "-v", "Paseo signed.app"]],
+      expectPattern: /stapled/,
     },
     {
-      name: "transient then success",
-      outcomes: [68, 0],
-      output: networkError,
-      command: "stapler",
+      name: "stapler transient then success",
+      steps: [
+        { code: 68, output: networkLostError },
+        { code: 0, output: "stapled" },
+      ],
+      args: ["stapler", "staple", "-v", "Paseo signed.app"],
       expected: 0,
-      attempts: 2,
+      expectedCalls: [
+        ["stapler", "staple", "-v", "Paseo signed.app"],
+        ["stapler", "staple", "-v", "Paseo signed.app"],
+      ],
+      expectPattern: /stapled/,
     },
     {
-      name: "exhausted network retries",
-      outcomes: [68, 68, 68, 68, 0],
-      output: networkError,
-      command: "stapler",
+      name: "stapler exhausted network retries",
+      steps: [
+        { code: 68, output: networkLostError },
+        { code: 68, output: networkLostError },
+        { code: 68, output: networkLostError },
+        { code: 68, output: networkLostError },
+      ],
+      args: ["stapler", "staple", "-v", "Paseo signed.app"],
       expected: 68,
-      attempts: 4,
+      expectedCalls: Array.from({ length: 4 }, () => [
+        "stapler",
+        "staple",
+        "-v",
+        "Paseo signed.app",
+      ]),
+      expectPattern: /network connection was lost/,
     },
     {
-      name: "non-network staple error",
-      outcomes: [68, 0],
-      output: "ticket not found",
-      command: "stapler",
+      name: "stapler non-network error is not retried",
+      steps: [{ code: 68, output: "ticket not found" }],
+      args: ["stapler", "staple", "-v", "Paseo signed.app"],
       expected: 68,
-      attempts: 1,
+      expectedCalls: [["stapler", "staple", "-v", "Paseo signed.app"]],
+      expectPattern: /ticket not found/,
     },
     {
-      name: "different exit code",
-      outcomes: [1, 0],
-      output: networkError,
-      command: "stapler",
+      name: "notarytool switches to wait when polling fails after upload and emits clean JSON",
+      steps: [
+        { code: 1, output: notaryTimeoutWithId },
+        { code: 1, output: notaryOfflineWithId },
+        { code: 0, output: acceptedJson },
+      ],
+      args: [
+        "notarytool",
+        "submit",
+        "/tmp/Paseo.zip",
+        "--apple-id",
+        "id",
+        "--password",
+        "pw",
+        "--team-id",
+        "team",
+        "--wait",
+        "--output-format",
+        "json",
+      ],
+      expected: 0,
+      expectedCalls: [
+        [
+          "notarytool",
+          "submit",
+          "/tmp/Paseo.zip",
+          "--apple-id",
+          "id",
+          "--password",
+          "pw",
+          "--team-id",
+          "team",
+          "--wait",
+          "--output-format",
+          "json",
+        ],
+        [
+          "notarytool",
+          "wait",
+          "ee2872f3-65d9-49f7-b2b5-adcdfe2db6ba",
+          "--apple-id",
+          "id",
+          "--password",
+          "pw",
+          "--team-id",
+          "team",
+          "--output-format",
+          "json",
+        ],
+        [
+          "notarytool",
+          "wait",
+          "ee2872f3-65d9-49f7-b2b5-adcdfe2db6ba",
+          "--apple-id",
+          "id",
+          "--password",
+          "pw",
+          "--team-id",
+          "team",
+          "--output-format",
+          "json",
+        ],
+      ],
+      expectCleanJson: true,
+    },
+    {
+      name: "notarytool retries submit when upload fails before submission ID exists",
+      steps: [
+        { code: 1, output: notaryUploadTimeout },
+        { code: 0, output: acceptedJson },
+      ],
+      args: [
+        "notarytool",
+        "submit",
+        "/tmp/Paseo.zip",
+        "--apple-id",
+        "id",
+        "--wait",
+        "--output-format",
+        "json",
+      ],
+      expected: 0,
+      expectedCalls: [
+        [
+          "notarytool",
+          "submit",
+          "/tmp/Paseo.zip",
+          "--apple-id",
+          "id",
+          "--wait",
+          "--output-format",
+          "json",
+        ],
+        [
+          "notarytool",
+          "submit",
+          "/tmp/Paseo.zip",
+          "--apple-id",
+          "id",
+          "--wait",
+          "--output-format",
+          "json",
+        ],
+      ],
+      expectCleanJson: true,
+    },
+    {
+      name: "notarytool deterministic Invalid rejection is never retried",
+      steps: [{ code: 0, output: invalidJson }],
+      args: [
+        "notarytool",
+        "submit",
+        "/tmp/Paseo.zip",
+        "--apple-id",
+        "id",
+        "--wait",
+        "--output-format",
+        "json",
+      ],
+      expected: 0,
+      expectedCalls: [
+        [
+          "notarytool",
+          "submit",
+          "/tmp/Paseo.zip",
+          "--apple-id",
+          "id",
+          "--wait",
+          "--output-format",
+          "json",
+        ],
+      ],
+      expectCleanJson: true,
+    },
+    {
+      name: "notarytool bad credentials error is never retried",
+      steps: [{ code: 1, output: "Error: HTTP status code: 401. Invalid credentials." }],
+      args: [
+        "notarytool",
+        "submit",
+        "/tmp/Paseo.zip",
+        "--apple-id",
+        "id",
+        "--wait",
+        "--output-format",
+        "json",
+      ],
       expected: 1,
-      attempts: 1,
-    },
-    {
-      name: "notary submission is not retried",
-      outcomes: [68, 0],
-      output: networkError,
-      command: "notarytool",
-      expected: 68,
-      attempts: 1,
+      expectedCalls: [
+        [
+          "notarytool",
+          "submit",
+          "/tmp/Paseo.zip",
+          "--apple-id",
+          "id",
+          "--wait",
+          "--output-format",
+          "json",
+        ],
+      ],
+      expectPattern: /Invalid credentials/,
     },
   ];
   for (const scenario of cases) {
     await t.test(scenario.name, () => {
-      const directory = mkdtempSync(join(tmpdir(), "stapler-retry-"));
+      const directory = mkdtempSync(join(tmpdir(), "xcrun-retry-"));
       try {
         const statePath = join(directory, "state.json");
         const realXcrun = join(directory, "real-xcrun");
         const wrapperPath = join(directory, "xcrun");
-        writeFileSync(wrapperPath, wrapper, { mode: 0o755 });
+        writeFileSync(wrapperPath, wrapperSource, { mode: 0o755 });
         writeFileSync(join(directory, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-        writeFileSync(
-          statePath,
-          JSON.stringify({ outcomes: scenario.outcomes, output: scenario.output, calls: [] }),
-        );
+        writeFileSync(statePath, JSON.stringify({ steps: scenario.steps, calls: [] }));
         writeFileSync(
           realXcrun,
           `#!/usr/bin/env node
 const fs = require("node:fs");
-const state = JSON.parse(fs.readFileSync(process.env.STAPLER_STATE, "utf8"));
+const state = JSON.parse(fs.readFileSync(process.env.XCRUN_STATE, "utf8"));
 state.calls.push(process.argv.slice(2));
-const code = state.outcomes.shift();
-fs.writeFileSync(process.env.STAPLER_STATE, JSON.stringify(state));
-console.log(state.output);
-process.exit(code);
+const next = state.steps.shift();
+fs.writeFileSync(process.env.XCRUN_STATE, JSON.stringify(state));
+if (!next) process.exit(99);
+process.stdout.write(next.output + "\\n");
+process.exit(next.code);
 `,
           { mode: 0o755 },
         );
-        const args = [scenario.command, "staple", "-v", "Paseo signed.app"];
-        const result = spawnSync("bash", [wrapperPath, ...args], {
+        const result = spawnSync("bash", [wrapperPath, ...scenario.args], {
           encoding: "utf8",
           env: {
             ...process.env,
             PASEO_REAL_XCRUN: realXcrun,
-            STAPLER_STATE: statePath,
+            XCRUN_STATE: statePath,
             PATH: `${directory}:${process.env.PATH}`,
           },
           timeout: 5000,
         });
         assert.equal(result.status, scenario.expected, result.stdout + result.stderr);
         const state = JSON.parse(readFileSync(statePath, "utf8"));
-        assert.deepEqual(
-          state.calls,
-          Array.from({ length: scenario.attempts }, () => args),
-        );
-        assert.match(result.stdout, /stapled|network connection was lost|ticket not found/);
+        assert.deepEqual(state.calls, scenario.expectedCalls);
+        if (scenario.expectCleanJson) {
+          // @electron/notarize merges stdout and stderr before calling JSON.parse.
+          const parsed = JSON.parse((result.stdout + result.stderr).trim());
+          assert.equal(parsed.id, "ee2872f3-65d9-49f7-b2b5-adcdfe2db6ba");
+        }
+        if (scenario.expectPattern) {
+          assert.match(result.stdout + result.stderr, scenario.expectPattern);
+        }
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }

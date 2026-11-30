@@ -1,6 +1,6 @@
 import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
 import { useTranslation } from "react-i18next";
-import { useMemo, useState, useCallback } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Alert } from "@/components/ui/alert";
@@ -91,14 +91,23 @@ export function UsageBody({
   view,
   display,
   onRefresh,
+  onOpenSources,
 }: {
   serverId: string;
   view: UsageView;
   display: UsageDisplay;
   onRefresh: () => void;
+  onOpenSources?: () => void;
 }) {
   const { t } = useTranslation();
   const setting = useUsageSetting(serverId);
+  const visibleReports = useMemo(
+    () =>
+      view.kind === "ready"
+        ? display.arrange(view.reports).filter((entry) => display.isCardOn(entry))
+        : [],
+    [display, view],
+  );
   if (view.kind === "off")
     return (
       <View>
@@ -130,11 +139,32 @@ export function UsageBody({
     );
   }
 
+  let content: React.ReactNode;
   if (view.reports.length === 0) {
-    return <UsageMessage text={t("providerUsage.empty")} />;
+    content = <UsageMessage text={t("providerUsage.empty")} />;
+  } else if (visibleReports.length === 0) {
+    content = (
+      <View style={[settingsStyles.card, styles.emptyCard]} testID="usage-all-hidden">
+        <Text style={styles.emptyText}>{t("providerUsage.allSourcesHidden")}</Text>
+        {onOpenSources ? (
+          <Button variant="outline" onPress={onOpenSources} testID="usage-choose-sources">
+            {t("providerUsage.chooseSources")}
+          </Button>
+        ) : null}
+      </View>
+    );
+  } else {
+    content = <UsageList serverId={serverId} reports={visibleReports} display={display} />;
   }
 
-  return <UsageList serverId={serverId} reports={view.reports} display={display} />;
+  return (
+    <View style={styles.sectionBody}>
+      {view.refreshFailed ? (
+        <Alert size="sm" variant="error" title={t("providerUsage.refreshFailed")} />
+      ) : null}
+      {content}
+    </View>
+  );
 }
 
 export function UsageMessage({ text }: { text: string }) {
@@ -151,6 +181,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   emptyCard: {
     padding: theme.spacing[4],
+    gap: theme.spacing[3],
     alignItems: "center",
   },
   emptyText: {

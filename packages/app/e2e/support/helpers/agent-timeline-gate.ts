@@ -69,11 +69,6 @@ export async function trackPromptJumpRequests(
   };
 }
 
-export interface BootstrapTimelineGate extends AgentTimelineResponseGate {
-  releaseCatchUp(): void;
-  waitForDelayedCatchUp(): Promise<void>;
-}
-
 function parseWebSocketJson(message: WebSocketMessage): unknown {
   const rawMessage = typeof message === "string" ? message : message.toString("utf8");
   try {
@@ -431,65 +426,17 @@ export async function holdAgentOlderTimelinePages(
   };
 }
 
-export async function delayAgentBootstrapTailResponse(
+export function delayAgentTimelineResumeResponse(
   page: Page,
   agentId: string,
-): Promise<BootstrapTimelineGate> {
-  let tailReleased = false;
-  let catchUpReleased = false;
-  const delayedTailForwards: Array<() => void> = [];
-  const delayedCatchUpForwards: Array<() => void> = [];
-  let resolveDelayedTail: (() => void) | null = null;
-  let resolveDelayedCatchUp: (() => void) | null = null;
-  const delayedTail = new Promise<void>((resolve) => {
-    resolveDelayedTail = resolve;
-  });
-  const delayedCatchUp = new Promise<void>((resolve) => {
-    resolveDelayedCatchUp = resolve;
-  });
-
-  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((message) => server.send(message));
-    server.onMessage((message) => {
-      const sessionMessage = getSessionMessage(message);
-      const payload = sessionMessage ? getPayload(sessionMessage) : null;
-      const isTimelineResponse =
-        sessionMessage?.type === "fetch_agent_timeline_response" && payload?.agentId === agentId;
-      if (isTimelineResponse && payload.direction === "tail") {
-        resolveDelayedTail?.();
-        if (tailReleased) ws.send(message);
-        else delayedTailForwards.push(() => ws.send(message));
-        return;
-      }
-      if (isTimelineResponse && payload.direction === "after") {
-        resolveDelayedCatchUp?.();
-        if (catchUpReleased) ws.send(message);
-        else delayedCatchUpForwards.push(() => ws.send(message));
-        return;
-      }
-      ws.send(message);
-    });
-  });
-
-  return {
-    release() {
-      tailReleased = true;
-      for (const forward of delayedTailForwards.splice(0)) forward();
-    },
-    releaseCatchUp() {
-      catchUpReleased = true;
-      for (const forward of delayedCatchUpForwards.splice(0)) forward();
-    },
-    waitForDelayedResponse: () => delayedTail,
-    waitForDelayedCatchUp: () => delayedCatchUp,
-  };
+): Promise<AgentTimelineResponseGate> {
+  return delayAgentTimelineResponse(page, agentId, "after");
 }
 
 async function delayAgentTimelineResponse(
   page: Page,
   agentId: string,
-  direction: "before" | "tail",
+  direction: "before" | "tail" | "after",
 ): Promise<AgentTimelineResponseGate> {
   let releaseRequested = false;
   let delayedResponseSeen = false;

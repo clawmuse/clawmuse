@@ -45,6 +45,7 @@ function installed(): InstalledPlugin {
     contentTranslators: [],
     timelineTransformers: [],
     timelineRenderers: [],
+    notificationOpenHandlers: [],
   };
 }
 

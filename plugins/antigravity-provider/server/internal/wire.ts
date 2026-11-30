@@ -242,24 +242,6 @@ export const acpSessionResultSchema = z.object({
     .nullable()
     .optional(),
   configOptions: z.array(z.record(z.string(), z.unknown())).nullable().optional(),
-  _meta: z
-    .object({
-      antigravity: z
-        .object({
-          tier: z
-            .object({
-              id: z.string().optional(),
-              name: z.string().optional(),
-              upgradeUri: z.string().optional(),
-            })
-            .nullable()
-            .optional(),
-        })
-        .nullable()
-        .optional(),
-    })
-    .nullable()
-    .optional(),
 });
 
 export const acpPromptResultSchema = z.object({

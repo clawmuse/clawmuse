@@ -22,6 +22,7 @@ import { useSessionStore, type SessionState } from "@/stores/session-store";
 import { useUsageSetting, useUsageSettings } from "./setting";
 import { usageCopy } from "./copy";
 import {
+  markUsageRefreshFailure,
   replaceReport,
   resolveAgentUsageView,
   resolveUsageRefresh,
@@ -126,19 +127,33 @@ async function streamReports(input: {
   return settleReports(queryClient.getQueryData<UsageReportEntry[]>(queryKey), reports);
 }
 
-function listReports(
+async function listReports(
   queryClient: QueryClient,
   serverId: string,
   forceRefresh = false,
   signal?: AbortSignal,
 ): Promise<UsageReportEntry[]> {
-  return streamReports({
-    queryClient,
-    queryKey: usageReportsQueryKey(serverId),
-    serverId,
-    forceRefresh,
-    signal,
-  });
+  const queryKey = usageReportsQueryKey(serverId);
+  const attempted = queryClient.getQueryData<UsageReportEntry[]>(queryKey) ?? [];
+  try {
+    return await streamReports({ queryClient, queryKey, serverId, forceRefresh, signal });
+  } catch (error) {
+    if (!signal?.aborted) recordUsageRefreshFailure(queryClient, queryKey, attempted);
+    throw error;
+  }
+}
+
+function recordUsageRefreshFailure(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  attempted: readonly UsageReportEntry[],
+): void {
+  const { dataUpdatedAt } = queryClient.getQueryState(queryKey) ?? {};
+  queryClient.setQueryData<UsageReportEntry[]>(
+    queryKey,
+    (current) => markUsageRefreshFailure(current, attempted),
+    { updatedAt: dataUpdatedAt },
+  );
 }
 
 async function getReport(
@@ -200,9 +215,12 @@ export function useHostUsage(serverId: string): {
     dataShape: "value",
     staleTimeMs: REPORTS_STALE_TIME_MS,
   });
-  const refresh = useCallback(() => {
-    void refreshReports(queryClient, serverId).catch(() => undefined);
-  }, [queryClient, serverId]);
+  const mutation = useMutation({
+    mutationKey: [...usageReportsQueryKey(serverId), "refresh"],
+    mutationFn: (hostId: string) => refreshReports(queryClient, hostId),
+  });
+  const { mutate, variables } = mutation;
+  const refresh = useCallback(() => mutate(serverId), [mutate, serverId]);
   const { t } = useTranslation();
   const hostLabel = useHosts().find((host) => host.serverId === serverId)?.label ?? serverId;
   const view = resolveUsageView(
@@ -212,6 +230,7 @@ export function useHostUsage(serverId: string): {
       isConnected,
       supportsUsage: isSupported,
       query: toQueryState(query),
+      refreshState: variables === serverId ? resolveUsageRefresh(mutation) : "idle",
     },
     t,
   );
@@ -254,20 +273,27 @@ export function useHostsUsage(hosts: UsageHost[]) {
         refreshHost(host.serverId);
     });
   }, [hosts, refreshHost, settings]);
-  const views = hosts.map((host, index) => ({
-    host,
-    dailyUsage: histories[index].data ?? undefined,
-    view: resolveUsageView(
-      {
-        hostLabel: host.label,
-        enabled: settings[index],
-        isConnected: host.isConnected,
-        supportsUsage: host.supportsUsage,
-        query: toQueryState(queries[index]),
-      },
-      t,
-    ),
-  }));
+  const views = hosts.map((host, index) => {
+    const query = queries[index];
+    return {
+      host,
+      dailyUsage: histories[index].data ?? undefined,
+      view: resolveUsageView(
+        {
+          hostLabel: host.label,
+          enabled: settings[index],
+          isConnected: host.isConnected,
+          supportsUsage: host.supportsUsage,
+          query: toQueryState(query),
+          refreshState: resolveUsageRefresh({
+            isPending: query.isFetching,
+            isError: query.error !== null,
+          }),
+        },
+        t,
+      ),
+    };
+  });
   return { views, refresh, refreshHost };
 }
 
@@ -404,32 +430,26 @@ export function useUsageHosts(): UsageHost[] {
  */
 export function useReportRefresh(
   serverId: string,
-  reportId: string,
+  entry: UsageReportEntry,
   agentId?: string,
 ): { refresh: () => void; refreshState: UsageRefresh } {
   const queryClient = useQueryClient();
   const usageScopeKey = useAgentUsageScopeKey(serverId, agentId);
+  const queryKey =
+    agentId === undefined
+      ? usageReportsQueryKey(serverId)
+      : agentUsageQueryKey(serverId, agentId, usageScopeKey);
   const mutation = useMutation({
-    mutationFn: () => getReport(serverId, reportId, true, agentId),
-    onSuccess: (report) => {
-      const replace = (reports: UsageReportEntry[] | undefined) =>
-        reports ? replaceReport(reports, reportId, report) : reports;
-      if (agentId === undefined) {
-        queryClient.setQueryData<UsageReportEntry[]>(usageReportsQueryKey(serverId), replace);
-        return;
-      }
-      queryClient.setQueryData<UsageReportEntry[]>(
-        agentUsageQueryKey(serverId, agentId, usageScopeKey),
-        replace,
-      );
-      // The composer strip shows the same login; a Refresh in the details updates it too.
-      queryClient.setQueryData<UsageReportEntry[]>(
-        agentUsageStripQueryKey(serverId, agentId, usageScopeKey),
-        replace,
+    mutationKey: [...queryKey, "refresh", entry.id],
+    mutationFn: (attempted: UsageReportEntry) => getReport(serverId, attempted.id, true, agentId),
+    onSuccess: (report, attempted) => {
+      queryClient.setQueryData<UsageReportEntry[]>(queryKey, (reports) =>
+        reports ? replaceReport(reports, attempted.id, report) : reports,
       );
     },
+    onError: (_error, attempted) => recordUsageRefreshFailure(queryClient, queryKey, [attempted]),
   });
   const { mutate } = mutation;
-  const refresh = useCallback(() => mutate(), [mutate]);
+  const refresh = useCallback(() => mutate(entry), [mutate, entry]);
   return { refresh, refreshState: resolveUsageRefresh(mutation) };
 }

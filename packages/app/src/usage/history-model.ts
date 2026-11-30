@@ -1,16 +1,13 @@
 import type { UsageDailyHistory, UsageDailyModelEntry } from "@getpaseo/protocol/messages";
 import type { HostColor } from "@/hosts/appearance";
-import {
-  deriveIdentityColorName,
-  identityColor,
-  type IdentityColorName,
-} from "@/styles/identity-colors";
+import { deriveIdentityColorName, identityColor } from "@/styles/identity-colors";
 import {
   buildWidgetLocalizedStrings,
   toWidgetUsageHistory,
   type MobileUsageWidgetDay,
   type MobileUsageWidgetSnapshot,
 } from "@/widgets/usage-widget-sync";
+import { GEMINI_BRAND_GRADIENT, resolveModelFamily, type UsageModelFamilyId } from "./model-family";
 
 export type UsageHistoryHarness = UsageDailyModelEntry["harness"];
 export type HistoryRangeDays = 7 | 14 | 30;
@@ -23,24 +20,16 @@ export const HISTORY_HARNESS_ORDER: readonly UsageHistoryHarness[] = [
   "antigravity",
 ];
 
-const MODEL_SERIES_COLORS: readonly IdentityColorName[] = [
-  "teal",
-  "violet",
-  "blue",
-  "orange",
-  "pink",
-  "emerald",
-  "indigo",
-  "amber",
-  "sky",
-  "red",
-];
+interface HarnessBrandStyle {
+  color: string;
+  gradient?: readonly string[];
+}
 
-const HARNESS_COLOR_MAP: Record<UsageHistoryHarness, IdentityColorName> = {
-  "claude-code": "orange",
-  codex: "blue",
-  pi: "teal",
-  antigravity: "violet",
+const HARNESS_BRAND_MAP: Record<UsageHistoryHarness, HarnessBrandStyle> = {
+  "claude-code": { color: "#D97757" },
+  codex: { color: "#10A37F" },
+  pi: { color: "#8B5CF6" },
+  antigravity: { color: "#4285F4", gradient: GEMINI_BRAND_GRADIENT },
 };
 
 export const BREAKDOWN_COLORS = {
@@ -70,6 +59,8 @@ export interface TokenComposition {
 export interface HistoryModelBreakdownRow {
   key: string;
   name: string;
+  family: UsageModelFamilyId;
+  familyLabel: string;
   harness: UsageHistoryHarness | null;
   harnessLabel: string | null;
   tokens: number;
@@ -77,6 +68,7 @@ export interface HistoryModelBreakdownRow {
   shareLabel: string;
   barRatio: number;
   color: string;
+  gradient?: readonly string[];
   composition: TokenComposition;
   hostLabels: string[];
 }
@@ -90,6 +82,7 @@ export interface HistoryHarnessBreakdownRow {
   shareLabel: string;
   barRatio: number;
   color: string;
+  gradient?: readonly string[];
   composition: TokenComposition;
 }
 
@@ -109,8 +102,15 @@ export interface HistoryHostBreakdownRow {
 export interface HistoryChartSegment {
   key: string;
   tokens: number;
-  /** Solid identity color for primary series, or null for the muted tail segment. */
-  color: string | null;
+  color: string;
+  gradient?: readonly string[];
+}
+
+export interface HistoryChartLegendItem {
+  key: string;
+  label: string;
+  color: string;
+  gradient?: readonly string[];
 }
 
 export interface HistoryChartDay {
@@ -152,6 +152,7 @@ export interface UsageHistoryViewModel {
   windowDaysCount: number;
   peakDay: { date: string; tokens: number } | null;
   chartDays: HistoryChartDay[];
+  chartLegend: HistoryChartLegendItem[];
   peakTokens: number;
   models: HistoryModelBreakdownRow[];
   harnesses: HistoryHarnessBreakdownRow[];
@@ -319,12 +320,8 @@ function resolveHostAccentColor(host: Pick<HostDailyHistoryEntry, "serverId" | "
   return identityColor(deriveIdentityColorName(host.serverId));
 }
 
-function resolveHarnessColor(harness: UsageHistoryHarness): string {
-  return identityColor(HARNESS_COLOR_MAP[harness]);
-}
-
-function resolveModelColor(rankIndex: number): string {
-  return identityColor(MODEL_SERIES_COLORS[rankIndex % MODEL_SERIES_COLORS.length]!);
+function resolveHarnessBrand(harness: UsageHistoryHarness): HarnessBrandStyle {
+  return HARNESS_BRAND_MAP[harness];
 }
 
 interface NormalizedHostUsage {
@@ -691,30 +688,30 @@ function buildRankedModelRows(
   modelAccs: ReadonlyMap<string, ModelAccumulator>,
   denominator: number,
   strings: Readonly<Record<string, string>>,
-  colorOverride?: ReadonlyMap<string, string>,
-): { rows: HistoryModelBreakdownRow[]; colorByKey: Map<string, string> } {
+  isZh: boolean,
+): HistoryModelBreakdownRow[] {
   const ranked = [...modelAccs.values()].sort((a, b) => b.tokens - a.tokens);
   const maxTokens = Math.max(1, ranked[0]?.tokens ?? 1);
-  const colorByKey = new Map<string, string>();
-  const rows = ranked.map((acc, idx) => {
-    const color = colorOverride?.get(acc.key) ?? resolveModelColor(idx);
-    colorByKey.set(acc.key, color);
+  return ranked.map((acc) => {
+    const family = resolveModelFamily(acc.name, isZh);
     const share = formatSharePercent(acc.tokens, denominator);
     return {
       key: acc.key,
       name: acc.name,
+      family: family.id,
+      familyLabel: family.label,
       harness: acc.harness,
       harnessLabel: acc.harness ? (strings[`harness.${acc.harness}`] ?? acc.harness) : null,
       tokens: acc.tokens,
       sharePercent: share.percent,
       shareLabel: share.label,
       barRatio: acc.tokens > 0 ? Math.max(0.03, acc.tokens / maxTokens) : 0,
-      color,
+      color: family.color,
+      gradient: family.gradient,
       composition: finalizeComposition(acc.comp),
       hostLabels: [...acc.hostLabels],
     };
   });
-  return { rows, colorByKey };
 }
 
 function buildRankedHarnessRows(
@@ -726,6 +723,7 @@ function buildRankedHarnessRows(
   const maxTokens = Math.max(1, ranked[0]?.tokens ?? 1);
   return ranked.map((acc) => {
     const share = formatSharePercent(acc.tokens, total);
+    const brand = resolveHarnessBrand(acc.harness);
     return {
       harness: acc.harness,
       label: strings[`harness.${acc.harness}`] ?? acc.harness,
@@ -734,10 +732,85 @@ function buildRankedHarnessRows(
       sharePercent: share.percent,
       shareLabel: share.label,
       barRatio: acc.tokens > 0 ? Math.max(0.03, acc.tokens / maxTokens) : 0,
-      color: resolveHarnessColor(acc.harness),
+      color: brand.color,
+      gradient: brand.gradient,
       composition: finalizeComposition(acc.comp),
     };
   });
+}
+
+interface RankedModelFamilySeries {
+  id: UsageModelFamilyId;
+  label: string;
+  color: string;
+  gradient?: readonly string[];
+}
+
+function buildRankedModelFamilySeries(
+  modelRows: readonly HistoryModelBreakdownRow[],
+  dayModelMap: ReadonlyMap<string, ReadonlyMap<string, number>>,
+): RankedModelFamilySeries[] {
+  const rowByKey = new Map<string, HistoryModelBreakdownRow>();
+  for (const row of modelRows) {
+    rowByKey.set(row.key, row);
+  }
+  const familyTotals = new Map<
+    UsageModelFamilyId,
+    { label: string; color: string; gradient?: readonly string[]; tokens: number }
+  >();
+  for (const perModel of dayModelMap.values()) {
+    for (const [modelKey, tokens] of perModel) {
+      if (tokens <= 0) continue;
+      const row = rowByKey.get(modelKey);
+      if (!row) continue;
+      const existing = familyTotals.get(row.family);
+      if (existing) {
+        existing.tokens += tokens;
+      } else {
+        familyTotals.set(row.family, {
+          label: row.familyLabel,
+          color: row.color,
+          gradient: row.gradient,
+          tokens,
+        });
+      }
+    }
+  }
+  return [...familyTotals.entries()]
+    .sort((a, b) => b[1].tokens - a[1].tokens)
+    .map(([id, info]) => ({
+      id,
+      label: info.label,
+      color: info.color,
+      gradient: info.gradient,
+    }));
+}
+
+function buildFamilySegmentsForDay(
+  perModel: ReadonlyMap<string, number>,
+  modelRows: readonly HistoryModelBreakdownRow[],
+  rankedFamilies: readonly RankedModelFamilySeries[],
+): HistoryChartSegment[] {
+  const familyTokens = new Map<UsageModelFamilyId, number>();
+  for (const modelRow of modelRows) {
+    const val = perModel.get(modelRow.key) ?? 0;
+    if (val > 0) {
+      familyTokens.set(modelRow.family, (familyTokens.get(modelRow.family) ?? 0) + val);
+    }
+  }
+  const segments: HistoryChartSegment[] = [];
+  for (const family of rankedFamilies) {
+    const val = familyTokens.get(family.id) ?? 0;
+    if (val > 0) {
+      segments.push({
+        key: `family:${family.id}`,
+        tokens: val,
+        color: family.color,
+        gradient: family.gradient,
+      });
+    }
+  }
+  return segments;
 }
 
 function buildChartSegmentsForDay(input: {
@@ -747,6 +820,7 @@ function buildChartSegmentsForDay(input: {
   perHarness: ReadonlyMap<UsageHistoryHarness, number> | undefined;
   perHost: ReadonlyMap<string, number> | undefined;
   modelRows: readonly HistoryModelBreakdownRow[];
+  rankedFamilies: readonly RankedModelFamilySeries[];
   harnessRows: readonly HistoryHarnessBreakdownRow[];
   hostRows: readonly HistoryHostBreakdownRow[];
 }): HistoryChartSegment[] {
@@ -757,12 +831,13 @@ function buildChartSegmentsForDay(input: {
     perHarness,
     perHost,
     modelRows,
+    rankedFamilies,
     harnessRows,
     hostRows,
   } = input;
-  const segments: HistoryChartSegment[] = [];
 
   if (activeTab === "hosts" && activeHostCount > 1 && perHost) {
+    const segments: HistoryChartSegment[] = [];
     for (const hostRow of hostRows) {
       const val = perHost.get(hostRow.serverId) ?? 0;
       if (val > 0) segments.push({ key: hostRow.serverId, tokens: val, color: hostRow.color });
@@ -771,28 +846,22 @@ function buildChartSegmentsForDay(input: {
   }
 
   if (activeTab === "harnesses" && perHarness) {
+    const segments: HistoryChartSegment[] = [];
     for (const harnessRow of harnessRows) {
       const val = perHarness.get(harnessRow.harness) ?? 0;
-      if (val > 0) segments.push({ key: harnessRow.harness, tokens: val, color: harnessRow.color });
+      if (val > 0) {
+        segments.push({
+          key: harnessRow.harness,
+          tokens: val,
+          color: harnessRow.color,
+          gradient: harnessRow.gradient,
+        });
+      }
     }
     return segments;
   }
 
-  if (!perModel) return segments;
-  let tailSum = 0;
-  modelRows.forEach((modelRow, idx) => {
-    const val = perModel.get(modelRow.key) ?? 0;
-    if (val <= 0) return;
-    if (idx < 5) {
-      segments.push({ key: modelRow.key, tokens: val, color: modelRow.color });
-    } else {
-      tailSum += val;
-    }
-  });
-  if (tailSum > 0) {
-    segments.push({ key: "tail", tokens: tailSum, color: null });
-  }
-  return segments;
+  return perModel ? buildFamilySegmentsForDay(perModel, modelRows, rankedFamilies) : [];
 }
 
 function buildSelectedDayDetail(input: {
@@ -801,9 +870,9 @@ function buildSelectedDayDetail(input: {
   activeHosts: readonly NormalizedHostUsage[];
   selectedHarness: UsageHistoryHarness | "all";
   selectedModelKey: string | null;
-  modelColorByKey: ReadonlyMap<string, string>;
   strings: Readonly<Record<string, string>>;
   otherLabel: string;
+  isZh: boolean;
 }): HistoryDayDetail {
   const {
     selectedDay,
@@ -811,9 +880,9 @@ function buildSelectedDayDetail(input: {
     activeHosts,
     selectedHarness,
     selectedModelKey,
-    modelColorByKey,
     strings,
     otherLabel,
+    isZh,
   } = input;
 
   const canComputeCost = selectedModelKey === null;
@@ -867,7 +936,7 @@ function buildSelectedDayDetail(input: {
     }
   }
 
-  const { rows: models } = buildRankedModelRows(dayModelsAcc, dayTokens, strings, modelColorByKey);
+  const models = buildRankedModelRows(dayModelsAcc, dayTokens, strings, isZh);
   dayHostsAcc.sort((a, b) => b.tokens - a.tokens);
   const maxHost = Math.max(1, dayHostsAcc[0]?.tokens ?? 1);
   const hosts: HistoryHostBreakdownRow[] = dayHostsAcc.map((h) => {
@@ -1159,6 +1228,7 @@ function buildEmptyViewModel(
     windowDaysCount: 0,
     peakDay: null,
     chartDays: [],
+    chartLegend: [],
     peakTokens: 1,
     models: [],
     harnesses: [],
@@ -1259,11 +1329,8 @@ export function buildUsageHistoryViewModel(input: {
   );
 
   const modelsTotal = [...agg.modelAccs.values()].reduce((sum, acc) => sum + acc.tokens, 0);
-  const { rows: modelRows, colorByKey: modelColorByKey } = buildRankedModelRows(
-    agg.modelAccs,
-    modelsTotal,
-    strings,
-  );
+  const modelRows = buildRankedModelRows(agg.modelAccs, modelsTotal, strings, isZh);
+  const rankedFamilies = buildRankedModelFamilySeries(modelRows, agg.dayModelMap);
   const harnessRows = buildRankedHarnessRows(agg.harnessAccs, strings);
 
   const chartDays: HistoryChartDay[] = windowDays.map((date) => {
@@ -1281,12 +1348,23 @@ export function buildUsageHistoryViewModel(input: {
               perHarness: agg.dayHarnessMap.get(date),
               perHost: agg.dayHostMap.get(date),
               modelRows,
+              rankedFamilies,
               harnessRows,
               hostRows,
             })
           : [],
     };
   });
+
+  const chartLegend: HistoryChartLegendItem[] =
+    activeTab === "models"
+      ? rankedFamilies.map((family) => ({
+          key: `family:${family.id}`,
+          label: family.label,
+          color: family.color,
+          gradient: family.gradient,
+        }))
+      : [];
 
   const selectedDayIndex = selectedDay === null ? -1 : windowDays.indexOf(selectedDay);
   const selectedDayDetail =
@@ -1297,9 +1375,9 @@ export function buildUsageHistoryViewModel(input: {
           activeHosts,
           selectedHarness,
           selectedModelKey,
-          modelColorByKey,
           strings,
           otherLabel,
+          isZh,
         })
       : null;
 
@@ -1324,6 +1402,7 @@ export function buildUsageHistoryViewModel(input: {
     windowDaysCount: windowDays.length,
     peakDay: peakDate && peakTokens > 0 ? { date: peakDate, tokens: peakTokens } : null,
     chartDays,
+    chartLegend,
     peakTokens: Math.max(1, peakTokens),
     models: modelRows,
     harnesses: harnessRows,

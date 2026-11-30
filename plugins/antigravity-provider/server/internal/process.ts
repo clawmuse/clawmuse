@@ -49,10 +49,11 @@ export class DriverProcess {
     private readonly handlers: DriverProcessHandlers,
   ) {
     this.skipPermissions = Boolean(options.skipPermissions);
+    const configured = options.launch.args;
     const args = [
-      ...options.launch.args,
-      "acp",
-      "--stdio",
+      ...configured,
+      ...(configured.includes("acp") ? [] : ["acp"]),
+      ...(configured.includes("--stdio") ? [] : ["--stdio"]),
       ...(this.skipPermissions ? ["--dangerously-skip-permissions"] : []),
       "--add-dir",
       options.cwd,
@@ -317,16 +318,14 @@ export async function probe(options: {
   cwd?: string;
 }): Promise<string> {
   try {
-    const result = await execCommand(
-      options.launch.command,
-      [...options.launch.args, ...options.args],
-      {
-        cwd: options.cwd,
-        env: childEnv(options.launch.env),
-        shell: false,
-        timeout: PROBE_TIMEOUT_MS,
-      },
-    );
+    const acpIndex = options.launch.args.indexOf("acp");
+    const prefix = acpIndex === -1 ? options.launch.args : options.launch.args.slice(0, acpIndex);
+    const result = await execCommand(options.launch.command, [...prefix, ...options.args], {
+      cwd: options.cwd,
+      env: childEnv(options.launch.env),
+      shell: false,
+      timeout: PROBE_TIMEOUT_MS,
+    });
     return result.stdout;
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);

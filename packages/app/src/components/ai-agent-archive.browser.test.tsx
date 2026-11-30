@@ -8,6 +8,7 @@ import type { AgentArchiveReview, MutableDaemonConfig } from "@getpaseo/protocol
 import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { i18n } from "@/i18n/i18next";
+import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
 import { AiAgentArchiveButton, AiAgentArchiveSheet } from "./ai-agent-archive";
 
 interface MockHostSession {
@@ -39,7 +40,7 @@ interface MockHostSession {
 }
 
 const fixture = vi.hoisted(() => ({
-  hosts: [{ serverId: "host", label: "My Mac" }],
+  hosts: [{ serverId: "host", label: "My Mac", connections: [] }],
   connectionStatuses: { host: "online" } as Record<string, HostRuntimeConnectionStatus>,
   agents: [] as AggregatedAgent[],
   sessions: {} as Record<string, MockHostSession>,
@@ -75,8 +76,10 @@ vi.mock("@/hooks/use-aggregated-agents", () => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
+  getHostRuntimeStore: () => ({ getSnapshot: () => null, refreshActiveLatencies: vi.fn() }),
   useHosts: () => fixture.hosts,
   useVisibleHosts: () => fixture.hosts,
+  useHostRuntimeSnapshot: () => null,
   useHostRuntimeClient: () => null,
   useHostRuntimeConnectionStatuses: () => new Map(Object.entries(fixture.connectionStatuses)),
   useHostRuntimeConnectionStatus: (serverId: string) =>
@@ -95,6 +98,7 @@ vi.mock("@/stores/session-store", () => {
 });
 
 vi.mock("@/stores/navigation-active-workspace-store", () => ({
+  useActiveWorkspaceSelection: () => null,
   useLastWorkspaceSelection: () => fixture.lastWorkspace,
 }));
 
@@ -237,7 +241,9 @@ function mount() {
   act(() =>
     root.render(
       <QueryClientProvider client={client}>
-        <AiAgentArchiveSheet onClose={close} />
+        <KeyboardActionDispatcherProvider>
+          <AiAgentArchiveSheet onClose={close} />
+        </KeyboardActionDispatcherProvider>
       </QueryClientProvider>,
     ),
   );
@@ -250,7 +256,7 @@ beforeEach(async () => {
   fixture.connected = true;
   fixture.supported = true;
   fixture.modelConfigSupported = true;
-  fixture.hosts = [{ serverId: "host", label: "My Mac" }];
+  fixture.hosts = [{ serverId: "host", label: "My Mac", connections: [] }];
   fixture.connectionStatuses = { host: "online" };
   fixture.lastWorkspace = null;
   fixture.review.mockReset().mockImplementation(async (id) => ({
@@ -364,8 +370,8 @@ it("shows open agents with live detailed status immediately before scanning", as
 
 it("switches between hosts and All hosts while preserving review results", async () => {
   fixture.hosts = [
-    { serverId: "host-a", label: "Mac Studio" },
-    { serverId: "host-b", label: "Linux Box" },
+    { serverId: "host-a", label: "Mac Studio", connections: [] },
+    { serverId: "host-b", label: "Linux Box", connections: [] },
   ];
   fixture.connectionStatuses = { "host-a": "online", "host-b": "online" };
   fixture.sessions = {
@@ -628,8 +634,8 @@ it("filters agents by project, scopes scans and auto archive to the selected pro
 
 it("keeps a matching project across hosts and resets when the next host has no matching project", async () => {
   fixture.hosts = [
-    { serverId: "host-a", label: "Mac Studio" },
-    { serverId: "host-b", label: "Linux Box" },
+    { serverId: "host-a", label: "Mac Studio", connections: [] },
+    { serverId: "host-b", label: "Linux Box", connections: [] },
   ];
   fixture.connectionStatuses = { "host-a": "online", "host-b": "online" };
   fixture.sessions = {

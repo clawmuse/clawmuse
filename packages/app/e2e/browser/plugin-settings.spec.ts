@@ -59,7 +59,7 @@ for (const width of [1280, 390]) {
       await page.getByRole("button", { name: "保存", exact: true }).click();
       await expect(page.getByText("请选择翻译工具", { exact: true }).last()).toBeVisible();
       await page.getByTestId("combined-model-selector").click();
-      await page.getByTestId("model-tab-codex").click();
+      await page.getByTestId("model-provider-codex").click();
       const model = page.locator('[data-testid^="model-row-codex-"]').first();
       await expect(model).toBeVisible();
       const modelId = (await model.getAttribute("data-testid"))!.slice("model-row-codex-".length);

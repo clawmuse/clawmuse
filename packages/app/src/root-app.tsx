@@ -7,6 +7,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Platform, useWindowDimensions } from "react-native";
 import { queryClient } from "@/data/query-client";
 import { I18nProvider } from "@/i18n/provider";
+import { installRouteLeavePopStateGuard } from "@/navigation/route-leave-guard";
 import { RootErrorBoundary } from "@/components/root-error-boundary";
 
 // Keep Expo's platform filtering, route root, and lazy import configuration.
@@ -28,6 +29,11 @@ export function RootRouter({ context: routes }: Pick<ComponentProps<typeof ExpoR
     () => (Platform.OS === "android" ? { flex: 0, width, height } : undefined),
     [width, height],
   );
+  // Attach the web popstate guard before ExpoRoot's effect registers its history listener.
+  useState(() => {
+    installRouteLeavePopStateGuard();
+    return true;
+  });
   const [generation, setGeneration] = useState(0);
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
 

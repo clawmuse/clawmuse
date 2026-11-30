@@ -51,6 +51,9 @@ export ANDROID_APPLICATION_ID=com.clawmuse
 export CI=1
 export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=4096}"
 cd "$REPO_ROOT"
+if [ -n "${CLAWMUSE_ANDROID_SOURCE_TAG:-}" ]; then
+  release_source="$(node scripts/check-release-source.mjs "$CLAWMUSE_ANDROID_SOURCE_TAG")"
+fi
 npm run build:app-deps
 cd "$APP_ROOT"
 npx expo prebuild --platform android --no-install
@@ -68,4 +71,7 @@ output="$APP_ROOT/build/ClawMuse-${version}-android.apk"
 cp app/build/outputs/apk/release/app-release.apk "$output"
 apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)"
 "$apksigner" verify --verbose --print-certs "$output"
+if [ -n "${release_source:-}" ]; then
+  printf '%s\n' "$release_source" > "$APP_ROOT/build/release-source-android.json"
+fi
 printf 'Signed Android installer: %s\n' "$output"

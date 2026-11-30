@@ -297,6 +297,16 @@ export const chineseAgentCopy = {
     question: "ClawMuse 包含 Grok 订阅吗？",
     answer: "不包含。使用资格由 xAI 决定，先确认 CLI 能用你的账号跑起来。",
   },
+  fx: {
+    intro: "Vercel Labs 的小巧开源本地编程 Agent。",
+    about:
+      "fx 是 Vercel Labs 的轻量原生 CLI，跑在你的机器上，对接 ChatGPT、Grok 或 Vercel AI Gateway 的模型。ClawMuse 以插件形式提供它的 ACP 桥接，和其他 Agent 并列运行，也能用 ClawMuse 的本地工具。",
+    setup: "运行 fx login vercel（或 codex、grok）连接模型渠道。",
+    connectNote: "在提供商目录里添加 fx，ClawMuse 会通过 fx acp 启动。",
+    useCase: "把小改动交给 fx，另一个 Agent 的长会话不受影响，改动在手机上审查。",
+    question: "fx 用哪些模型？",
+    answer: "取决于你登录的渠道——ChatGPT、Grok 或 Vercel AI Gateway，ClawMuse 不提供模型额度。",
+  },
   hoplite: {
     intro: "云端编程工作空间，本地只要一个 CLI 做桥接。",
     about:

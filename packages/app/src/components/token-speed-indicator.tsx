@@ -8,7 +8,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
-import { ContextWindowSheet } from "./context-window-sheet";
+import { DetailsSheet } from "./details-sheet";
 import { formatLiveTokenRate, formatTokenRate } from "./context-window-meter.utils";
 import { TokenSpeedDetails } from "./token-speed-details";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
@@ -91,9 +91,9 @@ export function TokenSpeedIndicator({
         >
           {label}
         </PressHighlight>
-        <ContextWindowSheet open={isSheetOpen} onClose={closeSheet} title={t("tokenSpeed.title")}>
+        <DetailsSheet open={isSheetOpen} onClose={closeSheet} title={t("tokenSpeed.title")}>
           <TokenSpeedDetails speed={speed} showTitle={false} />
-        </ContextWindowSheet>
+        </DetailsSheet>
       </>
     );
   }

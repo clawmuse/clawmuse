@@ -15,8 +15,9 @@ async function openMetadataGenerationSettings(page: Page) {
   await gotoAppShell(page);
   await openSettings(page);
   await openSettingsHost(page, serverId);
-  await openHostSection(page, serverId, "metadata");
-  await expectSettingsHeader(page, "Auxiliary models");
+  await openHostSection(page, serverId, "workspaces");
+  await expectSettingsHeader(page, "Workspaces");
+  await expect(page.getByTestId("metadata-generation-settings-info")).toBeVisible();
 }
 
 async function openManualMetadataModelPicker(page: Page) {

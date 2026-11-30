@@ -8,29 +8,24 @@ const MAX_TRANSIENT_DETACHED_PANES = 2;
 
 const SETTINGS_DESTINATIONS = [
   "General",
+  "Hosts",
   "Appearance",
   "Sidebar",
-  "Chat",
-  "Terminal",
-  "Browser",
-  "Editor",
+  "Chat & panes",
   "Shortcuts",
-  "Integrations",
   "Notifications",
-  "Permissions",
-  "Diagnostics",
   "About",
-  "Overview",
-  "Projects",
-  "Connections",
-  "Pair device",
-  "Agents",
-  "Auxiliary models",
-  "Workspaces",
   "Providers",
+  "Agent profiles",
+  "Tools & prompts",
+  "Projects",
+  "Workspaces",
+  "Voice",
   "Usage",
   "Terminals",
   "Plugins",
+  "Devices",
+  "Daemon",
 ];
 
 function assert(condition, message) {
@@ -41,17 +36,21 @@ async function openSettingsDestination(page, title) {
   const sidebar = page.locator('[data-testid="settings-sidebar"]:visible');
   const button = sidebar.getByRole("button", { name: title, exact: true });
   await button.waitFor({ state: "visible" });
+  const testId = await button.getAttribute("data-testid");
+  const hostSection = testId?.match(/^settings-host-section-(.+)$/)?.[1];
+  const deviceSection = testId?.match(/^settings-section-(.+)$/)?.[1];
+  assert(hostSection || deviceSection, `Settings navigation has no section ID for ${title}`);
   await button.click();
-  await page.waitForFunction(
-    (expectedTitle) =>
-      [...document.querySelectorAll('[data-testid="settings-detail-header-title"]')].some(
-        (element) =>
-          element instanceof HTMLElement &&
-          element.getBoundingClientRect().width > 0 &&
-          element.textContent === expectedTitle,
-      ),
-    title,
-  );
+  await page.waitForURL(({ pathname }) => {
+    if (hostSection) {
+      return pathname.startsWith("/settings/hosts/") && pathname.endsWith(`/${hostSection}`);
+    }
+    return (
+      pathname === `/settings/${deviceSection}` ||
+      (deviceSection === "general" && pathname === "/settings")
+    );
+  });
+  await page.getByTestId(SETTINGS_PANE_TEST_ID).filter({ visible: true }).waitFor();
 }
 
 async function rotateSettings(page) {

@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Locator, TestInfo } from "@playwright/test";
 import { expect, test as base, type Page } from "../fixtures";
 import { gotoAppShell, openSettings } from "./app";
-import { openModelPicker } from "./agent-profiles";
+import { openModelPicker, selectProviderTab } from "./agent-profiles";
 import { openAgentRoute } from "./mock-agent";
 import { connectNewWorkspaceDaemonClient, openGlobalNewWorkspaceComposer } from "./new-workspace";
 import { copyPluginExample } from "./plugin-fixture";
@@ -44,7 +44,11 @@ async function expectProviderIcon(surface: Locator, paths: string[]): Promise<vo
 
 async function selectPluginModel(page: Page): Promise<void> {
   await openModelPicker(page);
-  await page.getByTestId("model-search-all-input").fill("Example 1");
+  await selectProviderTab(page, "direct-example");
+  await page
+    .getByTestId(/^model-search-(all-)?input$/)
+    .filter({ visible: true })
+    .fill("Example 1");
   await page.getByTestId("model-row-direct-example-example-1").click();
   await expect(page.getByRole("button", { name: MODEL_LABEL, exact: true })).toBeVisible();
 }
@@ -72,6 +76,7 @@ export const test = base.extend<{ providerIcons: ProviderIconJourney }>({
         try {
           await client.patchDaemonConfig({ pluginsEnabled: true });
           await client.installDirectoryPlugin(plugin.directory);
+          await client.patchDaemonConfig({ providers: { "direct-example": { enabled: true } } });
           const workspace = await seedWorkspace({ repoPrefix: "plugin-provider-icons-" });
           try {
             await page.setViewportSize(WIDE);
@@ -85,7 +90,13 @@ export const test = base.extend<{ providerIcons: ProviderIconJourney }>({
           try {
             await client.removePlugin("provider-direct-example");
           } finally {
-            await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
+            const provider = previous.config.providers?.["direct-example"];
+            await client.patchDaemonConfig({
+              pluginsEnabled: previous.config.pluginsEnabled,
+              ...(provider
+                ? { providers: { "direct-example": provider } }
+                : { removeProviders: ["direct-example"] }),
+            });
           }
         }
       } finally {
@@ -105,10 +116,12 @@ export async function verifyProviderSettings({
   await test.step("provider settings render the registered icon", async () => {
     await openSettings(page);
     await openSettingsHostSection(page, getServerId(), "providers");
-    await expectProviderIcon(
-      page.getByRole("button", { name: "Direct provider example provider details", exact: true }),
-      iconPaths,
-    );
+    // The row's button lies under its content, so the icon is in the row, beside the button.
+    const opener = page.getByRole("button", {
+      name: "Direct provider example provider details",
+      exact: true,
+    });
+    await expectProviderIcon(page.getByTestId(/^provider-row-/).filter({ has: opener }), iconPaths);
     await capture(page, testInfo, "provider-settings");
     await page.getByTestId("settings-back-to-workspace").click();
   });

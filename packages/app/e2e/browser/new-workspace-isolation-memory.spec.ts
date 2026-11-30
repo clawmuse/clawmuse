@@ -26,6 +26,7 @@ test.describe("New workspace isolation memory", () => {
   let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
   const localWorkspaceIds = new Set<string>();
   const createdWorktreeDirectories = new Set<string>();
+  let tempRepo: Awaited<ReturnType<typeof createTempGitRepo>> | undefined;
 
   test.describe.configure({ timeout: 240_000 });
 
@@ -45,54 +46,51 @@ test.describe("New workspace isolation memory", () => {
     createdWorktreeDirectories.clear();
     localWorkspaceIds.clear();
     await client?.close().catch(() => undefined);
+    await tempRepo?.cleanup();
+    tempRepo = undefined;
   });
 
   test("remembers the worktree isolation choice after creating a workspace", async ({ page }) => {
     const serverId = getServerId();
-    const tempRepo = await createTempGitRepo("isolation-memory-", { branches: ["main", "dev"] });
+    tempRepo = await createTempGitRepo("isolation-memory-", { branches: ["main", "dev"] });
+    const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+    localWorkspaceIds.add(openedProject.workspaceId);
 
-    try {
-      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
-      localWorkspaceIds.add(openedProject.workspaceId);
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
 
-      await gotoAppShell(page);
-      await waitForSidebarHydration(page);
+    // First visit: the screen opens on Local, switch it to New worktree and create.
+    await openNewWorkspaceComposer(page, {
+      projectKey: openedProject.projectKey,
+      projectDisplayName: openedProject.projectDisplayName,
+    });
+    await expectWorkspaceIsolationSelected(page, "local");
+    await page.getByTestId("workspace-create-isolation-trigger").click();
+    const isolationPopup = page.getByTestId("combobox-desktop-container").last();
+    await expect(isolationPopup).toBeVisible({ timeout: 30_000 });
+    await expectNoTruncation(isolationPopup);
+    await page.getByTestId("workspace-create-isolation-worktree").click();
+    await expectWorkspaceIsolationSelected(page, "worktree");
 
-      // First visit: the screen opens on Local, switch it to New worktree and create.
-      await openNewWorkspaceComposer(page, {
-        projectKey: openedProject.projectKey,
-        projectDisplayName: openedProject.projectDisplayName,
-      });
-      await expectWorkspaceIsolationSelected(page, "local");
-      await page.getByTestId("workspace-create-isolation-trigger").click();
-      const isolationPopup = page.getByTestId("combobox-desktop-container").last();
-      await expect(isolationPopup).toBeVisible({ timeout: 30_000 });
-      await expectNoTruncation(isolationPopup);
-      await page.getByTestId("workspace-create-isolation-worktree").click();
-      await expectWorkspaceIsolationSelected(page, "worktree");
+    await openStartingRefPicker(page);
+    await selectBranchInPicker(page, "dev");
 
-      await openStartingRefPicker(page);
-      await selectBranchInPicker(page, "dev");
+    // Workspaces without an agent start as a blank terminal; the empty submit was removed in e22dfcfd3.
+    await submitNewWorkspaceBlankTerminal(page);
 
-      // Workspaces without an agent start as a blank terminal; the empty submit was removed in e22dfcfd3.
-      await submitNewWorkspaceBlankTerminal(page);
+    const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
+      serverId,
+      client,
+      previousWorkspaceId: openedProject.workspaceId,
+      projectDisplayName: openedProject.projectDisplayName,
+    });
+    createdWorktreeDirectories.add(createdWorkspace.workspaceDirectory);
 
-      const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
-        serverId,
-        client,
-        previousWorkspaceId: openedProject.workspaceId,
-        projectDisplayName: openedProject.projectDisplayName,
-      });
-      createdWorktreeDirectories.add(createdWorkspace.workspaceDirectory);
-
-      // Second visit (fresh mount of /new): the worktree choice must stick.
-      await openNewWorkspaceComposer(page, {
-        projectKey: openedProject.projectKey,
-        projectDisplayName: openedProject.projectDisplayName,
-      });
-      await expectWorkspaceIsolationSelected(page, "worktree");
-    } finally {
-      await tempRepo.cleanup();
-    }
+    // Second visit (fresh mount of /new): the worktree choice must stick.
+    await openNewWorkspaceComposer(page, {
+      projectKey: openedProject.projectKey,
+      projectDisplayName: openedProject.projectDisplayName,
+    });
+    await expectWorkspaceIsolationSelected(page, "worktree");
   });
 });

@@ -64,6 +64,7 @@ import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
 import { SidebarConnectivityBanner } from "@/components/sidebar/sidebar-connectivity-banner";
 import { SidebarHostStrip } from "@/components/sidebar/host-strip";
 import { SidebarToastRegion } from "@/components/sidebar/sidebar-toast-region";
+import { SidebarSelectionHost } from "@/sidebar-selection";
 import { SidebarNavRows } from "@/components/sidebar/sidebar-nav-rows";
 import { SidebarFooterIconHighlight } from "@/components/sidebar/sidebar-footer-icon-highlight";
 import { SidebarHelpMenu } from "@/components/sidebar/sidebar-help-menu";
@@ -239,7 +240,7 @@ export const LeftSidebar = memo(function LeftSidebar({
       openSettingsFromSidebar({
         workspace: activeWorkspace,
         isCompact: isCompactLayout,
-        route: buildSettingsHostSectionRoute(serverId, "host"),
+        route: buildSettingsHostSectionRoute(serverId, "daemon"),
       });
     },
     [activeWorkspace, isCompactLayout],
@@ -403,10 +404,10 @@ function SidebarHostPicker({
       includeAddHost
       onAddHost={onAddHost}
       showActiveConnection
-      onOpenHostSettings={onOpenHostSettings}
       searchable
+      title={label}
       desktopPlacement="top-start"
-      desktopMinWidth={240}
+      desktopMinWidth={328}
       addHostTestID="sidebar-host-add"
       hostOptionTestID={sidebarHostOptionTestID}
     >
@@ -743,6 +744,7 @@ function MobileSidebar({
                   listFooterComponent={listFooter}
                 />
               )}
+              <SidebarSelectionHost active={active} workspaceEntriesByKey={workspaceEntriesByKey} />
             </SidebarToastRegion>
           </SidebarViewSlot>
           <NewAgentAction onBeforeNavigate={closeSidebar} testID="sidebar-new-agent" />
@@ -1053,6 +1055,10 @@ function DesktopSidebar({
                     listHeaderComponent={workspacesSectionHeaderElement}
                   />
                 )}
+                <SidebarSelectionHost
+                  active={active}
+                  workspaceEntriesByKey={workspaceEntriesByKey}
+                />
               </SidebarToastRegion>
             </SidebarViewSlot>
 

@@ -9,7 +9,16 @@ import {
   type ProviderRegistration,
   type ProviderSessionSummary,
 } from "@getpaseo/plugin/server/provider";
-import { createStatusProbe, getCatalog, launchCacheKey } from "./internal/catalog.js";
+import { execCommand } from "@getpaseo/plugin/server";
+import { runAcpProvider } from "@getpaseo/plugin/server/acp";
+import {
+  createStatusProbe,
+  getCatalog,
+  launchCacheKey,
+  inferModelContextWindowMaxTokens,
+  modes,
+  DEFAULT_MODE,
+} from "./internal/catalog.js";
 import { DriverProcess } from "./internal/process.js";
 import { Session } from "./internal/session.js";
 import { CredentialMonitor } from "./internal/credentials.js";
@@ -19,7 +28,6 @@ import {
   AntigravityError,
   isMethodNotFoundError,
 } from "./internal/wire.js";
-import type { Usage } from "./usage.js";
 
 const capabilities = [
   "prompt.message",
@@ -38,17 +46,43 @@ export interface AntigravityProviderOptions {
   statusCacheTtlMs?: number;
 }
 
-function isUsageInstance(value: unknown): value is Usage {
-  return Boolean(value && typeof value === "object" && "rememberLaunch" in value);
+/** The release `agy --version` reports, or its first line when it names no release. */
+async function readAgyVersion(
+  launch: ProviderLaunch,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  // The launch ends with the `acp` subcommand and its flags; the version comes from the CLI itself.
+  const acp = launch.args.indexOf("acp");
+  const prefix = acp === -1 ? launch.args : launch.args.slice(0, acp);
+  const { stdout } = await execCommand(launch.command, [...prefix, "--version"], {
+    env: launch.env,
+    timeout: 5000,
+    maxBuffer: 8192,
+    signal,
+  });
+  const firstLine = stdout.trim().split("\n")[0]?.trim();
+  return /\b\d+\.\d+\.\d+\S*/.exec(stdout)?.[0] ?? (firstLine || undefined);
+}
+
+// agy 1.5.14 reads its sign-in from a token file when any of these is set, and from the OS keyring
+// otherwise. https://github.com/google-antigravity/antigravity-cli/issues/1336
+const sshSessionVariables = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"];
+
+/**
+ * Report rows that say whether agy runs in an SSH session, because that decides which sign-in it
+ * uses. The report does not wrap, so each row stays short enough to read without scrolling.
+ */
+function describeSignIn(env: Readonly<Record<string, string>>): string {
+  const variable = sshSessionVariables.find((name) => env[name]);
+  return variable
+    ? `SSH session: yes (${variable})\nSign-in: can differ from agy outside SSH`
+    : "SSH session: no\nSign-in: can differ from agy over SSH";
 }
 
 export function createAntigravityProvider(
-  usageOrOptions?: Usage | AntigravityProviderOptions,
+  options: AntigravityProviderOptions = {},
   credentials = new CredentialMonitor(),
-  maybeOptions?: AntigravityProviderOptions,
 ): ProviderRegistration {
-  const usage = isUsageInstance(usageOrOptions) ? usageOrOptions : undefined;
-  const options = isUsageInstance(usageOrOptions) ? (maybeOptions ?? {}) : (usageOrOptions ?? {});
   const statusProbe = createStatusProbe({
     now: options.now,
     ttlMs: options.statusCacheTtlMs,
@@ -58,16 +92,31 @@ export function createAntigravityProvider(
     id: "antigravity",
     label: "Antigravity",
     icon: "icon.svg",
-    command: ["agy"],
+    command: ["agy", "acp", "--disable-telemetry"],
     description: "Antigravity CLI on your host",
+    docsUrl: "https://paseo.sh/docs/supported-providers/antigravity#troubleshooting",
+    installation: {
+      installUrl: "https://antigravity.google/docs/getting-started?tab=cli",
+      async inspect({ launch, signal }) {
+        if (!launch?.resolved) return { status: "not_installed" };
+        const version = await readAgyVersion(launch, signal);
+        return version ? { status: "installed", version } : { status: "installed" };
+      },
+    },
     async status({ launch }) {
       if (!launch)
         return {
           available: false,
           diagnostic: "agy not found on PATH. Install Antigravity, then run `agy` and sign in.",
         };
-      usage?.rememberLaunch(launch);
-      return statusProbe.getStatus(launch);
+      const status = await statusProbe.getStatus(launch);
+      if (!status.available || sshSessionVariables.some((name) => launch.env[name])) {
+        return {
+          ...status,
+          diagnostic: [status.diagnostic, describeSignIn(launch.env)].filter(Boolean).join("\n"),
+        };
+      }
+      return status;
     },
     async getCatalogCacheKey({ launch }) {
       if (!launch) return undefined;
@@ -86,21 +135,68 @@ export function createAntigravityProvider(
           "MISSING_LAUNCH",
         );
       const launch = request.launch;
-      usage?.rememberLaunch(launch);
       const negotiated = negotiateProviderCapabilities(request.capabilities, capabilities);
-      return createConnection(launch, negotiated, credentials, usage, () =>
+      return createConnection(launch, negotiated, credentials, () =>
         statusProbe.invalidate(launch),
       );
     },
   };
 }
 
+const acpCatalogProvider = runAcpProvider({
+  id: "antigravity",
+  label: "Antigravity",
+  command: ["agy", "acp", "--disable-telemetry"],
+  acpOptions: { perModelThinkingOptions: true },
+});
+
+async function discoverAcpCatalog(
+  launch: ProviderLaunch,
+  cwd?: string,
+): Promise<ProviderCatalog | undefined> {
+  if (!launch.args.includes("acp")) return undefined;
+  const version = await readAgyVersion(launch).catch(() => undefined);
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "");
+  if (!match) return undefined;
+  const [, major, minor, patch] = match.map(Number);
+  if (major < 1 || (major === 1 && (minor < 5 || (minor === 5 && patch < 14)))) return undefined;
+  const connection = await acpCatalogProvider.connect({
+    launch,
+    versions: [1],
+    capabilities: [],
+  });
+  try {
+    const catalog = await new Promise<ProviderCatalog>((resolve, reject) => {
+      const requestId = "antigravity-catalog";
+      const timeout = setTimeout(() => {
+        unsubscribe();
+        reject(new Error("Antigravity ACP catalogue timed out"));
+      }, 20_000);
+      const unsubscribe = connection.onEvent((event) => {
+        if (!("requestId" in event) || event.requestId !== requestId) return;
+        if (event.type !== "catalog" && event.type !== "request.failed") return;
+        clearTimeout(timeout);
+        unsubscribe();
+        if (event.type === "catalog") resolve(event.catalog);
+        else reject(new Error(event.error.message));
+      });
+      void connection.send({ type: "catalog", requestId, cwd }).catch((error) => {
+        clearTimeout(timeout);
+        unsubscribe();
+        reject(error);
+      });
+    });
+    return catalog.models.length ? catalog : undefined;
+  } finally {
+    await connection.close();
+  }
+}
+
 function createConnection(
   launch: ProviderLaunch,
   negotiated: readonly string[],
   credentials: CredentialMonitor,
-  usage?: Usage,
-  onInvalidateStatus?: () => void,
+  onInvalidateStatus: () => void,
 ): ProviderConnection {
   const sessions = new Map<string, Session>();
   const sessionQueues = new Map<string, Promise<void>>();
@@ -124,7 +220,14 @@ function createConnection(
   async function ensureCatalog(cwd?: string, forceRefresh = false): Promise<ProviderCatalog> {
     if (!forceRefresh && !catalogStale && discovered !== null) return discovered;
     if (!forceRefresh && catalogPromise) return catalogPromise;
-    const request = getCatalog(launch, cwd).then((next) => {
+    const request = (async () => {
+      const modernCatalog = await discoverAcpCatalog(launch, cwd).catch(() => undefined);
+      if (!modernCatalog) return await getCatalog(launch, cwd);
+      for (const model of modernCatalog.models) {
+        model.contextWindowMaxTokens ??= inferModelContextWindowMaxTokens(model.id);
+      }
+      return { ...modernCatalog, modes, defaultMode: DEFAULT_MODE };
+    })().then((next) => {
       discovered = next;
       catalogStale = false;
       return next;
@@ -164,7 +267,7 @@ function createConnection(
         await retirement;
       });
       catalogStale = true;
-      onInvalidateStatus?.();
+      onInvalidateStatus();
     });
     try {
       opened = new Session({
@@ -175,7 +278,6 @@ function createConnection(
         catalog,
         launch,
         emit,
-        usage,
         credentials: credentialWatch,
         refreshCatalog: () => ensureCatalog(input.config.cwd),
       });

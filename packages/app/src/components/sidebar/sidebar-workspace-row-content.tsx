@@ -1,8 +1,9 @@
 import { memo, useMemo, useCallback, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { Check, CircleAlert } from "lucide-react-native";
+import { bySizing } from "@/components/ui/control-geometry";
 import { useReducedMotion } from "react-native-reanimated";
-import { CircleAlert } from "@/components/icons/app-icons";
 import {
   ProjectStatusIndicator,
   twoLineIconGeometry,
@@ -45,19 +46,26 @@ const needsInputColorMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
   fill: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
 });
+const checkedIconMapping = (theme: Theme) => ({
+  color: theme.colors.accentForeground,
+});
 
+const ThemedCheck = withUnistyles(Check);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
 
 export function SidebarWorkspaceRowFrame({
   workspace,
   isDragging = false,
   isEditingTitle = false,
+  isSelectionMode = false,
   children,
 }: {
   workspace: SidebarWorkspaceEntry;
   isDragging?: boolean;
   /** Hover would fade the kebab in over the title being edited and open the hover card. */
   isEditingTitle?: boolean;
+  /** Hover cards would cover neighbouring rows while the user clicks through a selection. */
+  isSelectionMode?: boolean;
   children: (input: {
     isHovered: boolean;
     contextMenuOpen: boolean;
@@ -91,7 +99,7 @@ export function SidebarWorkspaceRowFrame({
       workspace={workspace}
       prHint={workspace.prHint}
       isDragging={isDragging}
-      disabled={contextMenuOpen || actionsMenuOpen || isEditingTitle}
+      disabled={contextMenuOpen || actionsMenuOpen || isEditingTitle || isSelectionMode}
     >
       <SidebarActionsMenuContext.Provider value={handleActionsMenuOpenChange}>
         {children({
@@ -113,13 +121,13 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   leadingProjectIconDataUri = null,
   serviceSummary = null,
   backdrop,
-  isHovered: _isHovered = false,
   isLoading,
-  isCreating: _isCreating = false,
+  isSelectionMode = false,
+  isBulkSelected = false,
   shortcutNumber = null,
-  showShortcutBadge = false,
+  showShortcutBadge,
   reserveIdleStatusIndicatorSpace = true,
-  titleEditor = null,
+  titleEditor,
   children,
 }: {
   workspace: SidebarWorkspaceEntry;
@@ -133,6 +141,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   isHovered?: boolean;
   isLoading: boolean;
   isCreating?: boolean;
+  isSelectionMode?: boolean;
+  isBulkSelected?: boolean;
   shortcutNumber?: number | null;
   showShortcutBadge?: boolean;
   /** Keep the empty leading slot when the workspace has no active status. */
@@ -148,46 +158,54 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   // The workspace carries label names; their colors live in its host's catalog, so the row is
   // where the two meet — the meta line is handed finished definitions.
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
-
-  // The project icon leading is opt-out. With it off, a hoisted row falls back to the same
-  // status-rail leading a grouped child uses, so no row carries the colored block.
   const showProjectLeading = Boolean(leadingProjectName) && showProjectIcon;
+
+  let leadingVisual: ReactNode;
+  if (isSelectionMode) {
+    leadingVisual = (
+      <WorkspaceSelectionCheckbox checked={isBulkSelected} workspaceKey={workspace.workspaceKey} />
+    );
+  } else if (showProjectLeading) {
+    leadingVisual = (
+      <ProjectStatusIndicator
+        twoLine
+        iconDataUri={leadingProjectIconDataUri}
+        displayName={leadingProjectName ?? ""}
+        projectViewKey={workspace.projectViewKey}
+        statusBucket={workspace.statusBucket}
+        backdrop={backdrop}
+        loading={isLoading}
+        testID={`sidebar-row-project-icon-${workspace.workspaceKey}`}
+      />
+    );
+  } else {
+    leadingVisual = (
+      <WorkspaceStatusIndicator
+        bucket={workspace.statusBucket}
+        loading={isLoading}
+        reserveIdleSpace={reserveIdleStatusIndicatorSpace}
+      />
+    );
+  }
+  const showShortcut = [!isSelectionMode, showShortcutBadge, shortcutNumber !== null].every(
+    Boolean,
+  );
 
   return (
     <View style={styles.workspaceRowContent}>
       <View style={styles.workspaceRowMain}>
         <View
           style={styles.workspaceContentColumn}
-          testID={`sidebar-workspace-text-${workspace.workspaceKey}`}
+          testID={"sidebar-workspace-text-" + workspace.workspaceKey}
         >
-          {/* Left-edge status rail: runs the full height of the row's two lines, so the indented
-              child reads as one continuous rail rather than a dot that stops at the title. Only
-              the status-rail leading gets it — a project icon is already a colored block. */}
-          {!showProjectLeading && !isLoading ? (
+          {workspace.statusBucket !== "done" && !isSelectionMode ? (
             <View
-              pointerEvents="none"
               style={[styles.workspaceEdgeRail, getStatusRailStyle(workspace.statusBucket)]}
+              pointerEvents="none"
             />
           ) : null}
           <View style={styles.workspaceTitleRow}>
-            {showProjectLeading ? (
-              <ProjectStatusIndicator
-                twoLine
-                iconDataUri={leadingProjectIconDataUri}
-                displayName={leadingProjectName ?? ""}
-                projectViewKey={workspace.projectViewKey}
-                statusBucket={workspace.statusBucket}
-                backdrop={backdrop}
-                loading={isLoading}
-                testID={`sidebar-row-project-icon-${workspace.workspaceKey}`}
-              />
-            ) : (
-              <WorkspaceStatusIndicator
-                bucket={workspace.statusBucket}
-                loading={isLoading}
-                reserveIdleSpace={reserveIdleStatusIndicatorSpace}
-              />
-            )}
+            {leadingVisual}
             {titleEditor ? (
               <View style={styles.workspaceTitleEditorSlot}>{titleEditor}</View>
             ) : (
@@ -214,7 +232,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
           </View>
         </View>
       </View>
-      {showShortcutBadge && shortcutNumber !== null ? (
+      {showShortcut && shortcutNumber !== null ? (
         <View style={styles.shortcutBadgeOverlay} pointerEvents="none">
           <SidebarWorkspaceShortcutBadge number={shortcutNumber} />
         </View>
@@ -222,6 +240,22 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
     </View>
   );
 });
+
+function WorkspaceSelectionCheckbox({
+  checked,
+  workspaceKey,
+}: {
+  checked: boolean;
+  workspaceKey: string;
+}) {
+  return (
+    <View style={styles.workspaceStatusDot} testID={`sidebar-workspace-checkbox-${workspaceKey}`}>
+      <View style={checked ? styles.selectionCheckboxChecked : styles.selectionCheckbox}>
+        {checked ? <ThemedCheck size={11} strokeWidth={2.5} uniProps={checkedIconMapping} /> : null}
+      </View>
+    </View>
+  );
+}
 
 function WorkspaceStatusIndicator({
   bucket,
@@ -392,6 +426,7 @@ export function resolveTrailingActionVisibility({
   isHovered,
   isTouchPlatform,
   showShortcut,
+  isSelectionMode = false,
 }: {
   workspace: SidebarWorkspaceEntry;
   trailing: SidebarWorkspaceTrailing;
@@ -399,6 +434,7 @@ export function resolveTrailingActionVisibility({
   isHovered: boolean;
   isTouchPlatform: boolean;
   showShortcut: boolean;
+  isSelectionMode?: boolean;
 }): {
   trailingPresentation: SidebarWorkspaceTrailingPresentation;
   showKebab: boolean;
@@ -408,10 +444,11 @@ export function resolveTrailingActionVisibility({
   reserveSlotWidth: boolean;
 } {
   const hasTrailing = hasSidebarWorkspaceTrailing({ workspace, trailing });
-  const showKebab = Boolean(hasArchiveAction && (isHovered || isTouchPlatform)) && !showShortcut;
+  const allowRowActions = hasArchiveAction && !isSelectionMode;
+  const showKebab = Boolean(allowRowActions && (isHovered || isTouchPlatform)) && !showShortcut;
   // Touch permanently replaces the stats with the menu. Only temporary shortcut hints
   // conceal content while retaining its width, so desktop rows do not shift.
-  const hasContent = hasTrailing && !(hasArchiveAction && isTouchPlatform);
+  const hasContent = hasTrailing && !(allowRowActions && isTouchPlatform);
   let trailingPresentation: SidebarWorkspaceTrailingPresentation = "absent";
   if (hasContent) {
     trailingPresentation = showShortcut ? "hidden" : "visible";
@@ -426,8 +463,8 @@ export function resolveTrailingActionVisibility({
     // row — over an unhovered one the gradient fades to the wrong color. That is also why
     // touch, which shows the kebab without ever hovering, never gets one.
     showScrim: showKebab && isHovered,
-    renderSlot: hasArchiveAction || hasTrailing,
-    reserveSlotWidth: hasContent || (hasArchiveAction && isTouchPlatform),
+    renderSlot: allowRowActions || hasTrailing,
+    reserveSlotWidth: hasContent || (allowRowActions && isTouchPlatform),
   };
 }
 
@@ -587,6 +624,25 @@ const styles = StyleSheet.create((theme) => ({
     height: Math.round(theme.fontSize.content * 1.6),
     borderRadius: theme.borderRadius.full,
     flexShrink: 0,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selectionCheckbox: {
+    width: bySizing({ touch: 18, pointer: 15 }),
+    height: bySizing({ touch: 18, pointer: 15 }),
+    borderRadius: theme.borderRadius.sm,
+    borderWidth: 1.5,
+    borderColor: theme.colors.borderAccent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selectionCheckboxChecked: {
+    width: bySizing({ touch: 18, pointer: 15 }),
+    height: bySizing({ touch: 18, pointer: 15 }),
+    borderRadius: theme.borderRadius.sm,
+    borderWidth: 1.5,
+    borderColor: theme.colors.accent,
+    backgroundColor: theme.colors.accent,
     alignItems: "center",
     justifyContent: "center",
     // Clear the 3px edge rail (plus a breath) painted at the column's left edge, so the

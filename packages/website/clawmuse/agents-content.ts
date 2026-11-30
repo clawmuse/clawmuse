@@ -313,6 +313,17 @@ const agentIdentities = [
     },
   },
   {
+    slug: "fx",
+    page: "/agents/fx",
+    providerId: "fx",
+    name: "fx",
+    category: "plugin",
+    officialUrl: "https://fx.sh/docs/getting-started/installation",
+    launchConfig: {
+      command: ["fx", "acp"],
+    },
+  },
+  {
     slug: "gemini",
     page: "/agents/gemini",
     providerId: "gemini",
@@ -730,7 +741,7 @@ const relatedSlugs: readonly (readonly AgentSlug[])[] = [
   ["stakpak", "cortex-code", "corust", "vtcode"],
   ["amp", "auggie", "junie", "kilo", "kiro", "cline"],
   ["crow", "dirac", "gajae-code", "sigit"],
-  ["autohand", "nova", "agoragentic", "grok"],
+  ["autohand", "nova", "agoragentic", "grok", "fx"],
 ];
 
 function connectSteps(
@@ -739,7 +750,7 @@ function connectSteps(
   note: string | undefined,
 ): string[] {
   const launcher = agent.launchConfig.command[0];
-  const fromCatalog = agent.category === "acp" || agent.slug === "hoplite";
+  const fromCatalog = agent.category === "acp" || agent.slug === "hoplite" || agent.slug === "fx";
   let first = copy.checkStep(agent.name);
   if (agent.category === "plugin") first = copy.pluginStep(agent.name);
   if (fromCatalog) first = copy.addStep(agent.name);

@@ -26,6 +26,7 @@ const NO_SHORTCUT: ShortcutKey[] = [];
 interface CompactHeaderProps {
   /** The leading island: the sidebar menu, or a back button. */
   navigation: "menu" | "back";
+  inDesktopTitlebar?: boolean;
   /** Back button action. Defaults to navigating back. */
   onBack?: () => void;
   title?: string;
@@ -45,6 +46,7 @@ interface CompactHeaderProps {
  */
 export function CompactHeader({
   navigation,
+  inDesktopTitlebar = false,
   onBack,
   title,
   titleTestID,
@@ -55,6 +57,7 @@ export function CompactHeader({
   const insets = useSafeAreaInsets();
   // Reserve the system status bar once, with no extra gap above the controls.
   const inTopBand = useTopBand() !== null;
+  const usesTitlebarHeight = inTopBand || inDesktopTitlebar;
   const rootStyle = useMemo(
     () => [
       styles.root,
@@ -71,7 +74,12 @@ export function CompactHeader({
   return (
     <IconButtonChromeProvider value="header-island">
       <View style={rootStyle}>
-        <View style={inTopBand ? styles.topBandRow : styles.row}>
+        <View
+          style={[
+            usesTitlebarHeight ? styles.titlebarRow : styles.row,
+            inDesktopTitlebar && styles.desktopTitlebarDividerSpace,
+          ]}
+        >
           <View style={styles.navigationIsland}>
             <GlassSurface
               style={[StyleSheet.absoluteFill, styles.island]}
@@ -162,11 +170,15 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: compactChrome.gap,
   },
-  topBandRow: {
+  titlebarRow: {
     height: HEADER_INNER_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  desktopTitlebarDividerSpace: {
+    borderBottomWidth: theme.borderWidth[1],
+    borderBottomColor: "transparent",
   },
   titleGroup: {
     flex: 1,

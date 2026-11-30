@@ -631,7 +631,7 @@ export function deriveSidebarLoadingState(input: {
   serverIds: string[];
   hydratedServerIds: string[];
   hasProjects: boolean;
-  /** False when the device reports no network connectivity. Defaults to true. */
+  /** False when the device reports offline and no target host is online. Defaults to true. */
   networkOnline?: boolean;
   /** False when every unhydrated host is already settled offline/error. Defaults to true. */
   hasPendingUnhydratedHosts?: boolean;

@@ -1,7 +1,8 @@
 import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from "react-native-svg";
 import { StyleSheet } from "react-native-unistyles";
 import { X } from "@/components/icons/app-icons";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,55 @@ export {
 const CHART_MAX_BAR_HEIGHT = 76;
 const SELECTED_STATE = { selected: true } as const;
 const UNSELECTED_STATE = { selected: false } as const;
+
+const GRADIENT_COORDS = {
+  horizontal: { x1: "0%", y1: "0%", x2: "100%", y2: "0%" },
+  vertical: { x1: "0%", y1: "100%", x2: "0%", y2: "0%" },
+  diagonal: { x1: "0%", y1: "0%", x2: "100%", y2: "100%" },
+} as const;
+
+type GradientDirection = keyof typeof GRADIENT_COORDS;
+
+function BrandGradientFill({
+  colors,
+  direction,
+}: {
+  colors: readonly string[];
+  direction: GradientDirection;
+}) {
+  const gradientId = `usage-brand-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const coords = GRADIENT_COORDS[direction];
+  const lastIdx = Math.max(1, colors.length - 1);
+
+  return (
+    <Svg
+      pointerEvents="none"
+      width="100%"
+      height="100%"
+      preserveAspectRatio="none"
+      style={StyleSheet.absoluteFill}
+    >
+      <Defs>
+        <SvgLinearGradient id={gradientId} {...coords}>
+          {colors.map((stopColor, idx) => (
+            <Stop key={stopColor} offset={idx / lastIdx} stopColor={stopColor} stopOpacity={1} />
+          ))}
+        </SvgLinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
+    </Svg>
+  );
+}
+
+function BrandColorDot({ color, gradient }: { color: string; gradient?: readonly string[] }) {
+  return (
+    <View style={[styles.colorDot, inlineUnistylesStyle({ backgroundColor: color })]}>
+      {gradient && gradient.length > 1 ? (
+        <BrandGradientFill colors={gradient} direction="diagonal" />
+      ) : null}
+    </View>
+  );
+}
 
 function selectionState(selected: boolean) {
   return selected ? SELECTED_STATE : UNSELECTED_STATE;
@@ -207,21 +257,20 @@ function StackedHistoryChartBar({
                 key={segment.key}
                 style={[
                   styles.barSegment,
-                  segment.color === null && styles.barSegmentTail,
                   inlineUnistylesStyle({
                     flexGrow: segment.tokens,
-                    ...(segment.color !== null ? { backgroundColor: segment.color } : {}),
+                    backgroundColor: segment.color,
                   }),
                 ]}
-              />
+              >
+                {segment.gradient && segment.gradient.length > 1 ? (
+                  <BrandGradientFill colors={segment.gradient} direction="vertical" />
+                ) : null}
+              </View>
             ))
           ) : (
             <View
-              style={[
-                styles.barSegment,
-                day.isToday ? styles.barFallbackToday : styles.barFallbackPast,
-                inlineUnistylesStyle({ flexGrow: 1 }),
-              ]}
+              style={[styles.barSegment, styles.barFallback, inlineUnistylesStyle({ flexGrow: 1 })]}
             />
           )}
         </View>
@@ -251,7 +300,7 @@ function ModelBreakdownRowItem({
     <View style={[styles.breakdownRow, selected && styles.breakdownRowSelected]}>
       <View style={styles.breakdownTopLine}>
         <View style={styles.breakdownLabelGroup}>
-          <View style={[styles.colorDot, inlineUnistylesStyle({ backgroundColor: row.color })]} />
+          <BrandColorDot color={row.color} gradient={row.gradient} />
           <Text style={styles.modelName} numberOfLines={1}>
             {row.name}
           </Text>
@@ -276,7 +325,11 @@ function ModelBreakdownRowItem({
               backgroundColor: row.color,
             }),
           ]}
-        />
+        >
+          {row.gradient && row.gradient.length > 1 ? (
+            <BrandGradientFill colors={row.gradient} direction="horizontal" />
+          ) : null}
+        </View>
       </View>
       {compLine || hostSuffix ? (
         <View style={styles.breakdownSubRow}>
@@ -338,7 +391,7 @@ function HarnessBreakdownRowItem({
       <View style={[styles.breakdownRow, selected && styles.breakdownRowSelected]}>
         <View style={styles.breakdownTopLine}>
           <View style={styles.breakdownLabelGroup}>
-            <View style={[styles.colorDot, inlineUnistylesStyle({ backgroundColor: row.color })]} />
+            <BrandColorDot color={row.color} gradient={row.gradient} />
             <Text style={styles.modelName} numberOfLines={1}>
               {row.label}
             </Text>
@@ -359,7 +412,11 @@ function HarnessBreakdownRowItem({
                 backgroundColor: row.color,
               }),
             ]}
-          />
+          >
+            {row.gradient && row.gradient.length > 1 ? (
+              <BrandGradientFill colors={row.gradient} direction="horizontal" />
+            ) : null}
+          </View>
         </View>
         {compLine ? (
           <Text style={styles.breakdownSubText} numberOfLines={1}>
@@ -781,6 +838,17 @@ function UsageHistorySummaryAndChart({
           {model.lastDateIsActualToday ? model.strings.today : model.lastDate}
         </Text>
       </View>
+
+      {model.chartLegend.length > 0 ? (
+        <View style={styles.chartLegend} testID="usage-history-chart-legend">
+          {model.chartLegend.map((item) => (
+            <View key={item.key} style={styles.chartLegendItem}>
+              <BrandColorDot color={item.color} gradient={item.gradient} />
+              <Text style={styles.chartLegendLabel}>{item.label}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </>
   );
 }
@@ -1193,7 +1261,7 @@ const styles = StyleSheet.create((theme) => ({
     opacity: 1,
   },
   barColumnPast: {
-    opacity: 0.72,
+    opacity: 0.92,
   },
   barSelectedOutline: {
     borderWidth: 1,
@@ -1201,17 +1269,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   barSegment: {
     width: "100%",
+    overflow: "hidden",
   },
-  barSegmentTail: {
-    backgroundColor: theme.colors.foregroundMuted,
-    opacity: 0.4,
-  },
-  barFallbackToday: {
+  barFallback: {
     backgroundColor: theme.colors.statusSuccess,
-  },
-  barFallbackPast: {
-    backgroundColor: theme.colors.foregroundMuted,
-    opacity: 0.55,
   },
   barEmpty: {
     width: "100%",
@@ -1226,6 +1287,20 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     fontVariant: ["tabular-nums"],
+  },
+  chartLegend: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: theme.spacing[2],
+  },
+  chartLegendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+  chartLegendLabel: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   dayPanel: {
     padding: theme.spacing[3],
@@ -1309,9 +1384,10 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[1.5],
   },
   colorDot: {
-    width: 8,
-    height: 8,
+    width: 9,
+    height: 9,
     borderRadius: theme.borderRadius.full,
+    overflow: "hidden",
     flexShrink: 0,
   },
   modelName: {
@@ -1337,7 +1413,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   progressTrack: {
-    height: 4,
+    height: 5,
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.surface2,
     overflow: "hidden",
@@ -1345,6 +1421,7 @@ const styles = StyleSheet.create((theme) => ({
   progressFill: {
     height: "100%",
     borderRadius: theme.borderRadius.full,
+    overflow: "hidden",
   },
   breakdownSubRow: {
     flexDirection: "row",

@@ -9,7 +9,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useVisibleHosts,
 } from "@/runtime/host-runtime";
-import { useNetworkStatus } from "@/runtime/network-status/model";
+import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import type { Theme } from "@/styles/theme";
 
@@ -26,7 +26,6 @@ export function SidebarConnectivityBanner({
   onRefresh?: () => void;
 }) {
   const { t } = useTranslation();
-  const networkStatus = useNetworkStatus();
   const hosts = useVisibleHosts();
   const hostFilters = useSidebarViewStore((state) => state.hostFilters);
 
@@ -42,6 +41,7 @@ export function SidebarConnectivityBanner({
   }, [hostFilters, hosts]);
 
   const statuses = useHostRuntimeConnectionStatuses(targetServerIds);
+  const isNetworkOffline = useNetworkOfflineForHosts(statuses);
   const allTargetsOffline = useMemo(() => {
     if (targetServerIds.length === 0) return false;
     return targetServerIds.every((serverId) => {
@@ -59,14 +59,11 @@ export function SidebarConnectivityBanner({
 
   // When no cached projects exist, SidebarProjectEmptyState already shows a full
   // offline/unreachable card with a retry button, so avoid duplicating the notice.
-  const showNetworkOffline = !networkStatus.online && hasProjects;
-  const showHostsOffline = networkStatus.online && hasProjects && allTargetsOffline;
-
-  if (!showNetworkOffline && !showHostsOffline) {
+  if (!hasProjects || (!isNetworkOffline && !allTargetsOffline)) {
     return null;
   }
 
-  const label = showNetworkOffline
+  const label = isNetworkOffline
     ? t("connectionResilience.list.offlineBanner")
     : t("connectionResilience.list.hostsOfflineBanner");
 

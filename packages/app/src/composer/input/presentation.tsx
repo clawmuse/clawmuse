@@ -133,7 +133,8 @@ export function ComposerInputPresentation({
             ) : null}
           </View>
           {status}
-          {fullscreen ? null : toolbar}
+          {/* Keep the agent controls mounted for composer commands in fullscreen. */}
+          {toolbar}
         </ComposerInputFrame>
       </ComposerFullscreenBody>
       {fullscreen ? (

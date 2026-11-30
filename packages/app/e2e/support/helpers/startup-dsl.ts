@@ -168,9 +168,11 @@ class StartupAssertions {
     return this;
   }
 
-  async expectsNoSavedHostErrorStatus(): Promise<this> {
+  async expectsSavedHostOffline(): Promise<this> {
     await expect(this.page.getByText("Connection error", { exact: true })).toHaveCount(0);
-    await expect(this.page.getByText("Offline", { exact: true })).toHaveCount(0);
+    await expect(
+      this.page.getByText("Offline", { exact: true }).filter({ visible: true }),
+    ).toBeVisible();
     return this;
   }
 

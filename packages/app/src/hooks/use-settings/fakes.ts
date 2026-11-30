@@ -37,6 +37,7 @@ const DEFAULT_DESKTOP: DesktopSettings = {
   ...DEFAULT_DESKTOP_SETTINGS,
   notifications: { ...DEFAULT_DESKTOP_SETTINGS.notifications },
   daemon: { ...DEFAULT_DESKTOP_SETTINGS.daemon },
+  updates: { ...DEFAULT_DESKTOP_SETTINGS.updates },
 };
 
 export function createFakeDesktopBridge(

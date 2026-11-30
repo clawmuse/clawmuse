@@ -1,8 +1,9 @@
-import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
+import type { AgentMetric, AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import type { AssistantMessageItem, StreamItem, TodoEntry } from "@/types/stream";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
+import { stampTimelineTurnMetrics } from "@/timeline/turn-metrics";
 import {
   applyStreamEvent,
   flushHeadToTail,
@@ -133,6 +134,7 @@ interface TimelineResponseEntry {
   turnId?: string;
   item: AgentTimelineItem;
   timestamp: string;
+  turnMetrics?: AgentMetric[];
 }
 
 export interface ProcessTimelineResponseInput {
@@ -289,7 +291,10 @@ function classifySessionTimelineSeq({
   seq: number;
 }): SessionTimelineSeqDecision {
   if (!cursor) {
-    return "init";
+    // A synced chat without coverage was empty when it last caught up. Only an epoch's
+    // first row can start coverage; a later row means rows before it were missed, for
+    // example while offline, and a cursor started there would hide them from catch-up.
+    return seq === 1 ? "init" : "gap";
   }
   if (cursor.epoch !== epoch) {
     return "drop_epoch";
@@ -1013,6 +1018,21 @@ function applyCanonicalForwardUnit(params: {
   };
 }
 
+/** A complete later live turn must stay after a delayed canonical page. */
+function splitAtLaterTurn(
+  items: StreamItem[],
+  epoch: string,
+  endSeq: number,
+): [StreamItem[], StreamItem[]] {
+  const boundary = items.findIndex(
+    (item) =>
+      item.kind === "user_message" &&
+      item.timelineCursor?.epoch === epoch &&
+      item.timelineCursor.seq > endSeq,
+  );
+  return boundary < 0 ? [items, []] : [items.slice(0, boundary), items.slice(boundary)];
+}
+
 function applyAcceptedForwardTimelineUnits(params: {
   units: TimelineUnit[];
   epoch: string;
@@ -1020,9 +1040,15 @@ function applyAcceptedForwardTimelineUnits(params: {
   currentHead: StreamItem[];
   currentEndSeq: number | undefined;
 }): { tail: StreamItem[]; head: StreamItem[]; acknowledgedClientMessageIds: string[] } {
+  const pageEndSeq = params.units.at(-1)?.seqEnd ?? Number.POSITIVE_INFINITY;
+  const [earlierTail, laterTail] = splitAtLaterTurn(params.currentTail, params.epoch, pageEndSeq);
+  const [earlierHead, laterHead] =
+    laterTail.length > 0
+      ? [[], params.currentHead]
+      : splitAtLaterTurn(params.currentHead, params.epoch, pageEndSeq);
   const reconciled = reconcileOverlappingProjectedStreamItems({
-    tail: params.currentTail,
-    head: params.currentHead,
+    tail: earlierTail,
+    head: earlierHead,
     units: params.units,
     epoch: params.epoch,
     currentEndSeq: params.currentEndSeq,
@@ -1040,6 +1066,11 @@ function applyAcceptedForwardTimelineUnits(params: {
     });
     tail = applied.tail;
     head = applied.head;
+  }
+
+  if (laterTail.length > 0 || laterHead.length > 0) {
+    tail = [...flushHeadToTail(tail, head), ...laterTail];
+    head = laterHead;
   }
 
   return {
@@ -1265,7 +1296,8 @@ export function processTimelineResponse(
   // ------------------------------------------------------------------
   // Convert entries to timeline units
   // ------------------------------------------------------------------
-  const timelineUnits = selectEntriesOwnedByTimelinePage(payload).map((entry) => ({
+  const pageEntries = selectEntriesOwnedByTimelinePage(payload);
+  const timelineUnits = pageEntries.map((entry) => ({
     seq: entry.seqStart,
     seqEnd: entry.seqEnd,
     sourceSeqRanges:
@@ -1376,8 +1408,8 @@ export function processTimelineResponse(
     });
   }
 
-  const nextTail = timelineResult.tail;
-  const nextHead = timelineResult.head;
+  const nextTail = stampTimelineTurnMetrics(timelineResult.tail, payload.epoch, pageEntries);
+  const nextHead = stampTimelineTurnMetrics(timelineResult.head, payload.epoch, pageEntries);
   const nextCursor = timelineResult.cursor;
   const cursorChanged = timelineResult.cursorChanged;
   sideEffects.push(...timelineResult.sideEffects);
@@ -1539,26 +1571,31 @@ function processTimelineSequencingGate(input: {
       cursorChanged: true,
     };
   }
-  if (decision === "gap") {
-    return {
-      ...base,
-      shouldApplyStreamEvent: false,
-      sideEffects: currentCursor
-        ? [
-            {
-              type: "catch_up",
-              cursor: { epoch: currentCursor.epoch, endSeq: currentCursor.endSeq },
-            },
-          ]
-        : [],
-    };
-  }
   if (decision === "drop_epoch" && seq === 1) {
     return {
       ...base,
       nextTimelineCursor: { epoch, startSeq: seq, endSeq: seq },
       cursorChanged: true,
       resetLiveTimeline: true,
+    };
+  }
+  // A gap and an epoch change both mean the local cursor cannot certify the next row.
+  // The epoch case is a rewind or replacement this client did not observe as an
+  // invalidation; the daemon answers an `after` request carrying the stale epoch with a
+  // reset tail, which installs current history. Dropping those rows would leave the chat
+  // on pre-rewind history while the new epoch streams.
+  if (decision === "gap" || decision === "drop_epoch") {
+    return {
+      ...base,
+      shouldApplyStreamEvent: false,
+      sideEffects: [
+        {
+          type: "catch_up",
+          cursor: currentCursor
+            ? { epoch: currentCursor.epoch, endSeq: currentCursor.endSeq }
+            : { epoch, endSeq: 0 },
+        },
+      ],
     };
   }
   return {

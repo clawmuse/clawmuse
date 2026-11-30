@@ -1,8 +1,11 @@
 import path from "node:path";
 import type { Locator } from "@playwright/test";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { expect, test, type Page } from "../support/fixtures";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
+import { selectProviderTab } from "../support/helpers/agent-profiles";
 import { expectComposerVisible } from "../support/helpers/composer";
+import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
@@ -97,7 +100,7 @@ async function hasFocusWithin(locator: Locator): Promise<boolean> {
 async function expectProviderSettingsVisible(page: Page) {
   await expect(page.getByTestId("provider-settings-sheet")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("button", { name: "Add model" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Diagnostic", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Diagnostic report" })).toBeVisible();
 }
 
 async function exerciseProviderSettingsStack(page: Page) {
@@ -109,7 +112,7 @@ async function exerciseProviderSettingsStack(page: Page) {
   await expect(page.getByPlaceholder("e.g. openai/gpt-5")).not.toBeVisible({ timeout: 10_000 });
   await expectProviderSettingsVisible(page);
 
-  await page.getByRole("button", { name: "Diagnostic", exact: true }).click();
+  await page.getByRole("button", { name: "Diagnostic report" }).click();
   await expect(page.getByTestId("provider-diagnostic-sheet")).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: /Refresh diagnostic/ }).click();
   await expect(page.getByTestId("provider-diagnostic-sheet")).toBeVisible({ timeout: 10_000 });
@@ -118,7 +121,8 @@ async function exerciseProviderSettingsStack(page: Page) {
 
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expectProviderSettingsVisible(page);
-  await expect(page.getByText("Updated just now", { exact: true })).toBeVisible({
+  // The Models header puts the model count before it: "12 · Checked just now".
+  await expect(page.getByText(/Checked just now$/)).toBeVisible({
     timeout: 30_000,
   });
 }
@@ -227,9 +231,35 @@ async function openTimedOutProvider(page: Page, workspaceId: string, width: numb
   await page.getByRole("button", { name: /Select model/ }).click();
   if (width < 600) {
     await page.getByTestId("agent-controls-model").click();
+    const modelSheet = page.getByRole("slider", { name: "Bottom Sheet", exact: true }).filter({
+      has: page.getByTestId("agent-controls-model-browser-viewport"),
+    });
+    await selectProviderTab(page, "picker-timeout", modelSheet);
+  } else {
+    await selectProviderTab(page, "picker-timeout");
   }
-  await page.getByTestId("model-tab-picker-timeout").click();
   await expect(page.getByText(/Timed out refreshing Pi timeout/)).toBeVisible();
+}
+
+async function waitForProviderTimeout(client: DaemonClient, cwd: string) {
+  await client.refreshProvidersSnapshot({ providers: ["picker-timeout"] });
+  await client.refreshProvidersSnapshot({
+    cwd: cwd,
+    providers: ["picker-timeout"],
+  });
+  await expect
+    .poll(
+      async () => {
+        const snapshot = await client.getProvidersSnapshot({ cwd: cwd });
+        return snapshot.entries.find((entry) => entry.provider === "picker-timeout");
+      },
+      { timeout: 15_000 },
+    )
+    .toMatchObject({
+      enabled: true,
+      status: "error",
+      error: expect.stringContaining("Timed out"),
+    });
 }
 
 async function expectErrorHasSideGutters(page: Page) {
@@ -271,8 +301,15 @@ test.describe("model discovery timeout", () => {
       page,
       withWorkspace,
     }, testInfo) => {
+      test.setTimeout(120_000);
       await page.setViewportSize({ width: 1200, height: 900 });
       const workspace = await withWorkspace({ prefix: "model-error-spacing-" });
+      const client = await connectDaemonClient<DaemonClient>({ clientIdPrefix: "picker-timeout" });
+      try {
+        await waitForProviderTimeout(client, workspace.repoPath);
+      } finally {
+        await client.close();
+      }
       await openTimedOutProvider(page, workspace.workspaceId, width);
       await page.screenshot({ path: testInfo.outputPath("model-error.png") });
       await expectErrorHasSideGutters(page);

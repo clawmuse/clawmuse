@@ -176,8 +176,6 @@ function Downloads({ language }: Localized) {
   const onBeta = betaAvailable && channel === "beta";
   const activeRelease: ReleaseManifest = onBeta ? betaRelease : release;
   const mirrored = !onBeta || betaRelease.mirrored !== false;
-  const macVersion = platformVersion("macos", activeRelease);
-  const hasSplitDesktopVersion = macVersion !== activeRelease.version;
   useEffect(() => {
     if (window.location.hash === "#checksums") setChecksumsOpen(true);
   }, []);
@@ -207,6 +205,13 @@ function Downloads({ language }: Localized) {
       description: t("downloads.androidInstallerDescription"),
     },
   ] as const;
+  const releaseVersions = new Map<string, string[]>();
+  for (const { id, name } of platforms) {
+    if (!activeRelease.files.some((file) => file.platform === id)) continue;
+    const version = platformVersion(id, activeRelease);
+    const names = releaseVersions.get(version) ?? [];
+    releaseVersions.set(version, [...names, name]);
+  }
   return (
     <>
       <PageIntro title={t("downloads.chooseYourMachineMakeYourFirstConnection")} />
@@ -236,11 +241,12 @@ function Downloads({ language }: Localized) {
               </button>
             </div>
           )}
-          {hasSplitDesktopVersion ? (
-            <>
-              <span className="pill">macOS v{macVersion}</span>
-              <span className="pill">Windows · Linux · Android v{activeRelease.version}</span>
-            </>
+          {releaseVersions.size > 1 ? (
+            [...releaseVersions].map(([version, names]) => (
+              <span className="pill" key={version}>
+                {names.join(" · ")} v{version}
+              </span>
+            ))
           ) : (
             <span className="pill">ClawMuse v{activeRelease.version}</span>
           )}
@@ -269,9 +275,11 @@ function Downloads({ language }: Localized) {
               </div>
               <div className="download-card-title">
                 <h2>{name}</h2>
-                <span className="pill download-version-pill">
-                  v{platformVersion(id, activeRelease)}
-                </span>
+                {files.length > 0 && (
+                  <span className="pill download-version-pill">
+                    v{platformVersion(id, activeRelease)}
+                  </span>
+                )}
               </div>
               {description && <p>{description}</p>}
               {files.length > 0 ? (

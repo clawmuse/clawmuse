@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  compareReleaseVersions,
   computeNextReleaseVersion,
   getReleaseInfoFromSourceTag,
   parseReleaseVersion,
@@ -240,4 +241,15 @@ test("per-platform beta plans only trigger the selected desktop build", () => {
     () => planDesktopBeta({ platform: "android", version: "0.13.0-beta.4", commit }),
     /platform/,
   );
+});
+
+test("compares stable and beta release versions in semver order", () => {
+  assert.equal(compareReleaseVersions("0.17.0-beta.1", "0.16.2"), 1);
+  assert.equal(compareReleaseVersions("0.17.0-beta.2", "0.17.0-beta.1"), 1);
+  assert.equal(compareReleaseVersions("0.17.0", "0.17.0-beta.2"), 1);
+  assert.equal(compareReleaseVersions("0.17.0-beta.2", "0.17.0"), -1);
+  assert.equal(compareReleaseVersions("0.16.3", "0.17.0-beta.1"), -1);
+  assert.equal(compareReleaseVersions("0.16.3", "0.16.2"), 1);
+  assert.equal(compareReleaseVersions("0.17.0", "0.17.0"), 0);
+  assert.equal(compareReleaseVersions("0.17.0-beta.2", "0.17.0-beta.2"), 0);
 });

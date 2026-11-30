@@ -1,4 +1,15 @@
-import { createContext, useCallback, useContext, useMemo, useReducer, useState } from "react";
+import type { RecentModelSelection } from "@/create-agent-preferences/preferences";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   FlatList,
@@ -8,7 +19,11 @@ import {
   Text,
   View,
   type AccessibilityActionEvent,
+  type FocusEvent,
   type GestureResponderEvent,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type PressableStateCallbackType,
   type StyleProp,
   type ViewStyle,
@@ -19,53 +34,81 @@ import {
 } from "@/components/ui/scroll-view";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { AlertTriangle, Check, Pencil, Plus, Search, Settings } from "@/components/icons/app-icons";
+import {
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Pencil,
+  Plus,
+  Search,
+  Settings,
+} from "lucide-react-native";
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import {
   AgentProfileGlyph,
+  type AgentProfile,
   type AgentProfilePicker,
   type AgentProfilePickerRow as AgentProfilePickerRowModel,
   type AgentProfileSeed,
 } from "@/agent-profiles";
-import { SheetHeaderIconButton, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import {
+  SheetHeaderIconButton,
+  type SheetHeader,
+  type SheetKeyboard,
+} from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { useRevealActiveFlatListRow, useRevealActiveItem } from "@/components/ui/scroll-reveal";
+import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useProviderIcon } from "@/components/provider-icons";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
+import { useHardwareKeyboardPresent, type KeyboardInputEvent } from "@/keyboard";
 import {
   buildProviderQualifiedDescription,
   buildSelectedTriggerLabel,
+  getAllProviderModelRows,
   getProviderModelRows,
   resolveSelectedModelLabel,
   type ProviderSelectionModelRow,
   type ProviderSelectorProvider,
 } from "@/provider-selection/provider-selection";
-import type { RecentModelSelection } from "@/create-agent-preferences/preferences";
 import { useProviderSettingsStore } from "@/stores/provider-settings-store";
 import { useCurrentOverlayLayer } from "@/lib/overlay-root";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import {
+  focusCameFromKeyboard,
+  focusedModelBrowserControlOwnsEnter,
+} from "@/components/model-browser-focus";
+import {
+  MODEL_BROWSER_CREATE_PROFILE_KEY,
+  MODEL_BROWSER_KEYBOARD_KEYS,
   groupProfilesByProviderModel,
-  resolveInitialActiveProviderId,
-  resolveModelBrowserAllView,
-  resolveRecentModelRows,
+  modelBrowserModelKey,
+  modelBrowserProfileKey,
+  modelBrowserProviderKey,
+  resolveActiveModelBrowserKey,
+  resolveInitialModelBrowserView,
+  resolveModelBrowserKeyCommand,
+  resolveModelBrowserProjection,
+  type ModelBrowserNavItem,
+  type ModelBrowserProfileSection,
+  type ModelBrowserProjection,
+  type ModelBrowserView,
 } from "@/components/model-browser-view";
 
-// RN Web dismisses the globally focused input even for a delayed programmatic scroll.
-// A model list behind a modal must not blur that modal's search or restored focus.
-const MODEL_LIST_KEYBOARD_DISMISS_MODE = isWeb ? "none" : "on-drag";
+const ROW_DATASET = { modelBrowserRow: "true" };
+const ACTIVE_ROW_DATASET = { modelBrowserRow: "true", active: "true" };
 
-const DESKTOP_VIEW_MIN_HEIGHT = 220;
-const DESKTOP_VIEW_MAX_HEIGHT = 400;
-const DESKTOP_VIEW_BASE_HEIGHT = 48;
-const DESKTOP_TAB_BAR_HEIGHT = 36;
-const DESKTOP_SECTION_HEADING_HEIGHT = 28;
-const DESKTOP_MODEL_ROW_HEIGHT = 36;
+const DESKTOP_PROVIDER_VIEW_MIN_HEIGHT = 220;
+const DESKTOP_PROVIDER_VIEW_MAX_HEIGHT = 400;
+const DESKTOP_PROVIDER_VIEW_BASE_HEIGHT = 80;
+const DESKTOP_MODEL_ROW_HEIGHT = 40;
 
 const ThemedAlertTriangle = withUnistyles(AlertTriangle);
 const ThemedCheck = withUnistyles(Check);
+const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedPencil = withUnistyles(Pencil);
 const ThemedPlus = withUnistyles(Plus);
@@ -171,6 +214,18 @@ const IndependentScrollGestureContext = createContext<ReturnType<typeof Gesture.
   null,
 );
 
+interface ModelBrowserNavContextValue {
+  activeKey: string | null;
+  onActivateKey: (key: string) => void;
+  activeItemRef?: RefObject<View | null>;
+  onActiveLayout?: () => void;
+}
+
+const ModelBrowserNavContext = createContext<ModelBrowserNavContextValue>({
+  activeKey: null,
+  onActivateKey: () => {},
+});
+
 const foregroundMutedMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
@@ -180,37 +235,43 @@ const foregroundExtraMutedMapping = (theme: Theme) => ({
 });
 
 interface ModelBrowserInput {
+  recentModels?: readonly RecentModelSelection[];
   providers: ProviderSelectorProvider[];
   selectedProvider: string;
   selectedModel: string;
   isLoading: boolean;
   autoFocusSearch?: boolean;
-  /** Pinned above the active provider's models. `null` hides the section. */
+  /** Pinned above the provider list on the root view. `null` hides the section. */
   profiles?: AgentProfilePicker | null;
-  /** Stored recent picks powering the Recently used section. */
-  recentModels?: readonly RecentModelSelection[];
   serverId?: string | null;
 }
 
 export interface ModelBrowserState {
+  recentModels?: readonly RecentModelSelection[];
+  selectProviderTab: (providerId: string) => void;
   serverId: string | null;
   providers: ProviderSelectorProvider[];
   selectedProvider: string;
   selectedModel: string;
   profiles: AgentProfilePicker | null;
-  /** The provider whose models the browse view lists; `null` when none exist. */
-  activeProviderId: string | null;
-  /** Recent picks resolved against the current catalogs, most recent first. */
-  recentModelRows: ProviderSelectionModelRow[];
+  view: ModelBrowserView;
   searchQuery: string;
   isSearchFocused: boolean;
   header: SheetHeader;
+  keyboard: SheetKeyboard;
   selectedModelLabel: string;
   triggerLabel: string;
   desktopFixedHeight: number | undefined;
-  selectProviderTab: (providerId: string) => void;
+  isProviderView: boolean;
+  explicitActiveKey: string | null;
+  preferredActiveKey: string | null;
+  setActiveKey: (key: string | null) => void;
+  focusSearchInput: () => void;
+  registerKeyboardHandler: (handler: ((event: KeyboardInputEvent) => boolean) | null) => void;
   prepareToOpen: () => void;
+  showAll: (fromProviderId?: string) => void;
   reset: () => void;
+  drillDown: (providerId: string, providerLabel?: string) => void;
 }
 
 interface ModelBrowserProps {
@@ -219,30 +280,36 @@ interface ModelBrowserProps {
   /** Applying a profile resolves the pick and dismisses, exactly like a model row. */
   onApplyProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   onRetryProvider?: (provider: AgentProvider) => void;
   isRetryingProvider?: boolean;
   scrolling?: "sheet" | "independent";
   /** Empty focused search shows all model rows instead of the browse root. */
   searchAllOnFocus?: boolean;
-  /** Replaces the whole browse view while the search is empty. */
+  /** Replaces provider rows only while the all-provider search is empty. */
   rootBrowseContent?: React.ReactNode;
   /** Hide the pinned Profiles section while still using rows for model matching. */
   showProfilesSection?: boolean;
 }
 
 interface ModelBrowserContentProps extends Omit<ModelBrowserProps, "state" | "scrolling"> {
+  recentModels?: readonly RecentModelSelection[];
   serverId: string | null;
-  activeProviderId: string | null;
-  recentModelRows: ProviderSelectionModelRow[];
+  view: ModelBrowserView;
   providers: ProviderSelectorProvider[];
   selectedProvider: string;
   selectedModel: string;
   searchQuery: string;
   isSearchFocused: boolean;
   profiles: AgentProfilePicker | null;
-  onSelectProviderTab: (providerId: string) => void;
+  explicitActiveKey: string | null;
+  preferredActiveKey: string | null;
+  onActivateKey: (key: string | null) => void;
+  onFocusSearchInput: () => void;
+  registerKeyboardHandler: (handler: ((event: KeyboardInputEvent) => boolean) | null) => void;
+  onShowAll: (fromProviderId?: string) => void;
+  onDrillDown: (providerId: string, providerLabel: string) => void;
   scrolling: "sheet" | "independent";
   searchAllOnFocus: boolean;
   rootBrowseContent?: React.ReactNode;
@@ -277,129 +344,194 @@ function iconButtonStyle({ hovered, pressed }: PressableStateCallbackType & { ho
   ];
 }
 
-function resolveDesktopFixedHeight({
-  providers,
-  activeProvider,
-  recentRowCount,
-  profileRowCount,
-}: {
-  providers: ProviderSelectorProvider[];
-  activeProvider: ProviderSelectorProvider | null;
-  recentRowCount: number;
-  profileRowCount: number;
-}): number {
-  const modelRowCount =
-    (activeProvider ? getProviderModelRows(activeProvider).length : 0) +
-    recentRowCount +
-    profileRowCount;
-  const chromeHeight =
-    DESKTOP_VIEW_BASE_HEIGHT +
-    (providers.length > 1 ? DESKTOP_TAB_BAR_HEIGHT : 0) +
-    (recentRowCount > 0 ? DESKTOP_SECTION_HEADING_HEIGHT : 0) +
-    (profileRowCount > 0 ? DESKTOP_SECTION_HEADING_HEIGHT : 0);
+function countModelsInView(view: ModelBrowserView, providers: ProviderSelectorProvider[]): number {
+  if (view.kind === "all") {
+    return getAllProviderModelRows(providers).length;
+  }
+  const provider = providers.find((entry) => entry.id === view.providerId);
+  return provider?.modelSelection.kind === "models" ? getProviderModelRows(provider).length : 0;
+}
+
+function resolveDesktopFixedHeight(
+  view: ModelBrowserView,
+  providers: ProviderSelectorProvider[],
+): number {
+  const modelCount = countModelsInView(view, providers);
   return Math.min(
-    Math.max(DESKTOP_VIEW_MIN_HEIGHT, chromeHeight + modelRowCount * DESKTOP_MODEL_ROW_HEIGHT),
-    DESKTOP_VIEW_MAX_HEIGHT,
+    Math.max(
+      DESKTOP_PROVIDER_VIEW_MIN_HEIGHT,
+      DESKTOP_PROVIDER_VIEW_BASE_HEIGHT + modelCount * DESKTOP_MODEL_ROW_HEIGHT,
+    ),
+    DESKTOP_PROVIDER_VIEW_MAX_HEIGHT,
   );
 }
 
 export function useModelBrowser({
+  recentModels,
   providers,
   selectedProvider,
   selectedModel,
   isLoading,
   autoFocusSearch = isWeb,
   profiles = null,
-  recentModels,
   serverId = null,
 }: ModelBrowserInput): ModelBrowserState {
   const { t } = useTranslation();
-  const [activeProviderId, setActiveProviderId] = useState<string | null>(null);
+  const [view, setView] = useState<ModelBrowserView>({ kind: "all" });
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [explicitActiveKey, setExplicitActiveKey] = useState<string | null>(null);
+  const [preferredActiveKey, setPreferredActiveKey] = useState<string | null>(null);
   const [searchResetKey, bumpSearchResetKey] = useReducer((key: number) => key + 1, 0);
+  const searchInputRef = useRef<EditingTextInputHandle | null>(null);
+  const keyboardHandlerRef = useRef<((event: KeyboardInputEvent) => boolean) | null>(null);
+  const hasProfiles = (profiles?.rows.length ?? 0) > 0;
 
-  const initialActiveProviderId = useMemo(
-    () => resolveInitialActiveProviderId({ providers, selectedProvider }),
-    [providers, selectedProvider],
-  );
+  const focusSearchInput = useCallback(() => {
+    if (!autoFocusSearch) return;
+    searchInputRef.current?.focus();
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+  }, [autoFocusSearch]);
 
-  const effectiveRecentModels = useMemo(() => {
-    const provider = selectedProvider.trim();
-    const modelId = selectedModel.trim();
-    const existing = recentModels ?? [];
-    if (!provider || !modelId) {
-      return existing;
-    }
-    if (existing.some((item) => item.provider === provider && item.modelId === modelId)) {
-      return existing;
-    }
-    return [{ provider, modelId }, ...existing];
-  }, [recentModels, selectedModel, selectedProvider]);
-
-  const recentModelRows = useMemo(
-    () => resolveRecentModelRows({ recentModels: effectiveRecentModels, providers }),
-    [effectiveRecentModels, providers],
-  );
-
-  const activeProvider = useMemo(
-    () => providers.find((entry) => entry.id === activeProviderId) ?? null,
-    [activeProviderId, providers],
+  const initialView = useMemo(
+    () =>
+      resolveInitialModelBrowserView({
+        providers,
+        selectedProvider,
+        selectedModel,
+        hasProfiles,
+      }),
+    [hasProfiles, providers, selectedModel, selectedProvider],
   );
 
   const prepareToOpen = useCallback(() => {
-    setActiveProviderId(initialActiveProviderId);
-  }, [initialActiveProviderId]);
+    setView(initialView);
+    setExplicitActiveKey(null);
+    setPreferredActiveKey(null);
+    focusSearchInput();
+  }, [focusSearchInput, initialView]);
 
   const reset = useCallback(() => {
     setSearchQuery("");
     setIsSearchFocused(false);
+    setExplicitActiveKey(null);
+    setPreferredActiveKey(null);
     bumpSearchResetKey();
   }, []);
 
-  const selectProviderTab = useCallback((providerId: string) => {
-    setActiveProviderId(providerId);
-  }, []);
+  const showAll = useCallback(
+    (fromProviderId?: string) => {
+      setView({ kind: "all" });
+      setSearchQuery("");
+      setIsSearchFocused(false);
+      setExplicitActiveKey(null);
+      setPreferredActiveKey(fromProviderId ? modelBrowserProviderKey(fromProviderId) : null);
+      bumpSearchResetKey();
+      focusSearchInput();
+    },
+    [focusSearchInput],
+  );
+
+  const drillDown = useCallback(
+    (providerId: string, providerLabel?: string) => {
+      setView({
+        kind: "provider",
+        providerId,
+        providerLabel:
+          providerLabel ??
+          providers.find((provider) => provider.id === providerId)?.label ??
+          providerId,
+      });
+      reset();
+      focusSearchInput();
+    },
+    [focusSearchInput, providers, reset],
+  );
 
   const handleSearchQueryChange = useCallback((value: string) => {
     setSearchQuery(value);
+    setExplicitActiveKey(null);
+    setPreferredActiveKey(null);
   }, []);
 
-  const header = useMemo<SheetHeader>(
+  const setActiveKey = useCallback((key: string | null) => {
+    setExplicitActiveKey(key);
+    setPreferredActiveKey(null);
+  }, []);
+
+  const registerKeyboardHandler = useCallback(
+    (handler: ((event: KeyboardInputEvent) => boolean) | null) => {
+      keyboardHandlerRef.current = handler;
+    },
+    [],
+  );
+
+  const keyboard = useMemo<SheetKeyboard>(
     () => ({
-      title: t("modelSelector.selectModel"),
-      actions: activeProvider ? (
+      keys: MODEL_BROWSER_KEYBOARD_KEYS,
+      onKeyDown: (event) => keyboardHandlerRef.current?.(event) ?? false,
+    }),
+    [],
+  );
+
+  const singleProviderView = providers.length === 1;
+  const header = useMemo<SheetHeader>(() => {
+    if (view.kind === "all") {
+      return {
+        title: t("modelSelector.title"),
+        search: {
+          onChange: handleSearchQueryChange,
+          onFocus: () => setIsSearchFocused(true),
+          onBlur: () => setIsSearchFocused(false),
+          resetKey: `all:${searchResetKey}`,
+          placeholder: t("modelSelector.searchAllPlaceholder"),
+          autoFocus: autoFocusSearch,
+          inputRef: searchInputRef,
+          testID: "model-search-all-input",
+        },
+      };
+    }
+    return {
+      title: view.providerLabel,
+      leading: (
+        <ModelProviderGlyph
+          provider={view.providerId}
+          serverId={serverId}
+          size={ICON_SIZE.md}
+          tone="foreground"
+        />
+      ),
+      back: singleProviderView ? undefined : { onPress: () => showAll(view.providerId) },
+      actions: (
         <ProviderSettingsAction
           serverId={serverId}
-          provider={activeProvider.id}
-          label={t("modelSelector.openProviderSettings", {
-            provider: activeProvider.label,
-          })}
+          provider={view.providerId}
+          label={t("modelSelector.openProviderSettings", { provider: view.providerLabel })}
         />
-      ) : undefined,
+      ),
       search: {
         onChange: handleSearchQueryChange,
         onFocus: () => setIsSearchFocused(true),
         onBlur: () => setIsSearchFocused(false),
-        resetKey: `browse:${searchResetKey}`,
-        placeholder:
-          providers.length > 1
-            ? t("modelSelector.searchAllPlaceholder")
-            : t("modelSelector.searchPlaceholder"),
+        resetKey: `${view.providerId}:${searchResetKey}`,
+        placeholder: t("modelSelector.searchPlaceholder"),
         autoFocus: autoFocusSearch,
-        testID: providers.length > 1 ? "model-search-all-input" : "model-search-input",
+        inputRef: searchInputRef,
+        testID: "model-search-input",
       },
-    }),
-    [
-      activeProvider,
-      autoFocusSearch,
-      handleSearchQueryChange,
-      providers.length,
-      searchResetKey,
-      serverId,
-      t,
-    ],
-  );
+    };
+  }, [
+    autoFocusSearch,
+    handleSearchQueryChange,
+    searchResetKey,
+    serverId,
+    singleProviderView,
+    showAll,
+    t,
+    view,
+  ]);
 
   const selectedModelLabel = useMemo(
     () =>
@@ -419,36 +551,37 @@ export function useModelBrowser({
     return isPlaceholder ? selectedModelLabel : buildSelectedTriggerLabel(selectedModelLabel);
   }, [selectedModelLabel, t]);
 
-  const profileRowCount = profiles?.rows.length ?? 0;
-
   const desktopFixedHeight = useMemo(
-    () =>
-      resolveDesktopFixedHeight({
-        providers,
-        activeProvider,
-        recentRowCount: recentModelRows.length,
-        profileRowCount,
-      }),
-    [activeProvider, profileRowCount, providers, recentModelRows.length],
+    () => resolveDesktopFixedHeight(view, providers),
+    [providers, view],
   );
 
   return {
+    recentModels,
+    selectProviderTab: drillDown,
     serverId,
     providers,
     selectedProvider,
     selectedModel,
     profiles,
-    activeProviderId,
-    recentModelRows,
+    view,
     searchQuery,
     isSearchFocused,
     header,
+    keyboard,
     selectedModelLabel,
     triggerLabel,
     desktopFixedHeight,
-    selectProviderTab,
+    isProviderView: view.kind === "provider",
+    explicitActiveKey,
+    preferredActiveKey,
+    setActiveKey,
+    focusSearchInput,
+    registerKeyboardHandler,
     prepareToOpen,
+    showAll,
     reset,
+    drillDown,
   };
 }
 
@@ -462,10 +595,15 @@ interface ModelBrowserPressableProps {
     | StyleProp<ViewStyle>
     | ((state: PressableStateCallbackType & { hovered?: boolean }) => StyleProp<ViewStyle>);
   onPress: () => void;
+  onFocus?: () => void;
   hitSlop?: number;
   accessibilityLabel?: string;
   /** Only rows that can express selection pass this; the rest stay unannotated. */
   accessibilitySelected?: boolean;
+  navRow?: boolean;
+  active?: boolean;
+  rowRef?: RefObject<View | null>;
+  onLayout?: () => void;
   testID?: string;
 }
 
@@ -473,9 +611,14 @@ function ModelBrowserPressable({
   children,
   style,
   onPress,
+  onFocus,
   hitSlop,
   accessibilityLabel,
   accessibilitySelected,
+  navRow = false,
+  active = false,
+  rowRef,
+  onLayout,
   testID,
 }: ModelBrowserPressableProps) {
   const independentScrollGesture = useContext(IndependentScrollGestureContext);
@@ -506,6 +649,12 @@ function ModelBrowserPressable({
     },
     [onPress],
   );
+  const handleFocus = useCallback(
+    (event: FocusEvent) => {
+      if (onFocus && focusCameFromKeyboard(event.target)) onFocus();
+    },
+    [onFocus],
+  );
   const handleAccessibilityAction = useCallback(
     (event: AccessibilityActionEvent) => {
       if (event.nativeEvent.actionName === "activate") onPress();
@@ -516,17 +665,25 @@ function ModelBrowserPressable({
     () => (accessibilitySelected === undefined ? undefined : { selected: accessibilitySelected }),
     [accessibilitySelected],
   );
+  let dataSet: typeof ROW_DATASET | typeof ACTIVE_ROW_DATASET | undefined;
+  if (navRow) {
+    dataSet = active ? ACTIVE_ROW_DATASET : ROW_DATASET;
+  }
 
   if (!independentScrollGesture) {
     return (
       <Pressable
+        ref={rowRef}
+        onLayout={onLayout}
         onPress={handlePress}
+        onFocus={handleFocus}
         hitSlop={hitSlop}
         style={style}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
         accessibilityState={accessibilityState}
         aria-selected={accessibilitySelected}
+        dataSet={dataSet}
         testID={testID}
       >
         {children}
@@ -540,6 +697,8 @@ function ModelBrowserPressable({
   return (
     <GestureDetector gesture={tapGesture}>
       <View
+        ref={rowRef}
+        onLayout={onLayout}
         accessible
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
@@ -548,6 +707,7 @@ function ModelBrowserPressable({
         accessibilityActions={[{ name: "activate" }]}
         onAccessibilityAction={handleAccessibilityAction}
         style={resolvedStyle}
+        dataSet={dataSet}
         testID={testID}
       >
         {resolvedChildren}
@@ -556,7 +716,7 @@ function ModelBrowserPressable({
   );
 }
 
-type ModelBrowserRowTone = "default" | "elevated";
+type ModelBrowserRowTone = "default" | "elevated" | "drillDown";
 
 function ModelBrowserRow({
   label,
@@ -564,10 +724,15 @@ function ModelBrowserRow({
   leadingSlot,
   trailingSlot,
   selected = false,
+  active = false,
   selectionIndicator = false,
   tone = "default",
   labelMuted = false,
+  spacing = "model",
   onPress,
+  onFocus,
+  activeItemRef,
+  onActiveLayout,
   testID,
 }: {
   label: string;
@@ -575,22 +740,27 @@ function ModelBrowserRow({
   leadingSlot: React.ReactNode;
   trailingSlot?: React.ReactNode;
   selected?: boolean;
+  active?: boolean;
   selectionIndicator?: boolean;
   tone?: ModelBrowserRowTone;
   /** For rows that offer an action rather than name a thing you can pick. */
   labelMuted?: boolean;
+  spacing?: "model" | "provider";
   onPress: () => void;
+  onFocus?: () => void;
+  activeItemRef?: RefObject<View | null>;
+  onActiveLayout?: () => void;
   testID?: string;
 }) {
   const pressableStyle = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.browserRow,
-      styles.browserModelRow,
-      Boolean(hovered) &&
+      spacing === "model" && styles.browserModelRow,
+      (Boolean(hovered) || active) &&
         (tone === "elevated" ? styles.browserRowHoveredElevated : styles.browserRowHovered),
       pressed && (tone === "default" ? styles.browserRowPressed : styles.browserRowPressedElevated),
     ],
-    [tone],
+    [active, spacing, tone],
   );
   const contentStyle = useMemo(
     () => [styles.browserRowText, description && styles.browserRowTextInline],
@@ -601,10 +771,15 @@ function ModelBrowserRow({
   return (
     <ModelBrowserPressable
       onPress={onPress}
+      onFocus={onFocus}
       style={pressableStyle}
       // A profile row is an action, not a selection, so it carries no selection
       // state at all — only rows that draw the checkmark claim one.
       accessibilitySelected={selectionIndicator ? selected : undefined}
+      navRow
+      active={active}
+      rowRef={active ? activeItemRef : undefined}
+      onLayout={active ? onActiveLayout : undefined}
       testID={testID}
     >
       <View style={styles.browserRowContent}>
@@ -679,25 +854,26 @@ function ModelRow({
   row,
   serverId,
   isSelected,
+  isActive = false,
   showProviderLabel = false,
   onPress,
+  onFocus,
   profiledRows,
   onCreateProfile,
   onEditProfile,
   onEditProfiles,
-  idPrefix = "model",
 }: {
   row: ProviderSelectionModelRow;
   serverId: string | null;
   isSelected: boolean;
+  isActive?: boolean;
   showProviderLabel?: boolean;
   onPress: () => void;
+  onFocus?: () => void;
   profiledRows: AgentProfilePickerRowModel[];
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
-  /** Recent rows use `recent-model` so `model-row-*` selectors stay unambiguous. */
-  idPrefix?: string;
 }) {
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
@@ -741,7 +917,7 @@ function ModelRow({
           hovered={isHovered}
           onPress={handleCreateProfile}
           label={t("modelSelector.createProfileFromModel")}
-          testID={`${idPrefix}-create-profile-${row.provider}-${row.modelId}`}
+          testID={`model-create-profile-${row.provider}-${row.modelId}`}
         >
           <ThemedPlus size={ICON_SIZE.xs} uniProps={foregroundMutedMapping} />
         </ModelRowProfileAction>
@@ -756,9 +932,15 @@ function ModelRow({
           hovered={isHovered}
           onPress={handleEditProfile}
           label={t("modelSelector.editProfileLabel", { name: primary.name })}
-          testID={`${idPrefix}-edit-profile-${row.provider}-${row.modelId}`}
+          testID={`model-edit-profile-${row.provider}-${row.modelId}`}
         >
-          <AgentProfileGlyph icon={primary.icon} color={primary.color} size={ICON_SIZE.xs} />
+          <AgentProfileGlyph
+            icon={primary.icon}
+            color={primary.color}
+            provider={primary.provider}
+            serverId={serverId}
+            size={ICON_SIZE.xs}
+          />
         </ModelRowProfileAction>
       );
     }
@@ -770,16 +952,21 @@ function ModelRow({
         hovered={isHovered}
         onPress={handleEditProfiles}
         label={t("modelSelector.editProfilesCount", { count: profiledRows.length })}
-        testID={`${idPrefix}-edit-profiles-${row.provider}-${row.modelId}`}
+        testID={`model-edit-profiles-${row.provider}-${row.modelId}`}
       >
-        <AgentProfileGlyph icon={primary.icon} color={primary.color} size={ICON_SIZE.xs} />
+        <AgentProfileGlyph
+          icon={primary.icon}
+          color={primary.color}
+          provider={primary.provider}
+          serverId={serverId}
+          size={ICON_SIZE.xs}
+        />
       </ModelRowProfileAction>
     );
   }, [
     handleCreateProfile,
     handleEditProfile,
     handleEditProfiles,
-    idPrefix,
     isHovered,
     onCreateProfile,
     onEditProfile,
@@ -788,16 +975,17 @@ function ModelRow({
     profiledRows,
     row.modelId,
     row.provider,
+    serverId,
     t,
   ]);
 
   const pressableStyle = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.browserRow,
-      Boolean(hovered) && styles.browserRowHovered,
+      (Boolean(hovered) || isActive) && styles.browserRowHovered,
       pressed && styles.browserRowPressed,
     ],
-    [],
+    [isActive],
   );
 
   return (
@@ -808,9 +996,12 @@ function ModelRow({
     >
       <ModelBrowserPressable
         onPress={onPress}
+        onFocus={onFocus}
         style={pressableStyle}
         accessibilitySelected={isSelected}
-        testID={`${idPrefix}-row-${row.provider}-${row.modelId}`}
+        navRow
+        active={isActive}
+        testID={`model-row-${row.provider}-${row.modelId}`}
       >
         <View style={styles.browserRowContent}>
           <View style={styles.browserRowLeading}>{leadingSlot}</View>
@@ -855,7 +1046,6 @@ function SelectableModelRow({
   onCreateProfile,
   onEditProfile,
   onEditProfiles,
-  idPrefix,
 }: {
   row: ProviderSelectionModelRow;
   serverId: string | null;
@@ -863,48 +1053,71 @@ function SelectableModelRow({
   showProviderLabel?: boolean;
   onSelect: (provider: string, modelId: string) => void;
   profiledRows: AgentProfilePickerRowModel[];
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
-  idPrefix?: string;
 }) {
+  const { activeKey, onActivateKey } = useContext(ModelBrowserNavContext);
+  const rowKey = modelBrowserModelKey(row.favoriteKey);
   const handlePress = useCallback(() => {
     onSelect(row.provider, row.modelId);
   }, [onSelect, row.modelId, row.provider]);
+  const handleFocus = useCallback(() => {
+    onActivateKey(rowKey);
+  }, [onActivateKey, rowKey]);
   return (
     <ModelRow
       row={row}
       serverId={serverId}
       isSelected={isSelected}
+      isActive={activeKey === rowKey}
       showProviderLabel={showProviderLabel}
       onPress={handlePress}
+      onFocus={handleFocus}
       profiledRows={profiledRows}
       onCreateProfile={onCreateProfile}
       onEditProfile={onEditProfile}
       onEditProfiles={onEditProfiles}
-      idPrefix={idPrefix}
     />
   );
 }
 
 function AgentProfilePickerRowView({
   row,
+  serverId,
   onApply,
 }: {
   row: AgentProfilePickerRowModel;
+  serverId: string | null;
   onApply: (profileId: string) => void;
 }) {
+  const { activeKey, onActivateKey, activeItemRef, onActiveLayout } =
+    useContext(ModelBrowserNavContext);
+  const rowKey = modelBrowserProfileKey(row.id);
   const handlePress = useCallback(() => onApply(row.id), [onApply, row.id]);
+  const handleFocus = useCallback(() => onActivateKey(rowKey), [onActivateKey, rowKey]);
   const leadingSlot = useMemo(
-    () => <AgentProfileGlyph icon={row.icon} color={row.color} size={ICON_SIZE.sm} />,
-    [row.color, row.icon],
+    () => (
+      <AgentProfileGlyph
+        icon={row.icon}
+        color={row.color}
+        provider={row.provider}
+        serverId={serverId}
+        size={ICON_SIZE.sm}
+      />
+    ),
+    [row.color, row.icon, row.provider, serverId],
   );
   return (
     <ModelBrowserRow
       label={row.name}
       description={row.summary}
       tone="elevated"
+      active={activeKey === rowKey}
+      activeItemRef={activeItemRef}
+      onActiveLayout={onActiveLayout}
       onPress={handlePress}
+      onFocus={handleFocus}
       leadingSlot={leadingSlot}
       testID={`model-profile-row-${row.id}`}
     />
@@ -912,16 +1125,18 @@ function AgentProfilePickerRowView({
 }
 
 /**
- * Pinned above the active provider's models. Rows are actions, not selections:
- * applying a profile writes its values into the composer and nothing stays
- * bound to it, so there is no checkmark and no active row to show.
+ * Pinned above the provider list. Rows are actions, not selections: applying a
+ * profile writes its values into the composer and nothing stays bound to it, so
+ * there is no checkmark and no active row to show.
  */
 function AgentProfilesPickerSection({
   rows,
+  serverId,
   onApplyProfile,
   onEditProfiles,
 }: {
   rows: AgentProfilePickerRowModel[];
+  serverId: string | null;
   onApplyProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
 }) {
@@ -941,7 +1156,12 @@ function AgentProfilesPickerSection({
         ) : null}
       </View>
       {rows.map((row) => (
-        <AgentProfilePickerRowView key={row.id} row={row} onApply={handleApply} />
+        <AgentProfilePickerRowView
+          key={row.id}
+          row={row}
+          serverId={serverId}
+          onApply={handleApply}
+        />
       ))}
     </View>
   );
@@ -949,6 +1169,12 @@ function AgentProfilesPickerSection({
 
 function CreateAgentProfileRow({ onPress }: { onPress: () => void }) {
   const { t } = useTranslation();
+  const { activeKey, onActivateKey, activeItemRef, onActiveLayout } =
+    useContext(ModelBrowserNavContext);
+  const handleFocus = useCallback(
+    () => onActivateKey(MODEL_BROWSER_CREATE_PROFILE_KEY),
+    [onActivateKey],
+  );
   const leadingSlot = useMemo(
     () => (
       <View testID="model-profiles-create-icon">
@@ -961,130 +1187,185 @@ function CreateAgentProfileRow({ onPress }: { onPress: () => void }) {
     <ModelBrowserRow
       label={t("modelSelector.createProfile")}
       labelMuted
+      active={activeKey === MODEL_BROWSER_CREATE_PROFILE_KEY}
+      activeItemRef={activeItemRef}
+      onActiveLayout={onActiveLayout}
       leadingSlot={leadingSlot}
       onPress={onPress}
+      onFocus={handleFocus}
       testID="model-profiles-empty"
     />
   );
 }
 
-function AgentProfilesPickerContent({
+/**
+ * Profiles that match a search, above the matching models. The models get their
+ * own heading so they don't read as part of the profiles section.
+ */
+function ProfileSearchResultsHeader({
   rows,
+  serverId,
+  hasModelRows,
   onApplyProfile,
   onEditProfiles,
 }: {
   rows: AgentProfilePickerRowModel[];
+  serverId: string | null;
+  hasModelRows: boolean;
   onApplyProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
 }) {
-  if (rows.length === 0) {
+  const { t } = useTranslation();
+  return (
+    <View>
+      <AgentProfilesPickerSection
+        rows={rows}
+        serverId={serverId}
+        onApplyProfile={onApplyProfile}
+        onEditProfiles={onEditProfiles}
+      />
+      {hasModelRows ? (
+        <View style={styles.sectionHeading}>
+          <Text style={styles.sectionHeadingText}>{t("modelSelector.models")}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function ModelBrowserProfileSectionView({
+  section,
+  serverId,
+  onApplyProfile,
+  onEditProfiles,
+}: {
+  section: ModelBrowserProfileSection<AgentProfilePickerRowModel>;
+  serverId: string | null;
+  onApplyProfile?: (profileId: string) => void;
+  onEditProfiles?: () => void;
+}) {
+  if (section.kind === "none") return null;
+  if (section.kind === "createProfile") {
     return onEditProfiles ? <CreateAgentProfileRow onPress={onEditProfiles} /> : null;
+  }
+  if (section.kind === "searchProfiles") {
+    return (
+      <ProfileSearchResultsHeader
+        rows={section.rows}
+        serverId={serverId}
+        hasModelRows={section.showModelsHeading}
+        onApplyProfile={onApplyProfile}
+        onEditProfiles={onEditProfiles}
+      />
+    );
   }
   return (
     <AgentProfilesPickerSection
-      rows={rows}
+      rows={section.rows}
+      serverId={serverId}
       onApplyProfile={onApplyProfile}
       onEditProfiles={onEditProfiles}
     />
   );
 }
 
-function ProviderTab({
+function GroupProviderButton({
   provider,
   serverId,
-  isActive,
-  onPress,
+  onDrillDown,
 }: {
   provider: ProviderSelectorProvider;
   serverId: string | null;
-  isActive: boolean;
-  onPress: (providerId: string) => void;
+  onDrillDown: (providerId: string, providerLabel: string) => void;
 }) {
-  const handlePress = useCallback(() => onPress(provider.id), [onPress, provider.id]);
-  const pressableStyle = useCallback(
-    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
-      styles.providerTab,
-      isActive && styles.providerTabActive,
-      !isActive && Boolean(hovered) && styles.providerTabHovered,
-      !isActive && pressed && styles.providerTabPressed,
-    ],
-    [isActive],
-  );
+  const { t } = useTranslation();
+  const { activeKey, onActivateKey, activeItemRef, onActiveLayout } =
+    useContext(ModelBrowserNavContext);
+  const rowKey = modelBrowserProviderKey(provider.id);
   const selection = provider.modelSelection;
-  const stateSlot = useMemo(() => {
+  const handlePress = useCallback(() => {
+    onDrillDown(provider.id, provider.label);
+  }, [onDrillDown, provider.id, provider.label]);
+  const handleFocus = useCallback(() => {
+    onActivateKey(rowKey);
+  }, [onActivateKey, rowKey]);
+
+  const stateNode = useMemo(() => {
+    if (selection.kind === "models") {
+      const count = selection.rows.length;
+      return (
+        <Text style={styles.drillDownCount}>
+          {t(count === 1 ? "modelSelector.modelCount" : "modelSelector.modelCountPlural", {
+            count,
+          })}
+        </Text>
+      );
+    }
     if (selection.kind === "loading") {
       return (
-        <View style={styles.providerTabSpinner}>
-          <ThemedLoadingSpinner size={ICON_SIZE.xs} uniProps={foregroundMutedMapping} />
+        <View style={styles.rowStateInline}>
+          <View style={styles.rowSpinner}>
+            <ThemedLoadingSpinner size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
+          </View>
+          <Text style={styles.drillDownCount}>{t("modelSelector.loadingShort")}</Text>
         </View>
       );
     }
-    if (selection.kind === "error") {
-      return <ThemedAlertTriangle size={ICON_SIZE.xs} uniProps={foregroundMutedMapping} />;
-    }
-    return null;
-  }, [selection.kind]);
+    return (
+      <View style={styles.rowStateInline}>
+        <ThemedAlertTriangle size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
+        <Text style={styles.drillDownCount}>{t("modelSelector.error")}</Text>
+      </View>
+    );
+  }, [selection, t]);
+  const leadingSlot = useMemo(
+    () => <ModelProviderGlyph provider={provider.id} serverId={serverId} size={ICON_SIZE.sm} />,
+    [provider.id, serverId],
+  );
+  const trailingSlot = useMemo(
+    () => (
+      <View style={styles.drillDownTrailing}>
+        {stateNode}
+        <ThemedChevronRight size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
+      </View>
+    ),
+    [stateNode],
+  );
 
   return (
-    <ModelBrowserPressable
+    <ModelBrowserRow
+      label={provider.label}
+      leadingSlot={leadingSlot}
+      trailingSlot={trailingSlot}
+      tone="drillDown"
+      spacing="provider"
+      active={activeKey === rowKey}
+      activeItemRef={activeItemRef}
+      onActiveLayout={onActiveLayout}
       onPress={handlePress}
-      style={pressableStyle}
-      accessibilitySelected={isActive}
-      testID={`model-tab-${provider.id}`}
-    >
-      <View style={styles.providerTabContent}>
-        <ModelProviderGlyph
-          provider={provider.id}
-          serverId={serverId}
-          size={ICON_SIZE.sm}
-          tone={isActive ? "foreground" : "muted"}
-        />
-        <Text
-          numberOfLines={1}
-          style={isActive ? styles.providerTabLabelActive : styles.providerTabLabel}
-        >
-          {provider.label}
-        </Text>
-        {stateSlot}
-      </View>
-    </ModelBrowserPressable>
+      onFocus={handleFocus}
+      testID={`model-provider-${provider.id}`}
+    />
   );
 }
 
-/**
- * One pill per provider, horizontally scrollable so large catalogs stay
- * reachable on narrow sheets. Tab state mirrors catalog health: loading and
- * error markers ride beside the label instead of hiding the tab.
- */
-function ProviderTabBar({
+function GroupedProviderRows({
   providers,
   serverId,
-  activeProviderId,
-  onSelectProvider,
+  onDrillDown,
 }: {
   providers: ProviderSelectorProvider[];
   serverId: string | null;
-  activeProviderId: string | null;
-  onSelectProvider: (providerId: string) => void;
+  onDrillDown: (providerId: string, providerLabel: string) => void;
 }) {
   return (
-    <View style={styles.providerTabBar}>
-      <SheetScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.providerTabBarContent}
-      >
-        {providers.map((provider) => (
-          <ProviderTab
-            key={provider.id}
-            provider={provider}
-            serverId={serverId}
-            isActive={provider.id === activeProviderId}
-            onPress={onSelectProvider}
-          />
-        ))}
-      </SheetScrollView>
+    <View>
+      {providers.map((provider, index) => (
+        <View key={provider.id}>
+          {index > 0 ? <View style={styles.separator} /> : null}
+          <GroupProviderButton provider={provider} serverId={serverId} onDrillDown={onDrillDown} />
+        </View>
+      ))}
     </View>
   );
 }
@@ -1112,22 +1393,64 @@ function IndependentScrollBoundary({ children }: { children: React.ReactElement 
   );
 }
 
+function resolveModelListRevealTarget({
+  shouldRevealActive,
+  hasActiveHeaderItem,
+  activeModelIndex,
+}: {
+  shouldRevealActive: boolean;
+  hasActiveHeaderItem: boolean;
+  activeModelIndex: number;
+}): number | "top" | null {
+  if (!shouldRevealActive) return null;
+  if (hasActiveHeaderItem) return "top";
+  return activeModelIndex >= 0 ? activeModelIndex : null;
+}
+
 function IndependentModelList({
   rows,
   renderItem,
   header,
+  activeKey,
+  activeModelIndex,
+  hasActiveHeaderItem,
+  shouldRevealActive,
 }: {
   rows: ProviderSelectionModelRow[];
   renderItem: ({ item }: { item: ProviderSelectionModelRow }) => React.ReactElement;
   header?: React.ReactElement;
+  activeKey: string | null;
+  activeModelIndex: number;
+  hasActiveHeaderItem: boolean;
+  shouldRevealActive: boolean;
 }) {
+  const listRef = useRef<FlatList<ProviderSelectionModelRow>>(null);
+  // Only scroll-reveal after explicit keyboard navigation so initial open rests at the top
+  // and keeps the pinned Profiles header and its actions unclipped.
+  const reveal = useRevealActiveFlatListRow({
+    listRef,
+    itemCount: rows.length,
+    activeIndex: resolveModelListRevealTarget({
+      shouldRevealActive,
+      hasActiveHeaderItem,
+      activeModelIndex,
+    }),
+    hasHeader: Boolean(header),
+    listKey: rows,
+  });
+
   return (
     <IndependentScrollBoundary>
       <FlatList
+        ref={listRef}
         data={rows}
+        extraData={activeKey}
         renderItem={renderItem}
         ListHeaderComponent={header}
         keyExtractor={getModelRowKey}
+        onScrollToIndexFailed={reveal.onScrollToIndexFailed}
+        onViewableItemsChanged={reveal.onViewableItemsChanged}
+        viewabilityConfig={reveal.viewabilityConfig}
         style={styles.virtualizedModelList}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={MODEL_LIST_KEYBOARD_DISMISS_MODE}
@@ -1144,15 +1467,29 @@ function getModelRowKey(row: ProviderSelectionModelRow): string {
   return row.favoriteKey;
 }
 
-function IndependentProviderList({ children }: { children: React.ReactNode }) {
+function IndependentProviderList({
+  scrollRef,
+  onLayout,
+  onScroll,
+  children,
+}: {
+  scrollRef?: RefObject<ScrollView | null>;
+  onLayout?: (event: LayoutChangeEvent) => void;
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  children: React.ReactNode;
+}) {
   return (
     <IndependentScrollBoundary>
       <ScrollView
+        ref={scrollRef}
         style={styles.virtualizedModelList}
         contentContainerStyle={[
           styles.virtualizedModelListContent,
           styles.virtualizedProviderListContent,
         ]}
+        onLayout={onLayout}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={MODEL_LIST_KEYBOARD_DISMISS_MODE}
         showsVerticalScrollIndicator={false}
@@ -1170,6 +1507,9 @@ function ModelRowList({
   serverId,
   selectedProvider,
   selectedModel,
+  activeModelIndex,
+  hasActiveHeaderItem,
+  shouldRevealActive,
   onSelect,
   showProviderLabel = false,
   header,
@@ -1183,16 +1523,20 @@ function ModelRowList({
   serverId: string | null;
   selectedProvider: string;
   selectedModel: string;
+  activeModelIndex: number;
+  hasActiveHeaderItem: boolean;
+  shouldRevealActive: boolean;
   onSelect: (provider: string, modelId: string) => void;
   showProviderLabel?: boolean;
   header?: React.ReactElement;
   scrolling: "sheet" | "independent";
   profiledLookup: Map<string, AgentProfilePickerRowModel[]>;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
 }) {
   const isCompact = useIsCompactFormFactor();
+  const { activeKey } = useContext(ModelBrowserNavContext);
   const renderItem = useCallback(
     ({ item }: { item: ProviderSelectionModelRow }) => (
       <SelectableModelRow
@@ -1222,13 +1566,24 @@ function ModelRowList({
   const keyExtractor = useCallback((row: ProviderSelectionModelRow) => row.favoriteKey, []);
 
   if (scrolling === "independent") {
-    return <IndependentModelList rows={rows} renderItem={renderItem} header={header} />;
+    return (
+      <IndependentModelList
+        rows={rows}
+        renderItem={renderItem}
+        header={header}
+        activeKey={activeKey}
+        activeModelIndex={activeModelIndex}
+        hasActiveHeaderItem={hasActiveHeaderItem}
+        shouldRevealActive={shouldRevealActive}
+      />
+    );
   }
 
   if (isCompact && isNative) {
     return (
       <SheetFlatList
         data={rows}
+        extraData={activeKey}
         renderItem={renderItem}
         ListHeaderComponent={header}
         keyExtractor={keyExtractor}
@@ -1288,263 +1643,238 @@ function ModelSearchEmptyState() {
   );
 }
 
-/**
- * The recent-picks section pinned between the tab bar and the model list. Rows
- * select exactly like catalog rows — picking a different provider's recent is
- * the fast path the redesign exists for.
- */
-function RecentModelsSection({
-  rows,
+// React Native Web blurs the focused input on every scroll in "on-drag" mode, including wheel
+// scrolls and the scroll that reveals an arrowed-to row. That moves focus out of search, so
+// typing stops and Enter lands on the header's Back button. Only a native keyboard needs it.
+const MODEL_LIST_KEYBOARD_DISMISS_MODE = isNative ? "on-drag" : "none";
+
+interface ModelBrowserKeyboardBinding {
+  view: ModelBrowserView;
+  navItems: readonly ModelBrowserNavItem[];
+  activeKey: string | null;
+  searchQuery: string;
+  canGoBack: boolean;
+  onActivateKey: (key: string | null) => void;
+  onFocusSearchInput: () => void;
+  onDrillDown: (providerId: string, providerLabel: string) => void;
+  onShowAll: (fromProviderId?: string) => void;
+  onSelect: (provider: string, modelId: string) => void;
+  onApplyProfile?: (profileId: string) => void;
+  onEditProfiles?: () => void;
+}
+
+function dispatchModelBrowserKeyEvent(
+  event: KeyboardInputEvent,
+  current: ModelBrowserKeyboardBinding,
+): boolean {
+  const focusedOwnsEnter = focusedModelBrowserControlOwnsEnter();
+  const command = resolveModelBrowserKeyCommand({
+    event,
+    view: current.view,
+    items: current.navItems,
+    activeKey: current.activeKey,
+    searchQuery: current.searchQuery,
+    canGoBack: current.canGoBack,
+    focusedControlOwnsEnter: focusedOwnsEnter,
+  });
+  if (!command) return false;
+  if (command.kind === "move") {
+    // Moving through rows with arrows reclaims Enter from a secondary button such as Back.
+    if (focusedOwnsEnter) current.onFocusSearchInput();
+    current.onActivateKey(command.nextKey);
+    return true;
+  }
+  if (command.kind === "drillDown") {
+    current.onDrillDown(command.providerId, command.providerLabel);
+    return true;
+  }
+  if (command.kind === "back") {
+    current.onShowAll(command.providerId);
+    return true;
+  }
+  const { item } = command;
+  if (item.kind === "profile") {
+    if (!current.onApplyProfile) return false;
+    current.onApplyProfile(item.profileId);
+    return true;
+  }
+  if (item.kind === "createProfile") {
+    if (!current.onEditProfiles) return false;
+    current.onEditProfiles();
+    return true;
+  }
+  if (item.kind === "provider") {
+    current.onDrillDown(item.providerId, item.providerLabel);
+    return true;
+  }
+  current.onSelect(item.provider, item.modelId);
+  return true;
+}
+
+function useModelBrowserKeyboard(
+  registerKeyboardHandler: (handler: ((event: KeyboardInputEvent) => boolean) | null) => void,
+  binding: ModelBrowserKeyboardBinding,
+) {
+  const bindingRef = useRef(binding);
+  bindingRef.current = binding;
+
+  useEffect(() => {
+    registerKeyboardHandler((event) => dispatchModelBrowserKeyEvent(event, bindingRef.current));
+    return () => registerKeyboardHandler(null);
+  }, [registerKeyboardHandler]);
+}
+
+function ModelBrowserBrowseView({
   serverId,
   selectedProvider,
   selectedModel,
   onSelect,
-  profiledLookup,
-  onCreateProfile,
-  onEditProfile,
+  projection,
+  activeNavIndex,
+  listKey,
+  rootBrowseContent,
+  scrolling,
+  onApplyProfile,
   onEditProfiles,
+  onDrillDown,
 }: {
-  rows: ProviderSelectionModelRow[];
   serverId: string | null;
+  projection: Extract<ModelBrowserProjection<AgentProfilePickerRowModel>, { kind: "browse" }>;
   selectedProvider: string;
   selectedModel: string;
   onSelect: (provider: string, modelId: string) => void;
-  profiledLookup: Map<string, AgentProfilePickerRowModel[]>;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
-  onEditProfile?: (profileId: string) => void;
+  activeNavIndex: number;
+  listKey: string;
+  rootBrowseContent?: React.ReactNode;
+  scrolling: "sheet" | "independent";
+  onApplyProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
+  onDrillDown: (providerId: string, providerLabel: string) => void;
 }) {
   const { t } = useTranslation();
-  if (rows.length === 0) {
-    return null;
-  }
-  return (
-    <View>
-      <View style={styles.sectionHeading}>
-        <Text style={styles.sectionHeadingText}>{t("modelSelector.recentlyUsed")}</Text>
-      </View>
-      {rows.map((row) => (
-        <SelectableModelRow
-          key={row.favoriteKey}
-          row={row}
-          serverId={serverId}
-          isSelected={row.provider === selectedProvider && row.modelId === selectedModel}
-          showProviderLabel
-          onSelect={onSelect}
-          profiledRows={profiledLookup.get(`${row.provider}:${row.modelId}`) ?? []}
-          onCreateProfile={onCreateProfile}
-          onEditProfile={onEditProfile}
-          onEditProfiles={onEditProfiles}
-          idPrefix="recent-model"
-        />
-      ))}
-      <View style={styles.recentSectionDivider} />
-    </View>
+  const nav = useContext(ModelBrowserNavContext);
+  const browseScrollRef = useRef<ScrollView>(null);
+  const browseReveal = useRevealActiveItem({
+    activeIndex: activeNavIndex,
+    listKey,
+    scrollRef: browseScrollRef,
+  });
+  const browseNav = useMemo<ModelBrowserNavContextValue>(
+    () => ({
+      activeKey: nav.activeKey,
+      onActivateKey: nav.onActivateKey,
+      activeItemRef: browseReveal.activeItemRef,
+      onActiveLayout: browseReveal.onItemLayout,
+    }),
+    [browseReveal.activeItemRef, browseReveal.onItemLayout, nav.activeKey, nav.onActivateKey],
   );
-}
 
-function EmptyProviderScroll({
-  scrolling,
-  children,
-}: {
-  scrolling: "sheet" | "independent";
-  children: React.ReactNode;
-}) {
-  if (scrolling === "independent") {
-    return (
-      <IndependentScrollBoundary>
-        <ScrollView
-          style={styles.virtualizedModelList}
-          contentContainerStyle={styles.virtualizedModelListContent}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={MODEL_LIST_KEYBOARD_DISMISS_MODE}
-          showsVerticalScrollIndicator={false}
-          nestedScrollEnabled
-        >
-          {children}
-        </ScrollView>
-      </IndependentScrollBoundary>
-    );
-  }
-  return (
+  const allProvidersContent = (
+    <ModelBrowserNavContext.Provider value={browseNav}>
+      <View ref={browseReveal.contentRef} collapsable={false}>
+        <ModelBrowserProfileSectionView
+          section={projection.profileSection}
+          serverId={serverId}
+          onApplyProfile={onApplyProfile}
+          onEditProfiles={onEditProfiles}
+        />
+        {projection.recentRows.length > 0 ? (
+          <View>
+            <View style={styles.sectionHeading}>
+              <Text style={styles.sectionHeadingText}>{t("modelSelector.recentlyUsed")}</Text>
+            </View>
+            {projection.recentRows.map((row) => {
+              const key = modelBrowserModelKey(row.favoriteKey);
+              return (
+                <View
+                  key={key}
+                  ref={nav.activeKey === key ? browseReveal.activeItemRef : undefined}
+                  onLayout={nav.activeKey === key ? browseReveal.onItemLayout : undefined}
+                >
+                  <SelectableModelRow
+                    row={row}
+                    serverId={serverId}
+                    isSelected={row.provider === selectedProvider && row.modelId === selectedModel}
+                    showProviderLabel
+                    onSelect={onSelect}
+                    profiledRows={[]}
+                  />
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+        {rootBrowseContent ??
+          (projection.providers.length > 0 ? (
+            <View>
+              {projection.showProvidersHeading ? (
+                <View style={styles.sectionHeading}>
+                  <Text style={styles.sectionHeadingText}>{t("modelSelector.providers")}</Text>
+                </View>
+              ) : null}
+              <GroupedProviderRows
+                providers={projection.providers}
+                serverId={serverId}
+                onDrillDown={onDrillDown}
+              />
+            </View>
+          ) : null)}
+        {projection.isEmpty ? <ModelSearchEmptyState /> : null}
+      </View>
+    </ModelBrowserNavContext.Provider>
+  );
+
+  return scrolling === "independent" ? (
+    <IndependentProviderList
+      scrollRef={browseScrollRef}
+      onLayout={browseReveal.onViewportLayout}
+      onScroll={browseReveal.onScroll}
+    >
+      {allProvidersContent}
+    </IndependentProviderList>
+  ) : (
     <SheetScrollView
+      ref={browseScrollRef}
       style={styles.virtualizedModelList}
-      contentContainerStyle={styles.virtualizedModelListContent}
+      contentContainerStyle={[
+        styles.virtualizedModelListContent,
+        styles.virtualizedProviderListContent,
+      ]}
+      onLayout={browseReveal.onViewportLayout}
+      onScroll={browseReveal.onScroll}
+      scrollEventThrottle={16}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode={MODEL_LIST_KEYBOARD_DISMISS_MODE}
       showsVerticalScrollIndicator={false}
+      testID="compact-provider-list"
     >
-      {children}
+      {allProvidersContent}
     </SheetScrollView>
   );
 }
 
-/**
- * The active provider's catalog: loading and error states inline so the tab
- * bar stays put above them, otherwise the scrollable row list with profiles
- * and recents folded into its header.
- */
-function ActiveProviderModels({
-  serverId,
-  providers,
-  activeProviderId,
-  onSelectProviderTab,
-  provider,
-  profiles,
-  recentModelRows,
-  selectedProvider,
-  selectedModel,
-  onSelect,
-  onApplyProfile,
-  onEditProfiles,
-  onCreateProfile,
-  onEditProfile,
-  profiledLookup,
-  showProfilesSection,
-  onRetryProvider,
-  isRetryingProvider,
-  scrolling,
-}: {
-  serverId: string | null;
-  providers: ProviderSelectorProvider[];
-  activeProviderId: string | null;
-  onSelectProviderTab: (providerId: string) => void;
-  provider: ProviderSelectorProvider | null;
-  profiles: AgentProfilePicker | null;
-  recentModelRows: ProviderSelectionModelRow[];
-  selectedProvider: string;
-  selectedModel: string;
-  onSelect: (provider: string, modelId: string) => void;
-  onApplyProfile?: (profileId: string) => void;
-  onEditProfiles?: () => void;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
-  onEditProfile?: (profileId: string) => void;
-  profiledLookup: Map<string, AgentProfilePickerRowModel[]>;
-  showProfilesSection: boolean;
-  onRetryProvider?: (provider: AgentProvider) => void;
-  isRetryingProvider: boolean;
-  scrolling: "sheet" | "independent";
-}) {
-  const { t } = useTranslation();
-  const topSections = useMemo(() => {
-    const providerTabs =
-      providers.length > 1 ? (
-        <ProviderTabBar
-          providers={providers}
-          serverId={serverId}
-          activeProviderId={activeProviderId}
-          onSelectProvider={onSelectProviderTab}
-        />
-      ) : null;
-    const profilesContent =
-      showProfilesSection && profiles && (profiles.rows.length > 0 || Boolean(onEditProfiles)) ? (
-        <AgentProfilesPickerContent
-          rows={profiles.rows}
-          onApplyProfile={onApplyProfile}
-          onEditProfiles={onEditProfiles}
-        />
-      ) : null;
-    if (!providerTabs && !profilesContent && recentModelRows.length === 0) {
-      return undefined;
-    }
-    return (
-      <View>
-        <RecentModelsSection
-          rows={recentModelRows}
-          serverId={serverId}
-          selectedProvider={selectedProvider}
-          selectedModel={selectedModel}
-          onSelect={onSelect}
-          profiledLookup={profiledLookup}
-          onCreateProfile={onCreateProfile}
-          onEditProfile={onEditProfile}
-          onEditProfiles={onEditProfiles}
-        />
-        {providerTabs}
-        {profilesContent}
-      </View>
-    );
-  }, [
-    activeProviderId,
-    onApplyProfile,
-    onCreateProfile,
-    onEditProfile,
-    onEditProfiles,
-    onSelect,
-    onSelectProviderTab,
-    profiledLookup,
-    profiles,
-    providers,
-    recentModelRows,
-    selectedModel,
-    selectedProvider,
-    serverId,
-    showProfilesSection,
-  ]);
-
-  if (!provider) {
-    return <ModelSearchEmptyState />;
-  }
-  const selection = provider.modelSelection;
-  if (selection.kind === "loading") {
-    return (
-      <EmptyProviderScroll scrolling={scrolling}>
-        {topSections}
-        <View style={styles.emptyState}>
-          <View style={styles.rowSpinner}>
-            <ThemedLoadingSpinner size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
-          </View>
-          <Text style={styles.emptyStateText}>{t("modelSelector.loadingShort")}</Text>
-        </View>
-      </EmptyProviderScroll>
-    );
-  }
-  if (selection.kind === "error") {
-    return (
-      <EmptyProviderScroll scrolling={scrolling}>
-        {topSections}
-        <ProviderErrorEmptyState
-          providerId={provider.id}
-          message={selection.message}
-          onRetryProvider={onRetryProvider}
-          isRetryingProvider={isRetryingProvider}
-        />
-      </EmptyProviderScroll>
-    );
-  }
-  return (
-    <ModelRowList
-      serverId={serverId}
-      rows={getProviderModelRows(provider)}
-      selectedProvider={selectedProvider}
-      selectedModel={selectedModel}
-      onSelect={onSelect}
-      header={topSections}
-      scrolling={scrolling}
-      profiledLookup={profiledLookup}
-      onCreateProfile={onCreateProfile}
-      onEditProfile={onEditProfile}
-      onEditProfiles={onEditProfiles}
-    />
-  );
-}
-
 function ModelBrowserContent({
+  recentModels,
   serverId,
-  activeProviderId,
-  recentModelRows,
+  view,
   providers,
   selectedProvider,
   selectedModel,
   searchQuery,
   isSearchFocused,
   profiles,
+  explicitActiveKey,
+  preferredActiveKey,
+  onActivateKey,
+  onFocusSearchInput,
+  registerKeyboardHandler,
+  onShowAll,
   onSelect,
   onApplyProfile,
   onEditProfiles,
   onCreateProfile,
   onEditProfile,
-  onSelectProviderTab,
+  onDrillDown,
   onRetryProvider,
   isRetryingProvider = false,
   scrolling,
@@ -1553,28 +1883,134 @@ function ModelBrowserContent({
   showProfilesSection = true,
 }: ModelBrowserContentProps) {
   const { t } = useTranslation();
+  const hasHardwareKeyboard = useHardwareKeyboardPresent();
   const normalizedQuery = useMemo(() => normalizeSearchQuery(searchQuery), [searchQuery]);
   const profiledLookup = useMemo(
     () => groupProfilesByProviderModel(profiles?.rows ?? []),
     [profiles],
   );
-  const activeProvider = useMemo(
-    () => providers.find((provider) => provider.id === activeProviderId) ?? null,
-    [activeProviderId, providers],
-  );
-  const allView = useMemo(
+  const projection = useMemo(
     () =>
-      resolveModelBrowserAllView({
+      resolveModelBrowserProjection({
+        view,
         providers,
+        profiles: profiles?.rows ?? null,
+        showProfilesSection,
+        canCreateProfileRow: Boolean(onEditProfiles),
         normalizedQuery,
         isSearchFocused: searchAllOnFocus && isSearchFocused,
+        recentModels,
+        hasCustomRootBrowseContent: rootBrowseContent != null,
       }),
-    [isSearchFocused, normalizedQuery, providers, searchAllOnFocus],
+    [
+      isSearchFocused,
+      normalizedQuery,
+      onEditProfiles,
+      profiles,
+      providers,
+      recentModels,
+      rootBrowseContent,
+      searchAllOnFocus,
+      showProfilesSection,
+      view,
+    ],
   );
-  const hasResults = profiles !== null || providers.length > 0 || rootBrowseContent != null;
+  const { navItems } = projection;
+  const activeKey = useMemo(
+    () =>
+      resolveActiveModelBrowserKey({
+        explicitActiveKey,
+        items: navItems,
+        view,
+        normalizedQuery,
+        selectedProvider,
+        selectedModel,
+        preferredKey: preferredActiveKey,
+        suppressInitialActive: isNative && !hasHardwareKeyboard,
+      }),
+    [
+      explicitActiveKey,
+      hasHardwareKeyboard,
+      navItems,
+      normalizedQuery,
+      preferredActiveKey,
+      selectedModel,
+      selectedProvider,
+      view,
+    ],
+  );
+  const activeNavIndex = useMemo(
+    () => (activeKey ? navItems.findIndex((item) => item.key === activeKey) : -1),
+    [activeKey, navItems],
+  );
+  const activeItem = activeNavIndex >= 0 ? (navItems[activeNavIndex] ?? null) : null;
+  const activeModelIndex = activeItem?.kind === "model" ? activeItem.modelIndex : -1;
+  const hasActiveHeaderItem = activeItem !== null && activeItem.kind !== "model";
+  const shouldRevealActive = explicitActiveKey !== null;
+  const browseListKey = useMemo(() => navItems.map((item) => item.key).join("\u0000"), [navItems]);
 
-  if (allView.kind === "noSearchMatches") {
-    return (
+  const handleActivateRowKey = useCallback(
+    (key: string) => {
+      onActivateKey(key);
+    },
+    [onActivateKey],
+  );
+  const navContext = useMemo<ModelBrowserNavContextValue>(
+    () => ({ activeKey, onActivateKey: handleActivateRowKey }),
+    [activeKey, handleActivateRowKey],
+  );
+
+  useModelBrowserKeyboard(registerKeyboardHandler, {
+    view,
+    navItems,
+    activeKey,
+    searchQuery,
+    canGoBack: providers.length > 1,
+    onActivateKey,
+    onFocusSearchInput,
+    onDrillDown,
+    onShowAll,
+    onSelect,
+    onApplyProfile,
+    onEditProfiles,
+  });
+
+  const listHeader = useMemo(
+    () =>
+      projection.kind === "modelList" && projection.profileSection.kind !== "none" ? (
+        <ModelBrowserProfileSectionView
+          section={projection.profileSection}
+          serverId={serverId}
+          onApplyProfile={onApplyProfile}
+          onEditProfiles={onEditProfiles}
+        />
+      ) : undefined,
+    [onApplyProfile, onEditProfiles, projection, serverId],
+  );
+
+  let content: React.ReactNode;
+  if (projection.kind === "providerLoading") {
+    content = (
+      <View style={styles.emptyState}>
+        <View style={styles.rowSpinner}>
+          <ThemedLoadingSpinner size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
+        </View>
+        <Text style={styles.emptyStateText}>{t("modelSelector.loadingShort")}</Text>
+      </View>
+    );
+  } else if (projection.kind === "providerError") {
+    content = (
+      <ProviderErrorEmptyState
+        providerId={projection.providerId}
+        message={projection.message}
+        onRetryProvider={onRetryProvider}
+        isRetryingProvider={isRetryingProvider}
+      />
+    );
+  } else if (projection.kind === "empty") {
+    content = <ModelSearchEmptyState />;
+  } else if (projection.kind === "noSearchMatches") {
+    content = (
       <View style={styles.emptyState} testID="model-search-empty">
         <ThemedSearch size={ICON_SIZE.md} uniProps={foregroundMutedMapping} />
         <Text style={styles.emptyStateText}>
@@ -1582,17 +2018,19 @@ function ModelBrowserContent({
         </Text>
       </View>
     );
-  }
-
-  if (allView.kind === "searchResults") {
-    return (
+  } else if (projection.kind === "modelList") {
+    content = (
       <ModelRowList
         serverId={serverId}
-        rows={allView.rows}
+        rows={projection.modelRows}
         selectedProvider={selectedProvider}
         selectedModel={selectedModel}
+        activeModelIndex={activeModelIndex}
+        hasActiveHeaderItem={hasActiveHeaderItem}
+        shouldRevealActive={shouldRevealActive}
         onSelect={onSelect}
-        showProviderLabel
+        showProviderLabel={projection.showProviderLabel}
+        header={listHeader}
         scrolling={scrolling}
         profiledLookup={profiledLookup}
         onCreateProfile={onCreateProfile}
@@ -1600,65 +2038,27 @@ function ModelBrowserContent({
         onEditProfiles={onEditProfiles}
       />
     );
-  }
-
-  if (rootBrowseContent != null) {
-    const rootContent = (
-      <View>
-        {showProfilesSection && profiles ? (
-          <AgentProfilesPickerContent
-            rows={profiles.rows}
-            onApplyProfile={onApplyProfile}
-            onEditProfiles={onEditProfiles}
-          />
-        ) : null}
-        {rootBrowseContent}
-        {!hasResults ? <ModelSearchEmptyState /> : null}
-      </View>
-    );
-    return scrolling === "independent" ? (
-      <IndependentProviderList>{rootContent}</IndependentProviderList>
-    ) : (
-      <SheetScrollView
-        style={styles.virtualizedModelList}
-        contentContainerStyle={[
-          styles.virtualizedModelListContent,
-          styles.virtualizedProviderListContent,
-        ]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={MODEL_LIST_KEYBOARD_DISMISS_MODE}
-        showsVerticalScrollIndicator={false}
-        testID="compact-provider-list"
-      >
-        {rootContent}
-      </SheetScrollView>
+  } else {
+    content = (
+      <ModelBrowserBrowseView
+        selectedProvider={selectedProvider}
+        selectedModel={selectedModel}
+        onSelect={onSelect}
+        serverId={serverId}
+        projection={projection}
+        activeNavIndex={activeNavIndex}
+        listKey={browseListKey}
+        rootBrowseContent={rootBrowseContent}
+        scrolling={scrolling}
+        onApplyProfile={onApplyProfile}
+        onEditProfiles={onEditProfiles}
+        onDrillDown={onDrillDown}
+      />
     );
   }
 
   return (
-    <View style={styles.browseBody}>
-      <ActiveProviderModels
-        serverId={serverId}
-        providers={providers}
-        activeProviderId={activeProviderId}
-        onSelectProviderTab={onSelectProviderTab}
-        provider={activeProvider}
-        profiles={profiles}
-        recentModelRows={recentModelRows}
-        selectedProvider={selectedProvider}
-        selectedModel={selectedModel}
-        onSelect={onSelect}
-        onApplyProfile={onApplyProfile}
-        onEditProfiles={onEditProfiles}
-        onCreateProfile={onCreateProfile}
-        onEditProfile={onEditProfile}
-        profiledLookup={profiledLookup}
-        showProfilesSection={showProfilesSection}
-        onRetryProvider={onRetryProvider}
-        isRetryingProvider={isRetryingProvider}
-        scrolling={scrolling}
-      />
-    </View>
+    <ModelBrowserNavContext.Provider value={navContext}>{content}</ModelBrowserNavContext.Provider>
   );
 }
 
@@ -1679,20 +2079,26 @@ export function ModelBrowser({
   return (
     <ModelBrowserContent
       serverId={state.serverId}
-      activeProviderId={state.activeProviderId}
-      recentModelRows={state.recentModelRows}
+      view={state.view}
       providers={state.providers}
       selectedProvider={state.selectedProvider}
       selectedModel={state.selectedModel}
       searchQuery={state.searchQuery}
       isSearchFocused={state.isSearchFocused}
       profiles={state.profiles}
+      recentModels={state.recentModels}
+      explicitActiveKey={state.explicitActiveKey}
+      preferredActiveKey={state.preferredActiveKey}
+      onActivateKey={state.setActiveKey}
+      onFocusSearchInput={state.focusSearchInput}
+      registerKeyboardHandler={state.registerKeyboardHandler}
+      onShowAll={state.showAll}
       onSelect={onSelect}
       onApplyProfile={onApplyProfile}
       onEditProfiles={onEditProfiles}
       onCreateProfile={onCreateProfile}
       onEditProfile={onEditProfile}
-      onSelectProviderTab={state.selectProviderTab}
+      onDrillDown={state.drillDown}
       onRetryProvider={onRetryProvider}
       isRetryingProvider={isRetryingProvider}
       scrolling={scrolling}
@@ -1704,63 +2110,14 @@ export function ModelBrowser({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  browseBody: {
-    flex: 1,
-    minHeight: 0,
-  },
-  providerTabBar: {
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
-  },
-  providerTabBarContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-    paddingHorizontal: isWeb ? theme.spacing[3] : theme.spacing[4],
-    paddingVertical: theme.spacing[2],
-  },
-  providerTab: {
-    borderRadius: theme.borderRadius["2xl"],
-  },
-  providerTabActive: {
-    backgroundColor: theme.colors.surface2,
-  },
-  providerTabHovered: {
-    backgroundColor: theme.colors.surface1,
-  },
-  providerTabPressed: {
-    backgroundColor: theme.colors.surface2,
-  },
-  providerTabContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1.5],
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1.5],
-    maxWidth: 160,
-  },
-  providerTabLabel: {
-    fontSize: theme.fontSize.base,
-    color: theme.colors.foregroundMuted,
-    flexShrink: 1,
-  },
-  providerTabLabelActive: {
-    fontSize: theme.fontSize.base,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.foreground,
-    flexShrink: 1,
-  },
-  providerTabSpinner: {
-    transform: [{ scale: 0.7 }],
-  },
-  recentSectionDivider: {
-    height: 1,
-    backgroundColor: theme.colors.border,
-  },
   profilesContainer: {
     backgroundColor: theme.colors.surface1,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
+  },
+  separator: {
+    height: 1,
+    backgroundColor: theme.colors.border,
   },
   sectionHeading: {
     position: "relative",
@@ -1856,6 +2213,22 @@ const styles = StyleSheet.create((theme) => ({
     width: 16,
     alignItems: "center",
     justifyContent: "center",
+  },
+  drillDownTrailing: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+  drillDownCount: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+  },
+  rowStateInline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+    flexShrink: 1,
+    minWidth: 0,
   },
   rowIconButton: {
     width: 24,

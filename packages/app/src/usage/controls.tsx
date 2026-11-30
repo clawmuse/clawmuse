@@ -1,8 +1,11 @@
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { UsageRefreshButton } from "./refresh-button";
 import { UsageOptions } from "./options";
+import { useUsageDisplay, type UsageDisplay } from "./display";
 import { hasHostChoice, type UsageHostSelection } from "./hosts";
+import { useHostUsage } from "./queries";
 import type { UsageView } from "./types";
 
 /**
@@ -13,15 +16,21 @@ import type { UsageView } from "./types";
 export function UsageControls({
   views,
   serverId = null,
+  display,
   onRefresh,
   hostSelection,
   onManageMonitoring,
+  optionsOpen,
+  onOptionsOpenChange,
 }: {
   views: readonly UsageView[];
   serverId?: string | null;
+  display?: UsageDisplay;
   onRefresh: () => void;
   hostSelection?: UsageHostSelection;
   onManageMonitoring?: () => void;
+  optionsOpen?: boolean;
+  onOptionsOpenChange?: (open: boolean) => void;
 }) {
   const busy = views.some(
     (view) => view.kind === "loading" || (view.kind === "ready" && view.isRefreshing),
@@ -35,7 +44,11 @@ export function UsageControls({
       <UsageOptions
         serverId={serverId}
         hostSelection={hostSelection}
+        reports={views.flatMap((view) => (view.kind === "ready" ? view.reports : []))}
         onManageMonitoring={onManageMonitoring}
+        display={display}
+        open={optionsOpen}
+        onOpenChange={onOptionsOpenChange}
       />
     </View>
   );
@@ -56,3 +69,39 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
 }));
+
+/**
+ * One host’s usage for the Usage modal, and its title-row controls: null when there is nothing to
+ * control, so the header leaves no empty island.
+ */
+export function useHostUsageWithControls(hostSelection: UsageHostSelection): {
+  view: UsageView;
+  display: UsageDisplay;
+  refresh: () => void;
+  controls: ReactElement | null;
+  openOptions: () => void;
+} {
+  const { view, refresh } = useHostUsage(hostSelection.serverId);
+  const { display } = useUsageDisplay(view.kind === "ready" ? view.reports : []);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const openOptions = useCallback(() => setOptionsOpen(true), []);
+  const controls = useMemo(
+    () =>
+      hasUsageControls([view], hostSelection) ? (
+        // Keyed by host, so state one host's controls hold, such as a failed setting change,
+        // never shows on another's.
+        <UsageControls
+          key={hostSelection.serverId}
+          serverId={hostSelection.serverId}
+          views={[view]}
+          display={display}
+          onRefresh={refresh}
+          hostSelection={hostSelection}
+          optionsOpen={optionsOpen}
+          onOptionsOpenChange={setOptionsOpen}
+        />
+      ) : null,
+    [display, hostSelection, optionsOpen, refresh, view],
+  );
+  return { view, display, refresh, controls, openOptions };
+}

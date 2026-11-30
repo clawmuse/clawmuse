@@ -28,7 +28,13 @@ export async function resolveRegionalRelayConfig(
     relayEndpoint: endpoint,
     relayPublicEndpoint: getHostedRelayPublicEndpoint(endpoint),
     ...(config.configReload
-      ? { configReload: { ...config.configReload, startupPersisted: persisted } }
+      ? {
+          configReload: {
+            ...config.configReload,
+            relayEndpointFallback: endpoint,
+            startupPersisted: persisted,
+          },
+        }
       : {}),
   };
 }

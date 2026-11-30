@@ -1,6 +1,7 @@
 import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
 import type { ClawMuseStatusUsage, ClawMuseStatusUsageWindow } from "@/clawmuse-status/summary";
 import type { Agent } from "@/stores/session-store";
+import { stripModelEffortSuffix } from "@/usage/model-family";
 import type {
   AvailableUsageReport,
   UsageBalance,
@@ -383,11 +384,12 @@ function getOrCreateModelRecord(
   model: MobileUsageWidgetModel,
   dayCount: number,
 ): ModelTotalRecord {
-  const key = `${model.harness}\u0000${model.name}`;
+  const normalizedName = stripModelEffortSuffix(model.name);
+  const key = `${model.harness}\u0000${normalizedName}`;
   const existing = modelTotals.get(key);
   if (existing) return existing;
   const created: ModelTotalRecord = {
-    name: model.name,
+    name: normalizedName,
     harness: model.harness,
     byDay: createZeroNumbers(dayCount),
     inputByDay: createZeroNumbers(dayCount),
@@ -593,15 +595,105 @@ function toWidgetUsageDay(day: UsageDailyHistory["daily"][number]): MobileUsageW
   return result;
 }
 
+function mergeModelSlotValues(
+  values: readonly number[] | undefined,
+  rawCount: number,
+  slotMap: readonly number[],
+  mergedCount: number,
+): number[] | undefined {
+  if (!values || values.length !== rawCount + 1) return values ? [...values] : undefined;
+  const merged = createZeroNumbers(mergedCount + 1);
+  for (let i = 0; i < rawCount; i += 1) {
+    const targetIdx = slotMap[i]!;
+    merged[targetIdx] = (merged[targetIdx] ?? 0) + (values[i] ?? 0);
+  }
+  merged[mergedCount] = values[rawCount] ?? 0;
+  return merged;
+}
+
+function normalizeWidgetHistoryModels(
+  rawModels: readonly MobileUsageWidgetModel[] | undefined,
+  daily: MobileUsageWidgetDay[],
+): { models?: MobileUsageWidgetModel[]; daily: MobileUsageWidgetDay[] } {
+  if (!rawModels || rawModels.length === 0) {
+    return { ...(rawModels ? { models: [...rawModels] } : {}), daily };
+  }
+  const mergedModels: MobileUsageWidgetModel[] = [];
+  const indexByKey = new Map<string, number>();
+  const slotMap: number[] = [];
+
+  for (const model of rawModels) {
+    const normalizedName = stripModelEffortSuffix(model.name);
+    const key = `${model.harness}\u0000${normalizedName}`;
+    let mergedIdx = indexByKey.get(key);
+    if (mergedIdx === undefined) {
+      mergedIdx = mergedModels.length;
+      indexByKey.set(key, mergedIdx);
+      mergedModels.push({ name: normalizedName, harness: model.harness });
+    }
+    slotMap.push(mergedIdx);
+  }
+
+  if (mergedModels.length === rawModels.length) {
+    return { models: mergedModels, daily };
+  }
+
+  const rawCount = rawModels.length;
+  const mergedCount = mergedModels.length;
+  const mergedDaily = daily.map((day) => {
+    const next: MobileUsageWidgetDay = {
+      ...day,
+      modelTokens: mergeModelSlotValues(day.modelTokens, rawCount, slotMap, mergedCount),
+    };
+    if (day.modelInputTokens !== undefined) {
+      next.modelInputTokens = mergeModelSlotValues(
+        day.modelInputTokens,
+        rawCount,
+        slotMap,
+        mergedCount,
+      );
+    }
+    if (day.modelCacheReadTokens !== undefined) {
+      next.modelCacheReadTokens = mergeModelSlotValues(
+        day.modelCacheReadTokens,
+        rawCount,
+        slotMap,
+        mergedCount,
+      );
+    }
+    if (day.modelCacheWriteTokens !== undefined) {
+      next.modelCacheWriteTokens = mergeModelSlotValues(
+        day.modelCacheWriteTokens,
+        rawCount,
+        slotMap,
+        mergedCount,
+      );
+    }
+    if (day.modelOutputTokens !== undefined) {
+      next.modelOutputTokens = mergeModelSlotValues(
+        day.modelOutputTokens,
+        rawCount,
+        slotMap,
+        mergedCount,
+      );
+    }
+    return next;
+  });
+
+  return { models: mergedModels, daily: mergedDaily };
+}
+
 export function toWidgetUsageHistory(
   dailyUsage: UsageDailyHistory | undefined,
   scope: "all" | "local" = "local",
 ): MobileUsageWidgetSnapshot["usage"] {
+  const mappedDaily = (dailyUsage?.daily ?? []).map(toWidgetUsageDay);
+  const normalized = normalizeWidgetHistoryModels(dailyUsage?.models, mappedDaily);
   return {
     scope,
     days: dailyUsage?.days ?? [],
-    daily: (dailyUsage?.daily ?? []).map(toWidgetUsageDay),
-    models: dailyUsage?.models,
+    daily: normalized.daily,
+    models: normalized.models,
   };
 }
 

@@ -13,6 +13,7 @@ import {
   type ProviderLaunch,
   type ProviderPersistence,
 } from "@getpaseo/plugin/server/provider";
+import contribute from "../index.server.js";
 import { signalPlan } from "./internal/signals.js";
 import { createAntigravityProvider } from "./provider.js";
 import { CredentialMonitor, readCredentialFile } from "./internal/credentials.js";
@@ -22,6 +23,20 @@ const connections: ProviderConnection[] = [];
 const fake = fileURLToPath(new URL("../test/agy.mjs", import.meta.url));
 const credentials = new CredentialMonitor({ read: readCredentialFile, intervalMs: 20 });
 const provider = createAntigravityProvider(undefined, credentials);
+
+it("registers the ACP provider without registering an account usage source", () => {
+  const registrations: string[] = [];
+  const server = {
+    registerProvider: ({ id }: { id: string }) => {
+      registrations.push(id);
+    },
+    registerUsageSource: () => {
+      registrations.push("usage");
+    },
+  };
+  contribute(server);
+  expect(registrations).toEqual(["antigravity"]);
+});
 
 it("publishes a monochrome, theme-aware provider icon", async () => {
   const icon = await readFile(new URL("../icon.svg", import.meta.url), "utf8");
@@ -482,8 +497,13 @@ it("starts via agy acp --stdio without full-access warnings, passes systemPrompt
     type: "session.commands",
     sessionId: "s",
     commands: [
-      { name: "plan", description: "Plan a task before execution", argumentHint: "<task>" },
-      { name: "compact", description: "Compact conversation context" },
+      {
+        name: "plan",
+        kind: "command",
+        description: "Plan a task before execution",
+        argumentHint: "<task>",
+      },
+      { name: "compact", kind: "command", description: "Compact conversation context" },
     ],
   });
 
@@ -1180,7 +1200,9 @@ describe("discovery", () => {
     const unauthenticated = await harness({ AGY_TEST_AUTH: "missing" });
     expect(await provider.status?.({ launch: unauthenticated.launch })).toEqual({
       available: false,
-      diagnostic: "Antigravity authentication failed. Run `agy` and sign in, then retry.",
+      diagnostic: expect.stringContaining(
+        "Antigravity authentication failed. Run `agy` and sign in, then retry.",
+      ),
     });
     const authenticated = await harness();
     expect(await provider.status?.({ launch: authenticated.launch })).toEqual({ available: true });

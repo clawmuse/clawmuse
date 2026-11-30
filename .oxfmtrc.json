@@ -11,5 +11,12 @@
   "arrowParens": "always",
   "bracketSameLine": false,
   "bracketSpacing": true,
-  "ignorePatterns": ["*.lock", "**/*.gen.ts", "**/*.gen.tsx", "services/**"]
+  "ignorePatterns": [
+    "*.lock",
+    "**/AGENTS.md",
+    "**/*.gen.ts",
+    "**/*.gen.tsx",
+    "services/**",
+    "packages/react-native-enriched-markdown/**"
+  ]
 }

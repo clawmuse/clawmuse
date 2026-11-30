@@ -7,11 +7,13 @@ pre-commit:
         - "package-lock.json"
         - "**/package-lock.json"
         - "services/**"
+        - "packages/react-native-enriched-markdown/**"
       run: npm run format:check:files -- {staged_files}
     - name: lint
       glob: "*.{js,jsx,ts,tsx}"
       exclude:
         - "services/**"
+        - "packages/react-native-enriched-markdown/**"
       run: npm run lint -- {staged_files}
     - name: typecheck
       run: npm run typecheck

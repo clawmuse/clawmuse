@@ -30,7 +30,10 @@ export default defineConfig({
   // export named".
   build: { external: ["**/packages/*/dist/**"] },
   retries: process.env.CI ? 1 : 0,
-  reporter: [["list"]],
+  reporter:
+    process.env.CNB_BROWSER_REPORT === "1"
+      ? [["list"], ["./e2e/support/cnb-reporter.ts"]]
+      : [["list"]],
   use: {
     baseURL,
     trace: process.env.CI ? "on-first-retry" : "retain-on-failure",

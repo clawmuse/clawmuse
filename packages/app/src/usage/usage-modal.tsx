@@ -150,6 +150,8 @@ function HostUsageModal({
   onSelectHost: (serverId: string) => void;
 }) {
   const [monitoring, setMonitoring] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const openOptions = useCallback(() => setOptionsOpen(true), []);
   const { t } = useTranslation();
   const hostProfiles = useHosts();
   const hostColors = useMemo(
@@ -194,9 +196,11 @@ function HostUsageModal({
           onRefresh={refresh}
           hostSelection={hostSelection}
           onManageMonitoring={manageMonitoring}
+          optionsOpen={optionsOpen}
+          onOptionsOpenChange={setOptionsOpen}
         />
       ) : null,
-    [hostSelection, manageMonitoring, refresh, serverId, settingsServerId, viewList],
+    [hostSelection, manageMonitoring, optionsOpen, refresh, serverId, settingsServerId, viewList],
   );
   const allHostsLabel = t("sidebar.display.hostFilter.all");
   const hostLabel = formatUsageHostLabel(hostSelection, allHostsLabel);
@@ -241,6 +245,7 @@ function HostUsageModal({
                 view={view}
                 display={display}
                 onRefreshHost={refreshHost}
+                onOpenOptions={openOptions}
                 showHostLabel={showHostLabels}
               />
             ))}
@@ -257,12 +262,26 @@ interface HostUsageBodyProps {
   display: UsageDisplay;
   onRefreshHost: (serverId: string) => void;
   showHostLabel: boolean;
+  onOpenOptions: () => void;
 }
 
-function HostUsageBody({ host, view, display, onRefreshHost, showHostLabel }: HostUsageBodyProps) {
+function HostUsageBody({
+  host,
+  view,
+  display,
+  onRefreshHost,
+  showHostLabel,
+  onOpenOptions,
+}: HostUsageBodyProps) {
   const refresh = useCallback(() => onRefreshHost(host.serverId), [host.serverId, onRefreshHost]);
   const body = (
-    <UsageBody serverId={host.serverId} view={view} display={display} onRefresh={refresh} />
+    <UsageBody
+      serverId={host.serverId}
+      view={view}
+      display={display}
+      onRefresh={refresh}
+      onOpenSources={onOpenOptions}
+    />
   );
   return (
     <View testID={`usage-host-${host.serverId}`}>

@@ -1,6 +1,7 @@
 // The app owns product UI labels. Keep only the subset used by the web demo.
 import { build } from "esbuild";
 import { writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 const locales = {
   en: "en",
   ar: "ar",
@@ -16,7 +17,7 @@ const labels = {};
 for (const [locale, name] of Object.entries(locales)) {
   const entry = new URL(`../../app/src/i18n/resources/${locale}.ts`, import.meta.url);
   const result = await build({
-    entryPoints: [entry.pathname],
+    entryPoints: [fileURLToPath(entry)],
     bundle: true,
     write: false,
     format: "esm",

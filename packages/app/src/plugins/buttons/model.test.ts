@@ -38,6 +38,7 @@ function installation(): InstalledPlugin {
     contentTranslators: [],
     timelineTransformers: [],
     timelineRenderers: [],
+    notificationOpenHandlers: [],
   };
 }
 

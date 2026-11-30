@@ -658,6 +658,19 @@ test("prepareClawmuseDownloads supports explicit beta version and incremental pl
     );
     const winMeta = path.join(winDir, "meta.json");
     writeFileSync(winMeta, JSON.stringify({ files: [winExe] }));
+    const oldVersion = "1.6.1-beta.4";
+    const manifestPath = path.join(rootDir, "packages/website/clawmuse/beta-releases.json");
+    const oldFile = {
+      ...makeEntry(`ClawMuse-${oldVersion}-android.apk`, 0x61),
+      platform: "android",
+      arch: "universal",
+      format: "APK",
+      url: `https://example.invalid/ClawMuse-${oldVersion}-android.apk`,
+    };
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({ version: oldVersion, mirrored: false, files: [oldFile] }),
+    );
 
     const first = await prepareClawmuseDownloads(winDir, {
       beta: true,
@@ -665,6 +678,7 @@ test("prepareClawmuseDownloads supports explicit beta version and incremental pl
       version,
       metadataPath: winMeta,
       rootDir,
+      rollingPlatform: "windows",
     });
     assert.equal(first.version, version);
     assert.equal(first.currentCount, 1);
@@ -690,17 +704,34 @@ test("prepareClawmuseDownloads supports explicit beta version and incremental pl
       version,
       metadataPath: macMeta,
       rootDir,
+      rollingPlatform: "macos",
+      writeManifest: false,
     });
     assert.equal(second.currentCount, 2);
-    const merged = JSON.parse(readFileSync(second.manifestPath, "utf8"));
+    const merged = second.manifest;
     assert.equal(merged.version, version);
     assert.deepEqual(
       merged.files.map((item) => item.filename),
-      [macDmg.filename, winExe.filename],
+      [macDmg.filename, winExe.filename, oldFile.filename],
     );
+    assert.equal(merged.files[2].version, oldVersion);
+    assert.equal(merged.files[2].mirrored, false);
+    assert.equal(JSON.parse(readFileSync(second.manifestPath, "utf8")).files.length, 2);
     const sums = readFileSync(second.checksumsPath, "utf8");
     assert.match(sums, new RegExp(`${winExe.sha256}  ${winExe.filename}`));
     assert.match(sums, new RegExp(`${macDmg.sha256}  ${macDmg.filename}`));
+    assert.doesNotMatch(sums, new RegExp(oldFile.filename));
+    await assert.rejects(
+      prepareClawmuseDownloads(macDir, {
+        beta: true,
+        mergeExisting: true,
+        version,
+        metadataPath: macMeta,
+        rootDir,
+        rollingPlatform: "linux",
+      }),
+      /Expected only linux/,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,26 +1,26 @@
-import { mkdtemp, readFile, rm, mkdir, writeFile, chmod, access } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
-import { spawnSync } from "node:child_process";
-import {
-  macAppPath,
-  MAC_BUNDLE_INSTALL_SCRIPT,
-  prepareMacBundleInstallation,
-} from "./mac-bundle-install.js";
 import path from "node:path";
 import { UUID } from "builder-util-runtime";
-import log from "electron-log/main";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-const { brandMock } = vi.hoisted(() => ({
-  brandMock: { name: "ClawMuse", automaticUpdates: true },
-}));
-vi.mock("../brand.generated.js", () => ({ brand: brandMock }));
-
-const { autoUpdaterMock, nativeUpdaterMock } = await vi.hoisted(async () => {
-  const { EventEmitter } = await import("node:events");
+const { autoUpdaterMock, getAllWindowsMock, desktopSettingsMock } = vi.hoisted(() => {
+  const handlers = new Map<string, Set<(value: unknown) => void>>();
   return {
-    nativeUpdaterMock: new EventEmitter(),
-    autoUpdaterMock: Object.assign(new EventEmitter(), {
+    getAllWindowsMock: vi.fn<() => unknown[]>(() => []),
+    desktopSettingsMock: {
+      mode: "automatic" as "automatic" | "notify" | "off",
+      error: null as Error | null,
+    },
+    autoUpdaterMock: {
+      handlers: {
+        get: (event: string) => (value: unknown) => {
+          for (const listener of handlers.get(event) ?? []) {
+            listener(value);
+          }
+        },
+      },
       logger: {
         debug: vi.fn(),
         error: vi.fn((message: unknown) => console.error(message)),
@@ -29,22 +29,47 @@ const { autoUpdaterMock, nativeUpdaterMock } = await vi.hoisted(async () => {
       },
       checkForUpdates: vi.fn(),
       downloadUpdate: vi.fn(),
+      on: vi.fn((event: string, handler: (value: unknown) => void) => {
+        let set = handlers.get(event);
+        if (!set) {
+          set = new Set();
+          handlers.set(event, set);
+        }
+        set.add(handler);
+      }),
+      removeListener: vi.fn((event: string, handler: (value: unknown) => void) => {
+        handlers.get(event)?.delete(handler);
+      }),
       quitAndInstall: vi.fn(),
-    }),
+    },
   };
 });
 
 vi.mock("electron", () => ({
-  autoUpdater: nativeUpdaterMock,
   app: {
+    // No userData path: update pacing has no state file here, so it paces nothing.
     getPath: vi.fn(),
     isPackaged: true,
   },
+  autoUpdater: undefined,
+  BrowserWindow: {
+    getAllWindows: getAllWindowsMock,
+  },
 }));
 
-vi.mock("./mac-bundle-updater.js", () => ({
-  MacBundleUpdater: vi.fn(function () {
-    return autoUpdaterMock;
+vi.mock("../settings/desktop-settings-electron.js", () => ({
+  getDesktopSettingsStore: () => ({
+    get: async () => {
+      if (desktopSettingsMock.error) {
+        throw desktopSettingsMock.error;
+      }
+      return {
+        releaseChannel: "stable",
+        updates: { mode: desktopSettingsMock.mode },
+        notifications: { playSound: true },
+        daemon: { manageBuiltInDaemon: true, keepRunningAfterQuit: true },
+      };
+    },
   }),
 }));
 
@@ -52,172 +77,25 @@ vi.mock("electron-updater", () => ({
   autoUpdater: autoUpdaterMock,
 }));
 
+vi.mock("./mac-bundle-updater.js", () => ({
+  // On darwin the production module constructs a real AppUpdater whose
+  // ElectronAppAdapter requires Electron runtime APIs vitest cannot provide.
+  MacBundleUpdater: function () {
+    return autoUpdaterMock;
+  },
+}));
+
 import {
-  bucketFromStagingUserId,
   checkForAppUpdate,
   createAppUpdateLifecycleLogger,
   downloadAndInstallUpdate,
   resolveStagingUserId,
-  rolloutManifestSchema,
-  shouldAdmitToRollout,
+  runElectronQuitAndInstall,
   shouldInstallAppUpdateOnQuit,
+  shouldUseWindowProgressBar,
 } from "./auto-updater";
 
-describe("manual installation handoff", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.useRealTimers();
-  });
-
-  beforeEach(() => {
-    brandMock.automaticUpdates = true;
-    autoUpdaterMock.checkForUpdates.mockResolvedValue({
-      isUpdateAvailable: true,
-      updateInfo: { version: "1.2.4" },
-    });
-    autoUpdaterMock.downloadUpdate.mockResolvedValue([]);
-    autoUpdaterMock.quitAndInstall.mockReset();
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-  });
-
-  it("waits for native handoff evidence before reporting success", async () => {
-    let requestInstall!: () => void;
-    const requested = new Promise<void>((resolve) => {
-      requestInstall = resolve;
-    });
-    autoUpdaterMock.quitAndInstall.mockImplementationOnce(requestInstall);
-    let settled = false;
-    const installing = downloadAndInstallUpdate({
-      currentVersion: "1.2.3",
-      releaseChannel: "stable",
-    }).finally(() => {
-      settled = true;
-    });
-    await requested;
-    expect(settled).toBe(false);
-    nativeUpdaterMock.emit("before-quit-for-update");
-    await expect(installing).resolves.toMatchObject({ installed: true, version: "1.2.4" });
-    expect(nativeUpdaterMock.listenerCount("before-quit-for-update")).toBe(0);
-    expect(autoUpdaterMock.listenerCount("error")).toBe(1);
-  });
-
-  it("rejects an asynchronous installer error and can retry successfully", async () => {
-    const emitInstallError = () => autoUpdaterMock.emit("error", new Error("Permission denied"));
-    autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
-      queueMicrotask(emitInstallError);
-    });
-    await expect(
-      downloadAndInstallUpdate({ currentVersion: "1.2.3", releaseChannel: "stable" }),
-    ).rejects.toThrow("Permission denied");
-    expect(nativeUpdaterMock.listenerCount("before-quit-for-update")).toBe(0);
-    expect(autoUpdaterMock.listenerCount("error")).toBe(1);
-
-    autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
-      nativeUpdaterMock.emit("before-quit-for-update");
-    });
-    await expect(
-      downloadAndInstallUpdate({ currentVersion: "1.2.3", releaseChannel: "stable" }),
-    ).resolves.toMatchObject({ installed: true });
-  });
-
-  it("does not expire the handoff deadline while a synchronous installer waits for the user", async () => {
-    vi.useFakeTimers();
-    const handoff = () => nativeUpdaterMock.emit("before-quit-for-update");
-    autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
-      vi.advanceTimersByTime(60_000);
-      queueMicrotask(handoff);
-    });
-    const installing = downloadAndInstallUpdate({
-      currentVersion: "1.2.3",
-      releaseChannel: "stable",
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    await expect(installing).resolves.toMatchObject({ installed: true });
-    expect(nativeUpdaterMock.listenerCount("before-quit-for-update")).toBe(0);
-  });
-
-  it("rejects a silent no-op instead of leaving the daemon stopped forever", async () => {
-    vi.useFakeTimers();
-    const installing = downloadAndInstallUpdate({
-      currentVersion: "1.2.3",
-      releaseChannel: "stable",
-    });
-    const rejected = expect(installing).rejects.toThrow("The update installer did not start.");
-    await vi.advanceTimersByTimeAsync(15_000);
-    await rejected;
-    expect(nativeUpdaterMock.listenerCount("before-quit-for-update")).toBe(0);
-    expect(autoUpdaterMock.listenerCount("error")).toBe(1);
-  });
-
-  it("cleans up handoff listeners when the installer throws", async () => {
-    autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
-      throw new Error("Installer missing");
-    });
-    await expect(
-      downloadAndInstallUpdate({ currentVersion: "1.2.3", releaseChannel: "stable" }),
-    ).rejects.toThrow("Installer missing");
-    expect(nativeUpdaterMock.listenerCount("before-quit-for-update")).toBe(0);
-    expect(autoUpdaterMock.listenerCount("error")).toBe(1);
-  });
-
-  it("rejects when the installer emits an error instead of throwing", async () => {
-    const error = new Error("No authentication agent found.");
-    autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
-      autoUpdaterMock.emit("error", error);
-    });
-
-    await expect(
-      downloadAndInstallUpdate({
-        currentVersion: "1.2.3",
-        releaseChannel: "stable",
-      }),
-    ).rejects.toThrow("No authentication agent found.");
-  });
-
-  it("retains installer stderr before the generic exit-code error", async () => {
-    const errorLog = vi.spyOn(log, "error").mockImplementation(() => undefined);
-    autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
-      autoUpdaterMock.logger.error(
-        "Error executing command as another user: No authentication agent found.",
-      );
-      autoUpdaterMock.emit("error", new Error("Command pkexec exited with code 127"));
-    });
-    await expect(
-      downloadAndInstallUpdate({ currentVersion: "1.2.3", releaseChannel: "stable" }),
-    ).rejects.toThrow("Command pkexec exited with code 127");
-    expect(errorLog).toHaveBeenCalledWith(
-      "[auto-updater] installer diagnostic",
-      "Error executing command as another user: No authentication agent found.",
-    );
-  });
-});
-
 describe("checkForAppUpdate", () => {
-  beforeEach(() => {
-    brandMock.automaticUpdates = true;
-    autoUpdaterMock.checkForUpdates.mockReset();
-  });
-
-  it("explains manual updates without contacting the upstream release channel", async () => {
-    brandMock.automaticUpdates = false;
-    const result = await checkForAppUpdate({
-      currentVersion: "1.2.3",
-      releaseChannel: "stable",
-      intent: "manual",
-    });
-    expect(result).toEqual({
-      hasUpdate: false,
-      readyToInstall: false,
-      downloadProgress: null,
-      currentVersion: "1.2.3",
-      latestVersion: "1.2.3",
-      body: null,
-      date: null,
-      errorMessage: "ClawMuse uses manual updates until a dedicated release channel is configured.",
-    });
-    expect(autoUpdaterMock.checkForUpdates).not.toHaveBeenCalled();
-  });
-
   it("treats an unpublished channel manifest as an unavailable update", async () => {
     const error = Object.assign(new Error("Cannot find latest-mac.yml"), {
       code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND",
@@ -225,7 +103,7 @@ describe("checkForAppUpdate", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     autoUpdaterMock.checkForUpdates.mockImplementationOnce(async () => {
       autoUpdaterMock.logger.error(error);
-      autoUpdaterMock.emit("error", error);
+      autoUpdaterMock.handlers.get("error")?.(error);
       throw error;
     });
 
@@ -238,6 +116,7 @@ describe("checkForAppUpdate", () => {
     expect(result).toEqual({
       hasUpdate: false,
       readyToInstall: false,
+      downloading: false,
       downloadProgress: null,
       currentVersion: "1.2.3",
       latestVersion: "1.2.3",
@@ -254,7 +133,7 @@ describe("checkForAppUpdate", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     autoUpdaterMock.checkForUpdates.mockImplementationOnce(async () => {
       autoUpdaterMock.logger.error(error);
-      autoUpdaterMock.emit("error", error);
+      autoUpdaterMock.handlers.get("error")?.(error);
       throw error;
     });
 
@@ -267,6 +146,321 @@ describe("checkForAppUpdate", () => {
     expect(result.errorMessage).toBe("network down");
     expect(consoleError).toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it("configures electron-updater autoDownload from checkForAppUpdate options", async () => {
+    autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { version: "1.2.5" },
+    });
+
+    const result = await checkForAppUpdate({
+      currentVersion: "1.2.3",
+      releaseChannel: "stable",
+      intent: "automatic",
+      autoDownload: false,
+    });
+
+    expect((autoUpdaterMock as unknown as { autoDownload?: boolean }).autoDownload).toBe(false);
+    expect(result).toMatchObject({
+      hasUpdate: true,
+      readyToInstall: false,
+      downloading: false,
+      downloadProgress: null,
+      latestVersion: "1.2.5",
+    });
+  });
+
+  it("forwards download-progress to window progress bars on non-darwin platforms and avoids idle clears", async () => {
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    const setProgressBar = vi.fn();
+    const send = vi.fn();
+    try {
+      getAllWindowsMock.mockReturnValue([
+        { isDestroyed: () => false, setProgressBar, webContents: { send } },
+      ]);
+      autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+        isUpdateAvailable: true,
+        updateInfo: { version: "1.2.6" },
+      });
+
+      await checkForAppUpdate({
+        currentVersion: "1.2.3",
+        releaseChannel: "stable",
+        intent: "automatic",
+        autoDownload: true,
+      });
+      expect(setProgressBar).not.toHaveBeenCalled();
+
+      autoUpdaterMock.handlers.get("download-progress")?.({
+        percent: 42,
+        transferred: 420,
+        total: 1000,
+        bytesPerSecond: 100,
+      });
+
+      expect(setProgressBar).toHaveBeenCalledWith(0.42);
+      expect(send).toHaveBeenCalledWith("paseo:event:app-update-download-progress", {
+        version: "1.2.6",
+        percent: 42,
+        transferred: 420,
+        total: 1000,
+        bytesPerSecond: 100,
+      });
+
+      autoUpdaterMock.handlers.get("update-downloaded")?.({ version: "1.2.6" });
+      expect(setProgressBar).toHaveBeenLastCalledWith(-1);
+      expect(setProgressBar).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenLastCalledWith("paseo:event:app-update-download-progress", null);
+
+      // A subsequent idle clear (e.g., switching channels) must not call setProgressBar(-1) again.
+      autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+        isUpdateAvailable: false,
+        updateInfo: { version: "1.2.3" },
+      });
+      await checkForAppUpdate({
+        currentVersion: "1.2.3",
+        releaseChannel: "beta",
+        intent: "manual",
+      });
+      expect(setProgressBar).toHaveBeenCalledTimes(2);
+    } finally {
+      getAllWindowsMock.mockReturnValue([]);
+      platformSpy.mockRestore();
+    }
+  });
+
+  it("skips window progress bars on darwin while still forwarding renderer events", async () => {
+    expect(shouldUseWindowProgressBar("darwin")).toBe(false);
+    expect(shouldUseWindowProgressBar("win32")).toBe(true);
+    expect(shouldUseWindowProgressBar("linux")).toBe(true);
+
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+    const setProgressBar = vi.fn();
+    const send = vi.fn();
+    try {
+      getAllWindowsMock.mockReturnValue([
+        { isDestroyed: () => false, setProgressBar, webContents: { send } },
+      ]);
+      autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+        isUpdateAvailable: true,
+        updateInfo: { version: "1.2.11" },
+      });
+
+      await checkForAppUpdate({
+        currentVersion: "1.2.3",
+        releaseChannel: "stable",
+        intent: "automatic",
+        autoDownload: true,
+      });
+      autoUpdaterMock.handlers.get("download-progress")?.({
+        percent: 55,
+        transferred: 550,
+        total: 1000,
+        bytesPerSecond: 100,
+      });
+      autoUpdaterMock.handlers.get("update-downloaded")?.({ version: "1.2.11" });
+
+      expect(setProgressBar).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledWith("paseo:event:app-update-download-progress", {
+        version: "1.2.11",
+        percent: 55,
+        transferred: 550,
+        total: 1000,
+        bytesPerSecond: 100,
+      });
+      expect(send).toHaveBeenLastCalledWith("paseo:event:app-update-download-progress", null);
+    } finally {
+      getAllWindowsMock.mockReturnValue([]);
+      platformSpy.mockRestore();
+    }
+  });
+
+  it("gates automatic checks and autoDownload from desktop settings and falls back to automatic on read failure", async () => {
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      autoUpdaterMock.checkForUpdates.mockClear();
+      desktopSettingsMock.mode = "off";
+      const offAuto = await checkForAppUpdate({
+        currentVersion: "1.2.3",
+        releaseChannel: "stable",
+        intent: "automatic",
+      });
+      expect(offAuto.hasUpdate).toBe(false);
+      expect(autoUpdaterMock.checkForUpdates).not.toHaveBeenCalled();
+
+      autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+        isUpdateAvailable: true,
+        updateInfo: { version: "1.2.9" },
+      });
+      const offManual = await checkForAppUpdate({
+        currentVersion: "1.2.3",
+        releaseChannel: "stable",
+        intent: "manual",
+      });
+      expect(offManual).toMatchObject({
+        hasUpdate: true,
+        downloading: false,
+        downloadProgress: null,
+        latestVersion: "1.2.9",
+      });
+
+      desktopSettingsMock.mode = "automatic";
+      desktopSettingsMock.error = new SyntaxError("Unexpected token } in JSON");
+      autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+        isUpdateAvailable: true,
+        updateInfo: { version: "1.2.10" },
+      });
+      const fallbackResult = await checkForAppUpdate({
+        currentVersion: "1.2.3",
+        releaseChannel: "stable",
+        intent: "automatic",
+      });
+      expect(fallbackResult).toMatchObject({
+        hasUpdate: true,
+        downloading: true,
+        latestVersion: "1.2.10",
+      });
+      expect(consoleWarn).toHaveBeenCalled();
+      autoUpdaterMock.handlers.get("update-downloaded")?.({ version: "1.2.10" });
+    } finally {
+      desktopSettingsMock.mode = "automatic";
+      desktopSettingsMock.error = null;
+      consoleWarn.mockRestore();
+    }
+  });
+
+  it("does not fail update events when setProgressBar throws", async () => {
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    const send = vi.fn();
+    try {
+      getAllWindowsMock.mockReturnValue([
+        {
+          isDestroyed: () => false,
+          setProgressBar: () => {
+            throw new Error("unsupported desktop environment");
+          },
+          webContents: { send },
+        },
+      ]);
+      autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+        isUpdateAvailable: true,
+        updateInfo: { version: "1.2.7" },
+      });
+
+      await checkForAppUpdate({
+        currentVersion: "1.2.3",
+        releaseChannel: "stable",
+        intent: "automatic",
+        autoDownload: true,
+      });
+      expect(() => {
+        autoUpdaterMock.handlers.get("download-progress")?.({
+          percent: 50,
+          transferred: 50,
+          total: 100,
+          bytesPerSecond: 10,
+        });
+      }).not.toThrow();
+      expect(send).toHaveBeenCalledWith(
+        "paseo:event:app-update-download-progress",
+        expect.objectContaining({ version: "1.2.7", percent: 50 }),
+      );
+    } finally {
+      getAllWindowsMock.mockReturnValue([]);
+      platformSpy.mockRestore();
+    }
+  });
+
+  it("reports a failure when quitAndInstall emits an installer error and returns normally", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    autoUpdaterMock.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { version: "1.2.8" },
+    });
+    autoUpdaterMock.downloadUpdate.mockResolvedValueOnce(undefined);
+    autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
+      autoUpdaterMock.handlers.get("error")?.(new Error("EROFS: read-only file system"));
+    });
+
+    const result = await downloadAndInstallUpdate({
+      currentVersion: "1.2.3",
+      releaseChannel: "stable",
+    });
+
+    expect(result).toMatchObject({
+      installed: false,
+      errorMessage: "EROFS: read-only file system",
+    });
+    consoleError.mockRestore();
+  });
+
+  it("waits on macOS explicit installs until Squirrel reports an error or signals quit, while returning immediately on quit-time handoff", async () => {
+    const updater = Object.assign(new EventEmitter(), {
+      quitAndInstall: vi.fn(),
+    });
+    const nativeUpdater = new EventEmitter();
+
+    const failedInstall = runElectronQuitAndInstall({
+      platform: "darwin",
+      updater,
+      nativeUpdater,
+      isSilent: false,
+      isForceRunAfter: true,
+    });
+    expect(
+      await Promise.race([failedInstall.then(() => "settled"), Promise.resolve("pending")]),
+    ).toBe("pending");
+
+    nativeUpdater.emit("error", new Error("Code signature invalid"));
+    await expect(failedInstall).resolves.toEqual({
+      started: false,
+      errorMessage: "Code signature invalid",
+    });
+    expect(updater.listenerCount("error")).toBe(0);
+    expect(nativeUpdater.listenerCount("error")).toBe(0);
+    expect(nativeUpdater.listenerCount("before-quit-for-update")).toBe(0);
+
+    const restartInstall = runElectronQuitAndInstall({
+      platform: "darwin",
+      updater,
+      nativeUpdater,
+      isSilent: false,
+      isForceRunAfter: true,
+    });
+    nativeUpdater.emit("before-quit-for-update");
+    await expect(restartInstall).resolves.toEqual({ started: true });
+
+    // Quit-time install (isForceRunAfter: false) returns immediately so
+    // quit-lifecycle owns its separate handoff deadline.
+    await expect(
+      runElectronQuitAndInstall({
+        platform: "darwin",
+        updater,
+        nativeUpdater,
+        isSilent: true,
+        isForceRunAfter: false,
+      }),
+    ).resolves.toEqual({ started: true });
+    expect(nativeUpdater.listenerCount("before-quit-for-update")).toBe(0);
+
+    // Explicit install times out cleanly instead of hanging forever if Squirrel never emits.
+    await expect(
+      runElectronQuitAndInstall({
+        platform: "darwin",
+        updater,
+        nativeUpdater,
+        isSilent: false,
+        isForceRunAfter: true,
+        timeoutMs: 10,
+      }),
+    ).resolves.toEqual({
+      started: false,
+      errorMessage: "Timed out waiting for the update installer to start.",
+    });
+    expect(updater.listenerCount("error")).toBe(0);
+    expect(nativeUpdater.listenerCount("error")).toBe(0);
+    expect(nativeUpdater.listenerCount("before-quit-for-update")).toBe(0);
   });
 
   it("logs the update handoff with current and selected target versions", () => {
@@ -323,156 +517,7 @@ describe("shouldInstallAppUpdateOnQuit", () => {
   });
 });
 
-describe("shouldAdmitToRollout", () => {
-  it("admits beta, missing rollout hours, zero-hour rollout, and missing release date", () => {
-    expect(
-      shouldAdmitToRollout({
-        channel: "beta",
-        rolloutHours: 24,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2026-04-28T01:00:00.000Z"),
-        bucket: 0.99,
-      }),
-    ).toBe(true);
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: undefined,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2026-04-28T01:00:00.000Z"),
-        bucket: 0.99,
-      }),
-    ).toBe(true);
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 0,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2026-04-28T01:00:00.000Z"),
-        bucket: 0.99,
-      }),
-    ).toBe(true);
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: undefined,
-        now: Date.parse("2026-04-28T01:00:00.000Z"),
-        bucket: 0.99,
-      }),
-    ).toBe(true);
-  });
-
-  it("blocks future releases and respects the linear threshold mid-rollout", () => {
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: "2026-04-28T02:00:00.000Z",
-        now: Date.parse("2026-04-28T01:00:00.000Z"),
-        bucket: 0,
-      }),
-    ).toBe(false);
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2026-04-28T12:00:00.000Z"),
-        bucket: 0.49,
-      }),
-    ).toBe(true);
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2026-04-28T12:00:00.000Z"),
-        bucket: 0.51,
-      }),
-    ).toBe(false);
-  });
-
-  it("blocks the bucket-zero client at exact release time, admits as soon as time advances", () => {
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2026-04-28T00:00:00.000Z"),
-        bucket: 0,
-      }),
-    ).toBe(false);
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2026-04-28T00:00:00.001Z"),
-        bucket: 0,
-      }),
-    ).toBe(true);
-  });
-
-  it("admits the highest-bucket client at and past the rollout end", () => {
-    const maxBucket = (0x100000000 - 1) / 0x100000000;
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2026-04-29T00:00:00.000Z"),
-        bucket: maxBucket,
-      }),
-    ).toBe(true);
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: "2026-04-28T00:00:00.000Z",
-        now: Date.parse("2027-04-28T00:00:00.000Z"),
-        bucket: maxBucket,
-      }),
-    ).toBe(true);
-  });
-
-  it("admits when releaseDate is unparseable", () => {
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: 24,
-        releaseDate: "not a date",
-        now: Date.parse("2026-04-28T12:00:00.000Z"),
-        bucket: 0.99,
-      }),
-    ).toBe(true);
-  });
-
-  it("treats garbage manifest rollout fields as missing and admits", () => {
-    const parsed = rolloutManifestSchema.parse({
-      rolloutHours: "not a number",
-      releaseDate: 12345,
-    });
-
-    expect(
-      shouldAdmitToRollout({
-        channel: "stable",
-        rolloutHours: parsed.rolloutHours,
-        releaseDate: parsed.releaseDate,
-        now: Date.parse("2026-04-28T12:00:00.000Z"),
-        bucket: 0.99,
-      }),
-    ).toBe(true);
-  });
-
-  it("maps the maximum 32-bit slot to a bucket strictly less than 1", () => {
-    const allOnes = "ffffffff-ffff-ffff-ffff-ffffffffffff";
-    const allZeros = "00000000-0000-0000-0000-000000000000";
-    expect(bucketFromStagingUserId(allOnes)).toBeLessThan(1);
-    expect(bucketFromStagingUserId(allOnes)).toBeGreaterThan(0.999);
-    expect(bucketFromStagingUserId(allZeros)).toBe(0);
-  });
-
+describe("resolveStagingUserId", () => {
   it("creates and then reuses the on-disk staging user id", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "paseo-updater-id-"));
     const filePath = path.join(tempDir, ".updaterId");
@@ -489,229 +534,3 @@ describe("shouldAdmitToRollout", () => {
     }
   });
 });
-
-describe("Mac bundle replacement", () => {
-  it("resolves the installed app and rejects translocated launches", () => {
-    expect(macAppPath("/Applications/ClawMuse.app/Contents/MacOS/ClawMuse")).toBe(
-      "/Applications/ClawMuse.app",
-    );
-    expect(() => macAppPath("/AppTranslocation/id/ClawMuse.app/Contents/MacOS/ClawMuse")).toThrow(
-      "Applications",
-    );
-    expect(() => macAppPath("/usr/bin/node")).toThrow("Applications");
-  });
-
-  it.runIf(process.platform !== "win32")(
-    "swaps complete bundles using literal paths after the app exits",
-    async () => {
-      const fixture = await createMacBundleFixture();
-      try {
-        const result = spawnSync(
-          "/bin/bash",
-          [
-            fixture.script,
-            fixture.staging,
-            fixture.target,
-            "2147483647",
-            "0",
-            "0",
-            "^/not-a-running-clawmuse/",
-          ],
-          { encoding: "utf8" },
-        );
-        expect(result.status, result.stderr).toBe(0);
-        expect(await readFile(path.join(fixture.target, "Contents", "version"), "utf8")).toBe(
-          "new",
-        );
-        await expect(access(fixture.staging)).rejects.toMatchObject({ code: "ENOENT" });
-      } finally {
-        await rm(fixture.root, { recursive: true, force: true });
-      }
-    },
-  );
-
-  it.runIf(process.platform !== "win32")(
-    "keeps the installed app when it has not exited",
-    async () => {
-      const fixture = await createMacBundleFixture();
-      try {
-        const result = spawnSync(
-          "/bin/bash",
-          [
-            fixture.script,
-            fixture.staging,
-            fixture.target,
-            String(process.pid),
-            "0",
-            "0",
-            "^/not-a-running-clawmuse/",
-          ],
-          { encoding: "utf8" },
-        );
-        expect(result.status).not.toBe(0);
-        expect(await readFile(path.join(fixture.target, "Contents", "version"), "utf8")).toBe(
-          "old",
-        );
-      } finally {
-        await rm(fixture.root, { recursive: true, force: true });
-      }
-    },
-  );
-
-  it.runIf(process.platform !== "win32")(
-    "restores the previous bundle if the replacement move fails",
-    async () => {
-      const fixture = await createMacBundleFixture();
-      try {
-        const bin = path.join(fixture.root, "bin");
-        await mkdir(bin);
-        const mv = path.join(bin, "mv");
-        // Inject a failed second rename while all successful moves use the real filesystem.
-        await writeFile(
-          mv,
-          '#!/usr/bin/env bash\nif [ "$1" = "$FAIL_MOVE_SOURCE" ]; then exit 1; fi\nexec /bin/mv "$@"\n',
-        );
-        await chmod(mv, 0o700);
-        const result = spawnSync(
-          "/bin/bash",
-          [
-            fixture.script,
-            fixture.staging,
-            fixture.target,
-            "2147483647",
-            "0",
-            "0",
-            "^/not-a-running-clawmuse/",
-          ],
-          {
-            encoding: "utf8",
-            env: {
-              ...process.env,
-              PATH: `${bin}:${process.env.PATH}`,
-              FAIL_MOVE_SOURCE: path.join(fixture.staging, path.basename(fixture.target)),
-            },
-          },
-        );
-        expect(result.status).not.toBe(0);
-        expect(await readFile(path.join(fixture.target, "Contents", "version"), "utf8")).toBe(
-          "old",
-        );
-      } finally {
-        await rm(fixture.root, { recursive: true, force: true });
-      }
-    },
-  );
-});
-
-async function createMacBundleFixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "clawmuse-bundle-test-"));
-  const target = path.join(root, "ClawMuse '$ test.app");
-  const staging = path.join(root, "staging");
-  const candidate = path.join(staging, path.basename(target));
-  await mkdir(path.join(target, "Contents"), { recursive: true });
-  await mkdir(path.join(candidate, "Contents"), { recursive: true });
-  await writeFile(path.join(target, "Contents", "version"), "old");
-  await writeFile(path.join(candidate, "Contents", "version"), "new");
-  const script = path.join(root, "install.sh");
-  await writeFile(script, MAC_BUNDLE_INSTALL_SCRIPT);
-  return { root, target, staging, script };
-}
-
-describe.runIf(process.platform === "darwin")("Mac archive preparation", () => {
-  it("checks the exact date build identity separately from the native marketing version", async () => {
-    const fixture = await createMacArchiveFixture("1.5.5+1108");
-    try {
-      const input = {
-        zipPath: fixture.zip,
-        executable: fixture.executable,
-        bundleId: "sh.paseo.desktop",
-        version: "1.5.5+1108",
-      };
-      expect((await prepareMacBundleInstallation(input)).version).toBe("1.5.5+1108");
-      await expect(
-        prepareMacBundleInstallation({ ...input, version: "1.5.5+1109" }),
-      ).rejects.toThrow("does not match");
-    } finally {
-      await rm(fixture.root, { recursive: true, force: true });
-    }
-  });
-  it("extracts and checks a real ZIP without a Developer ID identity", async () => {
-    const fixture = await createMacArchiveFixture();
-    try {
-      const installation = await prepareMacBundleInstallation({
-        zipPath: fixture.zip,
-        executable: fixture.executable,
-        bundleId: "sh.paseo.desktop",
-        version: "0.13.0-beta.5",
-      });
-      expect(installation.appPath).toBe(fixture.target);
-      expect(installation.version).toBe("0.13.0-beta.5");
-      const result = spawnSync(
-        "/bin/bash",
-        [
-          fixture.script,
-          installation.staging,
-          installation.appPath,
-          "2147483647",
-          "0",
-          "0",
-          "^/not-a-running-clawmuse/",
-        ],
-        { encoding: "utf8" },
-      );
-      expect(result.status, result.stderr).toBe(0);
-      expect(await readFile(path.join(fixture.target, "Contents", "version"), "utf8")).toBe("new");
-    } finally {
-      await rm(fixture.root, { recursive: true, force: true });
-    }
-  });
-
-  it("rejects an archive with another application identity or version", async () => {
-    const fixture = await createMacArchiveFixture();
-    try {
-      for (const [bundleId, version] of [
-        ["another.app", "0.13.0-beta.5"],
-        ["sh.paseo.desktop", "0.13.0-beta.6"],
-      ]) {
-        await expect(
-          prepareMacBundleInstallation({
-            zipPath: fixture.zip,
-            executable: fixture.executable,
-            bundleId,
-            version,
-          }),
-        ).rejects.toThrow("does not match");
-        expect(await readFile(path.join(fixture.target, "Contents", "version"), "utf8")).toBe(
-          "old",
-        );
-      }
-    } finally {
-      await rm(fixture.root, { recursive: true, force: true });
-    }
-  });
-});
-
-async function createMacArchiveFixture(version = "0.13.0-beta.5") {
-  const fixture = await createMacBundleFixture();
-  const contents = path.join(fixture.staging, path.basename(fixture.target), "Contents");
-  await writeFile(
-    path.join(contents, "Info.plist"),
-    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sh.paseo.desktop</string><key>CFBundleShortVersionString</key><string>${version.split("+")[0]}</string><key>ClawMuseReleaseVersion</key><string>${version}</string></dict></plist>`,
-  );
-  await mkdir(path.join(contents, "MacOS"));
-  const binary = path.join(contents, "MacOS", "ClawMuse");
-  await writeFile(binary, "#!/bin/sh\nexit 0\n");
-  await chmod(binary, 0o700);
-  const zip = path.join(fixture.root, "ClawMuse.zip");
-  const compressed = spawnSync(
-    "/usr/bin/ditto",
-    ["-c", "-k", "--keepParent", path.dirname(contents), zip],
-    { encoding: "utf8" },
-  );
-  expect(compressed.status, compressed.stderr).toBe(0);
-  return {
-    ...fixture,
-    zip,
-    executable: path.join(fixture.target, "Contents", "MacOS", "ClawMuse"),
-  };
-}

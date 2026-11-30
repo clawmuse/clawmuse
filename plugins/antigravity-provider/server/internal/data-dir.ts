@@ -1,6 +1,5 @@
 import os from "node:os";
 import path from "node:path";
-import { hashAccountKey } from "@getpaseo/plugin/server/usage";
 
 export function resolveAntigravityDataDir(
   env: Readonly<Record<string, string | undefined>>,
@@ -26,14 +25,6 @@ export function resolveConversationTranscriptPath(dataDir: string, conversationI
 
 export function resolveConversationDatabasePath(dataDir: string, conversationId: string): string {
   return path.join(dataDir, "conversations", `${conversationId}.db`);
-}
-
-export function accountLocatorKey(
-  dataDir: string,
-  env: Readonly<Record<string, string | undefined>>,
-): string {
-  const accountHint = env.AGY_ACCOUNT?.trim();
-  return hashAccountKey(accountHint ? `${dataDir}::${accountHint}` : dataDir);
 }
 
 export function unrefTimer(timer: unknown): void {

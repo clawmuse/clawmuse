@@ -42,8 +42,12 @@ import {
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { useNetworkStatus } from "@/runtime/network-status/model";
+import {
+  getHostRuntimeStore,
+  useHostRuntimeConnectionStatuses,
+  useHosts,
+} from "@/runtime/host-runtime";
+import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
 import { useSessionStore } from "@/stores/session-store";
 
 const GOALS_REFRESH_MS = 30_000;
@@ -545,7 +549,10 @@ function GoalsScreenContent(): ReactElement {
     void runtime.runProbeCycleNow();
     void load();
   }, [load]);
-  const networkStatus = useNetworkStatus();
+  const hosts = useHosts();
+  const hostIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
+  const connectionStatuses = useHostRuntimeConnectionStatuses(hostIds);
+  const isNetworkOffline = useNetworkOfflineForHosts(connectionStatuses);
   const openPlan = useCallback(() => setSheet({ kind: "plan" }), []);
   const openCreate = useCallback(() => setSheet({ kind: "create" }), []);
   const openSubtask = useCallback(
@@ -631,7 +638,7 @@ function GoalsScreenContent(): ReactElement {
         testID="goals-list"
       >
         {notificationError ? <Alert variant="error" title={notificationError} /> : null}
-        {!networkStatus.online ? (
+        {isNetworkOffline ? (
           <View style={styles.inset} testID="goals-offline-notice">
             <Alert
               variant="warning"
@@ -642,7 +649,7 @@ function GoalsScreenContent(): ReactElement {
             </Alert>
           </View>
         ) : null}
-        {networkStatus.online || goals.length > 0 ? (
+        {!isNetworkOffline || goals.length > 0 ? (
           <GoalsScrollBody
             unavailable={unavailable}
             unavailableReason={unavailableReason}
