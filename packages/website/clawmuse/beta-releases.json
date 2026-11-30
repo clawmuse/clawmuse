@@ -1,9 +1,27 @@
 {
   "version": "1.6.2-beta.5",
   "checksumsUrl": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/SHA256SUMS.txt",
-  "publishedAt": "2026-11-30T05:29:51.553Z",
+  "publishedAt": "2026-11-30T05:35:15.963Z",
   "mirrored": true,
   "files": [
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "format": "RPM",
+      "filename": "ClawMuse-1.6.2-beta.5-aarch64.rpm",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-1.6.2-beta.5-aarch64.rpm",
+      "size": 114206705,
+      "sha256": "1003581170283be567fb50b970e21fb9e0e18d3cec4b0bb7370e7fd66d4c11a2"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "format": "DEB",
+      "filename": "ClawMuse-1.6.2-beta.5-amd64.deb",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-1.6.2-beta.5-amd64.deb",
+      "size": 138082556,
+      "sha256": "0e1e6a80d65f30b813ae56aede167a46978afbdf74aca4837b7cf5dce46b2535"
+    },
     {
       "platform": "android",
       "arch": "universal",
@@ -11,7 +29,17 @@
       "filename": "ClawMuse-1.6.2-beta.5-android.apk",
       "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-1.6.2-beta.5-android.apk",
       "size": 314092379,
-      "sha256": "c929ee33ccc96b19d30d09c74182f5000576bdd2dd3d3b3c4d543ef9ba3b38fe"
+      "sha256": "c929ee33ccc96b19d30d09c74182f5000576bdd2dd3d3b3c4d543ef9ba3b38fe",
+      "mirrored": true
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "format": "DEB",
+      "filename": "ClawMuse-1.6.2-beta.5-arm64.deb",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-1.6.2-beta.5-arm64.deb",
+      "size": 133668796,
+      "sha256": "1ed00c91351b8ed72c059965d405e9ecb9370cc8857971cd5ebe2c9809235f0b"
     },
     {
       "platform": "macos",
@@ -22,6 +50,42 @@
       "size": 190623584,
       "sha256": "31bf69dca56be57a3041574df017642d0e5abbd294dd345a266062a3812de1a5",
       "mirrored": true
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "format": "TAR.GZ",
+      "filename": "ClawMuse-1.6.2-beta.5-arm64.tar.gz",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-1.6.2-beta.5-arm64.tar.gz",
+      "size": 170527832,
+      "sha256": "48bf3e533794d7e39632893c568acb1c6ca5ecdeee5d036c704c9532c0a95aba"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "format": "TAR.GZ",
+      "filename": "ClawMuse-1.6.2-beta.5-x64.tar.gz",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-1.6.2-beta.5-x64.tar.gz",
+      "size": 167979264,
+      "sha256": "2c7b4dab1a5a3e30e04f14baebb894a9c88508a5eac6f9ca4c92aad5d9db6bef"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "format": "RPM",
+      "filename": "ClawMuse-1.6.2-beta.5-x86_64.rpm",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-1.6.2-beta.5-x86_64.rpm",
+      "size": 117909941,
+      "sha256": "8cc8ec6da18773d4b352b434940afedc3b41cafd4bab0b9f16fe7bff6eefcd8b"
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "format": "AppImage",
+      "filename": "ClawMuse-arm64.AppImage",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-arm64.AppImage",
+      "size": 176567956,
+      "sha256": "79d89590b1a1f48d32686d52cbfdd4df70157b5fd21ae0c2d69d068c9745fd26"
     },
     {
       "platform": "windows",
@@ -45,91 +109,12 @@
     },
     {
       "platform": "linux",
-      "arch": "arm64",
-      "format": "RPM",
-      "filename": "ClawMuse-1.6.1-beta.5-aarch64.rpm",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.1-beta.5/ClawMuse-1.6.1-beta.5-aarch64.rpm",
-      "size": 113327477,
-      "sha256": "df4c9731972a69c49eeac161999de3cd9f19341e8f10dcb5ed0f5e372029545e",
-      "version": "1.6.1-beta.5",
-      "mirrored": true
-    },
-    {
-      "platform": "linux",
-      "arch": "x64",
-      "format": "DEB",
-      "filename": "ClawMuse-1.6.1-beta.5-amd64.deb",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.1-beta.5/ClawMuse-1.6.1-beta.5-amd64.deb",
-      "size": 137364232,
-      "sha256": "f11b23596335953a7c61936f3c6b426a367ede19c3c477f49b5d983442a5819b",
-      "version": "1.6.1-beta.5",
-      "mirrored": true
-    },
-    {
-      "platform": "linux",
-      "arch": "arm64",
-      "format": "DEB",
-      "filename": "ClawMuse-1.6.1-beta.5-arm64.deb",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.1-beta.5/ClawMuse-1.6.1-beta.5-arm64.deb",
-      "size": 132949180,
-      "sha256": "3bc28fe89c69d4b21217cfeed9ea1694999a18a23989c9028d327d1b99c325d0",
-      "version": "1.6.1-beta.5",
-      "mirrored": true
-    },
-    {
-      "platform": "linux",
-      "arch": "arm64",
-      "format": "TAR.GZ",
-      "filename": "ClawMuse-1.6.1-beta.5-arm64.tar.gz",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.1-beta.5/ClawMuse-1.6.1-beta.5-arm64.tar.gz",
-      "size": 169277470,
-      "sha256": "82eda82d6b6553570c9224766090d9ec429bc78a7bbd8b614103ae0c50ffea61",
-      "version": "1.6.1-beta.5",
-      "mirrored": true
-    },
-    {
-      "platform": "linux",
-      "arch": "x64",
-      "format": "TAR.GZ",
-      "filename": "ClawMuse-1.6.1-beta.5-x64.tar.gz",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.1-beta.5/ClawMuse-1.6.1-beta.5-x64.tar.gz",
-      "size": 166747379,
-      "sha256": "854d83d2adc9991f89e3b7a3854f4c7831457b90b35fa9858ca53024e1ca9307",
-      "version": "1.6.1-beta.5",
-      "mirrored": true
-    },
-    {
-      "platform": "linux",
-      "arch": "x64",
-      "format": "RPM",
-      "filename": "ClawMuse-1.6.1-beta.5-x86_64.rpm",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.1-beta.5/ClawMuse-1.6.1-beta.5-x86_64.rpm",
-      "size": 116563133,
-      "sha256": "7d8d7f36d6a8b9f71487d7ac3b3d9cd7dc40c209ee8349f91e4bea0af7127266",
-      "version": "1.6.1-beta.5",
-      "mirrored": true
-    },
-    {
-      "platform": "linux",
-      "arch": "arm64",
-      "format": "AppImage",
-      "filename": "ClawMuse-arm64.AppImage",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.1-beta.5/ClawMuse-arm64.AppImage",
-      "size": 175194409,
-      "sha256": "e8ebf5963bd0f740d9754829cabf80466050a80624462e8135a6a4bf0bccd210",
-      "version": "1.6.1-beta.5",
-      "mirrored": true
-    },
-    {
-      "platform": "linux",
       "arch": "x64",
       "format": "AppImage",
       "filename": "ClawMuse-x86_64.AppImage",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.1-beta.5/ClawMuse-x86_64.AppImage",
-      "size": 171700434,
-      "sha256": "d73165fc3d410302acbc7144e066c449262b19c5ec3f50d6f85726f6e9e27011",
-      "version": "1.6.1-beta.5",
-      "mirrored": true
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.5/ClawMuse-x86_64.AppImage",
+      "size": 173073544,
+      "sha256": "072446b0c42e1e66960ff8850b6cf5f7902dec9fa92c51ae83345f0cc2867aef"
     }
   ]
 }
