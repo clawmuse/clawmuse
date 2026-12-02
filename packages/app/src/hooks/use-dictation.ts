@@ -1,3 +1,4 @@
+import { Buffer } from "buffer";
 import { accountRequest } from "@/clawmuse/transport";
 import { subscribeAccountChange } from "@/clawmuse/account-activity";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -8,6 +9,12 @@ import { DictationStreamSender } from "@/dictation/dictation-stream-sender";
 import { useDictationAudioSource } from "@/hooks/use-dictation-audio-source";
 import { generateMessageId } from "@/types/stream";
 import { AttemptGuard } from "@/utils/attempt-guard";
+import type { AppleDictationSession } from "@/voice/apple-dictation-session";
+import { createAppleDictation } from "@/voice/apple-input";
+import {
+  resolveCurrentVoiceInputPreference,
+  useVoiceInputPreference,
+} from "@/voice/dictation-source";
 import {
   DURATION_TICK_MS,
   PCM_DICTATION_FORMAT,
@@ -16,6 +23,8 @@ import {
   type UseDictationOptions,
   type UseDictationResult,
 } from "./use-dictation.shared";
+
+type ActiveDictationMode = "server" | "apple";
 
 export function useDictation(options: UseDictationOptions): UseDictationResult {
   const { t } = useTranslation();
@@ -28,6 +37,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     canStart,
     canConfirm,
     enableDuration = false,
+    appleDictation,
   } = options;
 
   const [isRecording, setIsRecording] = useState(false);
@@ -39,6 +49,14 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   const clearStartError = useCallback(() => setStartError(null), []);
   const [status, setStatus] = useState<DictationStatus>("idle");
   const latestPartialTranscriptRef = useRef("");
+
+  const voicePreference = useVoiceInputPreference();
+  const voicePreferenceRef = useRef(voicePreference);
+  voicePreferenceRef.current = voicePreference;
+
+  const [activeSource, setActiveSource] = useState<ActiveDictationMode | null>(null);
+  const activeModeRef = useRef<ActiveDictationMode>("server");
+  const failedModeRef = useRef<ActiveDictationMode | null>(null);
 
   const onTranscriptRef = useRef(onTranscript);
   useEffect(() => {
@@ -71,8 +89,6 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     isProcessingRef.current = isProcessing;
   }, [isProcessing]);
 
-  // duration is used for UI only; no need to mirror into a ref.
-
   const durationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const attemptGuardRef = useRef(new AttemptGuard());
   const actionGateRef = useRef<{ starting: boolean; confirming: boolean; cancelling: boolean }>({
@@ -80,6 +96,13 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     confirming: false,
     cancelling: false,
   });
+
+  const appleSessionRef = useRef<AppleDictationSession | null | undefined>(undefined);
+  if (appleDictation !== undefined) {
+    appleSessionRef.current = appleDictation;
+  } else if (appleSessionRef.current === undefined) {
+    appleSessionRef.current = createAppleDictation() ?? null;
+  }
 
   const officialClientRef = useRef(client);
   officialClientRef.current = client;
@@ -121,10 +144,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   }, []);
 
   const startDurationTracking = useCallback(() => {
-    if (!enableDuration) {
-      return;
-    }
-    if (durationIntervalRef.current) {
+    if (!enableDuration || durationIntervalRef.current) {
       return;
     }
     durationIntervalRef.current = setInterval(() => {
@@ -141,7 +161,11 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
   const reportError = useCallback(
     (err: unknown, context?: string) => {
-      const normalized = toError(err);
+      const original = toError(err);
+      const normalized =
+        activeModeRef.current === "apple" && original.message === "RecogRejected"
+          ? new Error(t("speechSettings.assistantPhase.recognition_failed"))
+          : original;
       if (normalized.name === "AttemptCancelledError") {
         return;
       }
@@ -153,11 +177,19 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       setError(normalized.message);
       onErrorRef.current?.(normalized);
     },
-    [setError],
+    [t],
   );
+
+  const publishPartialTranscript = useCallback((next: string) => {
+    latestPartialTranscriptRef.current = next;
+    setPartialTranscript(next);
+    onPartialTranscriptRef.current?.(next, { requestId: generateMessageId() });
+  }, []);
 
   const clearStreamingState = useCallback(() => {
     senderRef.current?.clearAll();
+    appleSessionRef.current?.clearAll();
+    failedModeRef.current = null;
     latestPartialTranscriptRef.current = "";
     setPartialTranscript("");
   }, []);
@@ -165,7 +197,6 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   const startNewStream = useCallback(
     async (reason: string) => {
       if (!client) throw new Error(t("privacy.unavailable"));
-
       await senderRef.current?.restartStream(reason);
     },
     [client, t],
@@ -181,10 +212,11 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       return;
     }
     return client.subscribeConnectionStatus((next) => {
-      if (next.status !== "connected") {
-        return;
-      }
-      if (!isRecordingRef.current) {
+      if (
+        next.status !== "connected" ||
+        !isRecordingRef.current ||
+        activeModeRef.current === "apple"
+      ) {
         return;
       }
       void startNewStream("reconnect").catch((err) => {
@@ -198,22 +230,16 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       return;
     }
     return client.on("dictation_stream_partial", (message) => {
-      if (message.type !== "dictation_stream_partial") {
+      if (message.type !== "dictation_stream_partial" || activeModeRef.current === "apple") {
         return;
       }
       const activeDictationId = senderRef.current?.getDictationId();
-      if (!activeDictationId) {
+      if (!activeDictationId || message.payload.dictationId !== activeDictationId) {
         return;
       }
-      if (message.payload.dictationId !== activeDictationId) {
-        return;
-      }
-      const next = message.payload.text ?? "";
-      latestPartialTranscriptRef.current = next;
-      setPartialTranscript(next);
-      onPartialTranscriptRef.current?.(next, { requestId: generateMessageId() });
+      publishPartialTranscript(message.payload.text ?? "");
     });
-  }, [client]);
+  }, [client, publishPartialTranscript]);
 
   const handleStreamingTranscriptionSuccess = useCallback(
     (text: string, requestId: string) => {
@@ -234,6 +260,13 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     [clearStreamingState],
   );
 
+  const hasCapturedSegments = useCallback((mode: ActiveDictationMode): boolean => {
+    if (mode === "apple") {
+      return Boolean(appleSessionRef.current?.hasSegments());
+    }
+    return Boolean(senderRef.current?.hasSegments());
+  }, []);
+
   const handleDictationFailure = useCallback(
     (failure: unknown) => {
       const normalized = toError(failure);
@@ -244,30 +277,42 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       isRecordingRef.current = false;
       setIsRecording(false);
 
-      if (senderRef.current?.hasSegments()) {
+      const mode = activeModeRef.current;
+      if (hasCapturedSegments(mode)) {
+        failedModeRef.current = mode;
         setStatus("failed");
         onPermanentFailureRef.current?.(normalized, { requestId: failureId });
       } else {
+        failedModeRef.current = null;
         setStatus("idle");
       }
 
       reportError(normalized, "Failed to complete dictation");
     },
-    [reportError, stopDurationTracking],
+    [hasCapturedSegments, reportError, stopDurationTracking],
   );
 
   const audio = useDictationAudioSource({
-    onPcmSegment: (audioData) => {
+    onPcmSegment: (audioData, pcmBytes) => {
+      if (activeModeRef.current === "apple") {
+        const bytes = pcmBytes ?? Uint8Array.from(Buffer.from(audioData, "base64"));
+        appleSessionRef.current?.append(bytes);
+        return;
+      }
       senderRef.current?.enqueueSegment(audioData);
     },
     onError: (err) => {
       onErrorRef.current?.(err);
     },
     onInterruption: () => {
-      try {
-        senderRef.current?.cancel();
-      } catch {
-        // no-op
+      if (activeModeRef.current === "apple") {
+        void appleSessionRef.current?.cancel().catch(() => undefined);
+      } else {
+        try {
+          senderRef.current?.cancel();
+        } catch {
+          // no-op
+        }
       }
       handleDictationFailure(new Error("Dictation was interrupted by another audio source."));
     },
@@ -276,6 +321,36 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   useEffect(() => {
     audioStopRef.current = audio.stop;
   }, [audio.stop]);
+
+  const handleAppleRecognitionError = useCallback(
+    (failure: Error) => {
+      // Confirmation and replay await the session result and report it exactly once.
+      if (isProcessingRef.current) return;
+      void audioStopRef.current().catch(() => undefined);
+      handleDictationFailure(failure);
+    },
+    [handleDictationFailure],
+  );
+
+  const startActiveRecognition = useCallback(
+    async (mode: ActiveDictationMode, locale: string) => {
+      if (mode === "apple") {
+        const appleSession = appleSessionRef.current;
+        if (!appleSession) {
+          throw new Error(t("speechSettings.appleUnavailable"));
+        }
+        await appleSession.start(generateMessageId(), locale, {
+          onPartial: publishPartialTranscript,
+          onError: handleAppleRecognitionError,
+        });
+        return;
+      }
+      if (client?.isConnected) {
+        await startNewStream("start");
+      }
+    },
+    [client, handleAppleRecognitionError, publishPartialTranscript, startNewStream, t],
+  );
 
   const startDictation = useCallback(async () => {
     if (
@@ -299,25 +374,37 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setPartialTranscript("");
     setDuration(0);
     setIsProcessing(false);
+    setActiveSource(null);
     setStatus("recording");
     clearStreamingState();
 
     let captureStarted = false;
     try {
-      if (!client) throw new Error(t("privacy.unavailable"));
+      const preference = await resolveCurrentVoiceInputPreference(voicePreferenceRef.current);
+      const mode: ActiveDictationMode = preference.isAppleLocalDictation ? "apple" : "server";
+      activeModeRef.current = mode;
+      setActiveSource(mode);
+
+      if (mode === "server" && !client) {
+        throw new Error(t("privacy.unavailable"));
+      }
+      if (mode === "apple" && !appleSessionRef.current) {
+        throw new Error(t("speechSettings.appleUnavailable"));
+      }
 
       await audio.start();
       captureStarted = true;
+      const recognitionStart = startActiveRecognition(mode, preference.appleSpeechLocale);
       isRecordingRef.current = true;
       setIsRecording(true);
       if (enableDuration) {
         startDurationTracking();
       }
-      if (client?.isConnected) {
-        await startNewStream("start");
-      }
+      await recognitionStart;
     } catch (err) {
+      if (err instanceof Error && err.name === "AttemptCancelledError") return;
       await audio.stop().catch(() => undefined);
+      await appleSessionRef.current?.cancel().catch(() => undefined);
       stopDurationTracking();
       isRecordingRef.current = false;
       setIsRecording(false);
@@ -338,8 +425,8 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     client,
     enableDuration,
     reportError,
+    startActiveRecognition,
     startDurationTracking,
-    startNewStream,
     stopDurationTracking,
     t,
   ]);
@@ -358,10 +445,14 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setError(null);
 
     try {
-      try {
-        senderRef.current?.cancel();
-      } catch {
-        // no-op
+      if (activeModeRef.current === "apple") {
+        await appleSessionRef.current?.cancel().catch(() => undefined);
+      } else {
+        try {
+          senderRef.current?.cancel();
+        } catch {
+          // no-op
+        }
       }
       await audio.stop();
     } catch (err) {
@@ -377,8 +468,22 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     }
   }, [audio, clearStreamingState, reportError, stopDurationTracking]);
 
+  const finalizeTranscriptForMode = useCallback(
+    async (mode: ActiveDictationMode): Promise<string | null> => {
+      if (mode === "apple") {
+        return appleSessionRef.current?.finish() ?? null;
+      }
+      const finalSeq = senderRef.current?.getFinalSeq() ?? -1;
+      if (finalSeq < 0) {
+        return null;
+      }
+      return ensureFinalTranscript(finalSeq);
+    },
+    [ensureFinalTranscript],
+  );
+
   const confirmDictation = useCallback(async () => {
-    if (actionGateRef.current.confirming) {
+    if (actionGateRef.current.confirming || actionGateRef.current.cancelling) {
       return;
     }
     if (!isRecordingRef.current || isProcessingRef.current) {
@@ -405,13 +510,11 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       isRecordingRef.current = false;
       setIsRecording(false);
 
-      const finalSeq = senderRef.current?.getFinalSeq() ?? -1;
-      if (finalSeq < 0) {
+      const transcriptText = await finalizeTranscriptForMode(activeModeRef.current);
+      if (transcriptText === null) {
         handleStreamingTranscriptionSuccess("", generateMessageId());
         return;
       }
-
-      const transcriptText = await ensureFinalTranscript(finalSeq);
       attemptGuardRef.current.assertCurrent(attemptId);
       handleStreamingTranscriptionSuccess(transcriptText, generateMessageId());
     } catch (err) {
@@ -425,28 +528,35 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   }, [
     audio,
     canConfirm,
+    finalizeTranscriptForMode,
     handleDictationFailure,
     handleStreamingTranscriptionSuccess,
     stopDurationTracking,
-    ensureFinalTranscript,
   ]);
 
   const retryFailedDictation = useCallback(async () => {
-    if (!senderRef.current?.hasSegments()) {
+    const mode = failedModeRef.current;
+    if (!mode || isProcessingRef.current || !hasCapturedSegments(mode)) {
       return;
     }
+    activeModeRef.current = mode;
     setError(null);
     setStatus("uploading");
     setIsProcessing(true);
     isProcessingRef.current = true;
 
     try {
-      if (!client?.isConnected) {
-        throw new Error(t("common.errors.daemonClientDisconnected"));
+      let text: string;
+      if (mode === "apple") {
+        text = await appleSessionRef.current!.retry();
+      } else {
+        if (!client?.isConnected) {
+          throw new Error(t("common.errors.daemonClientDisconnected"));
+        }
+        senderRef.current!.resetStreamForReplay();
+        const finalSeq = senderRef.current!.getFinalSeq();
+        text = await ensureFinalTranscript(finalSeq);
       }
-      senderRef.current.resetStreamForReplay();
-      const finalSeq = senderRef.current.getFinalSeq();
-      const text = await ensureFinalTranscript(finalSeq);
       handleStreamingTranscriptionSuccess(text, generateMessageId());
     } catch (err) {
       if (err instanceof Error && err.name === "AttemptCancelledError") {
@@ -459,6 +569,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     ensureFinalTranscript,
     handleDictationFailure,
     handleStreamingTranscriptionSuccess,
+    hasCapturedSegments,
     t,
   ]);
 
@@ -481,6 +592,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setError(null);
     setStartError(null);
     setStatus("idle");
+    void appleSessionRef.current?.cancel().catch(() => undefined);
     clearStreamingState();
   }, [clearStreamingState, stopDurationTracking]);
 
@@ -491,6 +603,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       attemptGuard.cancel();
       stopDurationTracking();
       void audioStop.current().catch(() => undefined);
+      appleSessionRef.current?.dispose();
       senderRef.current?.dispose();
     };
   }, [stopDurationTracking]);
@@ -504,6 +617,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
         isProcessingRef.current = false;
         setIsProcessing(false);
         senderRef.current?.cancel();
+        void appleSessionRef.current?.cancel().catch(() => undefined);
         isRecordingRef.current = false;
         setIsRecording(false);
         setStatus("idle");
@@ -518,6 +632,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     isProcessing,
     partialTranscript,
     volume: audio.volume,
+    activeSource: status === "idle" ? null : activeSource,
     duration,
     error,
     startError,

@@ -68,7 +68,9 @@ export const ru: TranslationResources = {
     intro:
       "Войдите в одну учётную запись на телефоне и компьютере для автоматического подключения. Первый вход на компьютере включает удалённый доступ.",
     email: "Электронная почта",
+    emailPlaceholder: "name@example.com",
     password: "Пароль",
+    passwordPlaceholder: "Ваш пароль",
     passwordHint: "Не менее 8 символов",
     forgotPassword: "Забыли пароль?",
     resetIntro:
@@ -1965,6 +1967,11 @@ export const ru: TranslationResources = {
   },
   onboarding: {
     tagline: "Превращайте идеи в действия.",
+    savedHost: {
+      failed: "Не удалось подключиться к {{hostName}}",
+      connecting: "Подключение к {{hostName}}",
+      reasonUnavailable: "Компьютер не принял соединение.",
+    },
     setup: {
       title: "Paseo",
       stepCounter: "Шаг {{current}} из {{total}}",
@@ -2577,6 +2584,10 @@ export const ru: TranslationResources = {
     loginRejected: "Вход отклонён (HTTP {{status}}). {{remedy}}",
     loginExpired: "Срок входа истёк {{relativeTime}}. {{remedy}}",
     title: "Использование плана",
+    tabs: {
+      quota: "Лимиты",
+      usage: "Расход",
+    },
     refresh: "Обновить",
     reorderCard: "Переместить {{source}}",
     sources: "Источники",

@@ -15,6 +15,7 @@ export interface MobileUpdatesViewProps {
   channel?: string;
   pendingId?: string;
   pending?: boolean;
+  requiresColdStart?: boolean;
   available?: boolean;
   checking?: boolean;
   downloading?: boolean;
@@ -34,7 +35,8 @@ export function updateStatus(props: MobileUpdatesViewProps, t: TFunction): strin
   if (props.downloading)
     return t("mobileUpdates.downloading", { percent: Math.round((props.progress ?? 0) * 100) });
   if (props.checking) return t("mobileUpdates.checking");
-  if (props.pending) return t("mobileUpdates.ready");
+  if (props.pending)
+    return t(props.requiresColdStart ? "mobileUpdates.coldStart" : "mobileUpdates.ready");
   if (props.error) return t("mobileUpdates.errorStatus");
   if (props.available) return t("mobileUpdates.available");
   if (props.checked) return t("mobileUpdates.current");
@@ -51,7 +53,7 @@ export function MobileUpdatesView(props: MobileUpdatesViewProps) {
     <SettingsSection
       title={t("mobileUpdates.title")}
       testID="mobile-updates-section"
-      info={t("mobileUpdates.explanation")}
+      info={props.requiresColdStart ? undefined : t("mobileUpdates.explanation")}
     >
       <View style={settingsStyles.card}>
         <View style={settingsStyles.row}>
@@ -113,7 +115,7 @@ export function MobileUpdatesView(props: MobileUpdatesViewProps) {
             >
               {t("mobileUpdates.check")}
             </Button>
-            {props.pending && (
+            {props.pending && props.onApply && (
               <Button onPress={props.onApply} disabled={busy} testID="mobile-apply-update">
                 {t("mobileUpdates.restart")}
               </Button>

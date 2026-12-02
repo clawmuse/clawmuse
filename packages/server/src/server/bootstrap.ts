@@ -1,4 +1,5 @@
 import { RemoteAccess } from "./remote-access.js";
+import { findCompletedReceiptAt } from "./message-receipts/index.js";
 import { resolvePluginsEnabled } from "@getpaseo/protocol/conversation-plugins";
 import { resolveRegionalRelayConfig } from "./regional-relay.js";
 import { brand } from "../brand.generated.js";
@@ -1029,6 +1030,8 @@ export async function createPaseoDaemon(
   });
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
   const agentManager = new AgentManager({
+    findCompletedReceiptAt: (agentId, recordedAt) =>
+      findCompletedReceiptAt(path.join(config.paseoHome, "agent-requests"), agentId, recordedAt),
     pluginLifecycle: pluginRuntime,
     pluginSessions: pluginRuntime,
     clients: initialAgentManagerState.clients,

@@ -1,10 +1,12 @@
-import { useVisibleHosts, useHostRuntimeLastError } from "@/runtime/host-runtime";
+import { useVisibleHosts } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useMemo, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { View, Text, ScrollView } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRouter } from "expo-router";
 import { Check, FolderOpen, Inbox, Plug, SquarePen } from "@/components/icons/app-icons";
+import { SavedHostRecoveryNotice } from "@/components/saved-host-connection-notice";
+import type { HostProfile } from "@/types/host-connection";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useOpenNewWorkspace } from "@/hooks/use-open-new-workspace";
@@ -73,7 +75,7 @@ export function OpenProjectScreen() {
     () => (
       <View style={styles.mobileSupport}>
         {hosts.map((host) => (
-          <HostError key={host.serverId} serverId={host.serverId} label={host.label} />
+          <HostError key={host.serverId} host={host} />
         ))}
         <Button
           variant="outline"
@@ -106,7 +108,7 @@ export function OpenProjectScreen() {
               <Text style={styles.heroSubtitle}>{t("openProject.onboarding.subtitle")}</Text>
             </View>
             {hosts.map((host) => (
-              <HostError key={host.serverId} serverId={host.serverId} label={host.label} />
+              <HostError key={host.serverId} host={host} />
             ))}
             <OnboardingChecklist
               serverId={hosts[0]?.serverId ?? null}
@@ -320,24 +322,13 @@ function ShortcutHints() {
   );
 }
 
-function HostError({ serverId, label }: { serverId: string; label: string }) {
-  const { t } = useTranslation();
+function HostError({ host }: { host: HostProfile }) {
   const router = useRouter();
-  const error = useHostRuntimeLastError(serverId);
   const manageHost = useCallback(
-    () => router.push(buildClientHostSettingsRoute(serverId)),
-    [router, serverId],
+    (serverId: string) => router.push(buildClientHostSettingsRoute(serverId)),
+    [router],
   );
-  return error ? (
-    <View style={styles.hostRecovery} testID={`host-recovery-${serverId}`}>
-      <Text accessibilityRole="alert" style={styles.hostError}>
-        {label}: {error}
-      </Text>
-      <Button size="sm" variant="secondary" onPress={manageHost} testID={`manage-host-${serverId}`}>
-        {t("workspace.route.manageHost")}
-      </Button>
-    </View>
-  ) : null;
+  return <SavedHostRecoveryNotice host={host} onManageHost={manageHost} />;
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -366,17 +357,6 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[4],
     gap: theme.spacing[3],
     alignItems: "stretch",
-  },
-  hostError: {
-    color: theme.colors.destructive,
-    fontSize: theme.fontSize.base,
-    textAlign: "left",
-  },
-  hostRecovery: {
-    width: "100%",
-    alignItems: "flex-start",
-    gap: theme.spacing[2],
-    marginBottom: theme.spacing[3],
   },
   column: {
     width: "100%",

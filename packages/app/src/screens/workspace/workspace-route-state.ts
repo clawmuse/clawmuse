@@ -8,12 +8,15 @@ export type WorkspaceRouteState =
   | {
       kind: "reconnecting";
       hostName: string;
+      hostAddress?: string | null;
       connectionStatus: Exclude<HostRuntimeConnectionStatus, "online">;
       lastError: string | null;
+      hasHydratedWorkspaces?: boolean;
     }
   | {
       kind: "unreachable";
       hostName: string;
+      hostAddress?: string | null;
       connectionStatus: Exclude<HostRuntimeConnectionStatus, "online">;
       lastError: string | null;
     }
@@ -30,12 +33,14 @@ export type WorkspaceRouteState =
 
 export function resolveWorkspaceRouteState(input: {
   hostName: string;
+  hostAddress?: string | null;
   connectionStatus: HostRuntimeConnectionStatus;
   lastError: string | null;
   workspace: WorkspaceDescriptor | null;
   hasHydratedWorkspaces: boolean;
   recovery: WorkspaceRecoveryModel;
 }): WorkspaceRouteState {
+  const hostAddress = input.hostAddress ?? null;
   if (input.workspace) {
     if (input.connectionStatus === "online") {
       if (input.recovery.kind === "recoverable" && input.recovery.phase === "restoring") {
@@ -47,8 +52,10 @@ export function resolveWorkspaceRouteState(input: {
     return {
       kind: "reconnecting",
       hostName: input.hostName,
+      hostAddress,
       connectionStatus: input.connectionStatus,
       lastError: input.lastError,
+      hasHydratedWorkspaces: input.hasHydratedWorkspaces,
     };
   }
 
@@ -56,6 +63,7 @@ export function resolveWorkspaceRouteState(input: {
     return {
       kind: "unreachable",
       hostName: input.hostName,
+      hostAddress,
       connectionStatus: input.connectionStatus,
       lastError: input.lastError,
     };

@@ -8,6 +8,7 @@ import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker-constants";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { hostLabelColorStyle } from "@/hosts/host-badge";
 import type { HostColor } from "@/hosts/appearance";
 import { useHosts } from "@/runtime/host-runtime";
@@ -139,6 +140,8 @@ function UsageModalHostSwitcher({
   );
 }
 
+type UsageSurfaceTab = "quota" | "usage";
+
 function HostUsageModal({
   serverId,
   hosts,
@@ -150,6 +153,7 @@ function HostUsageModal({
   onSelectHost: (serverId: string) => void;
 }) {
   const [monitoring, setMonitoring] = useState(false);
+  const [activeTab, setActiveTab] = useState<UsageSurfaceTab>("quota");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const openOptions = useCallback(() => setOptionsOpen(true), []);
   const { t } = useTranslation();
@@ -177,6 +181,16 @@ function HostUsageModal({
     [hostColors, views],
   );
   const hasAnyReadyHost = views.some(({ view }) => view.kind === "ready");
+  const hasHistoryData =
+    hasAnyReadyHost || hostHistories.some((entry) => entry.dailyUsage !== undefined);
+  const showTabs = views.some(({ view }) => view.kind !== "off" && view.kind !== "unavailable");
+  const tabOptions = useMemo<SegmentedControlOption<UsageSurfaceTab>[]>(
+    () => [
+      { value: "quota", label: t("providerUsage.tabs.quota"), testID: "usage-view-tab-quota" },
+      { value: "usage", label: t("providerUsage.tabs.usage"), testID: "usage-view-tab-usage" },
+    ],
+    [t],
+  );
   const { display } = useUsageDisplay(reports);
   const hostSelection = useMemo(
     () => ({ hosts, serverId, onSelect: onSelectHost }),
@@ -205,6 +219,41 @@ function HostUsageModal({
   const allHostsLabel = t("sidebar.display.hostFilter.all");
   const hostLabel = formatUsageHostLabel(hostSelection, allHostsLabel);
   const showHostLabels = selectedHosts.length > 1;
+  const quotaNodes = views.map(({ host, view }) => (
+    <HostUsageBody
+      key={host.serverId}
+      host={host}
+      view={view}
+      display={display}
+      onRefreshHost={refreshHost}
+      onOpenOptions={openOptions}
+      showHostLabel={showHostLabels}
+    />
+  ));
+
+  let modalBody: ReactNode;
+  if (monitoring) {
+    modalBody = selectedHosts.map((host) => (
+      <SettingsSection key={host.serverId} title={host.label}>
+        <UsageMonitoringSettings serverId={host.serverId} />
+      </SettingsSection>
+    ));
+  } else if (!showTabs || activeTab === "quota") {
+    modalBody = quotaNodes;
+  } else if (hasHistoryData) {
+    modalBody = (
+      <UsageHistoryCard
+        hostHistories={hostHistories}
+        scope={serverId === ALL_HOSTS_OPTION_ID ? "all" : "local"}
+        showHostChips={false}
+      />
+    );
+  } else if (views.some(({ view }) => view.kind === "loading")) {
+    modalBody = <UsageMessage text={t("providerUsage.loading")} />;
+  } else {
+    modalBody = quotaNodes;
+  }
+
   return (
     <UsageModalFrame {...props} actions={controls} subtitle={hostLabel}>
       {monitoring ? (
@@ -212,45 +261,31 @@ function HostUsageModal({
           {t("usageMonitoring.back")}
         </Button>
       ) : (
-        <UsageModalHostSwitcher
-          hosts={hosts}
-          hostColors={hostColors}
-          serverId={serverId}
-          allLabel={allHostsLabel}
-          onSelectHost={onSelectHost}
-        />
+        <>
+          {showTabs ? (
+            <SegmentedControl
+              options={tabOptions}
+              value={activeTab}
+              onValueChange={setActiveTab}
+              fill
+              style={styles.viewTabs}
+              testID="usage-view-tabs"
+            />
+          ) : null}
+          <UsageModalHostSwitcher
+            hosts={hosts}
+            hostColors={hostColors}
+            serverId={serverId}
+            allLabel={allHostsLabel}
+            onSelectHost={onSelectHost}
+          />
+        </>
       )}
       {/* Keyed by host so state the cards hold, such as a refresh in flight, never shows on another
           host's cards. The frame is not keyed: remounting it would dismiss a compact sheet, and
           Usage with it. */}
       <View key={serverId} style={styles.content} testID={`usage-host-${serverId}`}>
-        {monitoring ? (
-          selectedHosts.map((host) => (
-            <SettingsSection key={host.serverId} title={host.label}>
-              <UsageMonitoringSettings serverId={host.serverId} />
-            </SettingsSection>
-          ))
-        ) : (
-          <>
-            {hasAnyReadyHost ? (
-              <UsageHistoryCard
-                hostHistories={hostHistories}
-                scope={serverId === ALL_HOSTS_OPTION_ID ? "all" : "local"}
-              />
-            ) : null}
-            {views.map(({ host, view }) => (
-              <HostUsageBody
-                key={host.serverId}
-                host={host}
-                view={view}
-                display={display}
-                onRefreshHost={refreshHost}
-                onOpenOptions={openOptions}
-                showHostLabel={showHostLabels}
-              />
-            ))}
-          </>
-        )}
+        {modalBody}
       </View>
     </UsageModalFrame>
   );
@@ -327,6 +362,9 @@ function UsageModalFrame({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  viewTabs: {
+    marginBottom: theme.spacing[3],
+  },
   hostSwitcher: {
     marginBottom: theme.spacing[3],
   },

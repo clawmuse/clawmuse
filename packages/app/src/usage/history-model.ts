@@ -10,7 +10,7 @@ import {
 import { GEMINI_BRAND_GRADIENT, resolveModelFamily, type UsageModelFamilyId } from "./model-family";
 
 export type UsageHistoryHarness = UsageDailyModelEntry["harness"];
-export type HistoryRangeDays = 7 | 14 | 30;
+export type HistoryRangeDays = 1 | 7 | 14 | 30;
 export type HistoryBreakdownTab = "models" | "harnesses" | "hosts";
 
 export const HISTORY_HARNESS_ORDER: readonly UsageHistoryHarness[] = [
@@ -490,6 +490,7 @@ function matchesFilter(
 }
 
 function formatRangeLabel(rangeDays: HistoryRangeDays, isZh: boolean): string {
+  if (rangeDays === 1) return isZh ? "今天" : "Today";
   return isZh ? `近 ${rangeDays} 天` : `Last ${rangeDays} days`;
 }
 

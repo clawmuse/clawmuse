@@ -42,7 +42,7 @@ function ProfileSavedToastContent({
           accessibilityLabel={t("modelSelector.editProfileLabel", { name })}
           testID="model-profile-created-edit"
         >
-          {t("modelSelector.editProfiles")}
+          {t("settings.host.agentProfiles.editProfile")}
         </Button>
         <Button
           variant="outline"

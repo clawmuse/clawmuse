@@ -13,8 +13,9 @@ import { useDictation } from "@/hooks/use-dictation";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
+import { useVoiceInputPreference } from "@/voice/dictation-source";
 
-/** Uses the paired host's existing speech provider. Transcripts never submit a goal. */
+/** Uses Apple on-device speech when selected on iOS, otherwise the paired host's speech provider. Transcripts never submit a goal. */
 export function GoalDictationInput({
   repo,
   target,
@@ -47,6 +48,7 @@ export function GoalDictationInput({
       }),
     [bindings, repo, target.hostId],
   );
+  const { isAppleLocalDictation } = useVoiceInputPreference();
   const client = useHostRuntimeClient(source?.serverId ?? "");
   const onTranscript = useCallback(
     (text: string) => {
@@ -103,7 +105,7 @@ export function GoalDictationInput({
             size="sm"
             variant="outline"
             onPress={start}
-            disabled={!client?.isConnected || dictation.isProcessing}
+            disabled={(!isAppleLocalDictation && !client?.isConnected) || dictation.isProcessing}
             testID={`${testID}-record`}
           >
             {t("clawmuseStatus.goals.dictate")}

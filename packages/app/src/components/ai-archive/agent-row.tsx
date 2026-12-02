@@ -155,9 +155,9 @@ function formatProvenance(item: ArchiveRowItem, t: TFunction): string | null {
   return null;
 }
 
-function resolveReviewReasonText(item: ArchiveRowItem, t: TFunction): string | null {
+export function resolveReviewReasonText(item: ArchiveRowItem, t: TFunction): string | null {
   const { phase, reason, archivedBy } = item.entry;
-  if (phase === "archived" && archivedBy === "manual" && !reason) {
+  if (phase === "archived" && archivedBy === "manual") {
     return t("aiArchive.archivedManual");
   }
   if (!reason) return null;
@@ -375,7 +375,7 @@ function AgentRowActions({
             onPress={onArchive}
             testID={`ai-archive-manual-${item.agent.id}`}
           >
-            {t("aiArchive.archiveOne")}
+            {t(item.entry.phase === "ready" ? "aiArchive.archiveOne" : "aiArchive.manualOne")}
           </Button>
         </>
       ) : null}

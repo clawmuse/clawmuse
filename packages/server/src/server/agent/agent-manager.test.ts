@@ -7,7 +7,15 @@ import {
 } from "./agent-messages/index.js";
 import { describe, expect, test, vi, onTestFinished } from "vitest";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -38,6 +46,7 @@ import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { projectTimelineRows } from "./timeline-projection.js";
 import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { createAgentMessageDelivery } from "./agent-messages/index.js";
+import { findCompletedReceiptAt, MessageReceipts } from "../message-receipts/index.js";
 import {
   AgentTurnBusyError,
   sendPreparedPromptToAgent,
@@ -15378,6 +15387,41 @@ test("retained activity remains readable after closing a production-style runtim
   expect(h.manager.getAgent(agent.id)).toBeNull();
 });
 
+test("review of a retained long task keeps earlier requests with their final replies across pages", async () => {
+  const store = new RecordingTimelineStore();
+  const agentId = "long-task";
+  await store.appendCommitted(agentId, { type: "user_message", text: "Unrelated old task" });
+  await store.appendCommitted(agentId, { type: "user_message", text: "Check production" });
+  await store.appendCommitted(agentId, { type: "assistant_message", text: "Checking..." });
+  await store.appendCommitted(agentId, { type: "reasoning", text: "Inspecting the result" });
+  await store.appendCommitted(agentId, {
+    type: "assistant_message",
+    text: "Production is healthy",
+  });
+  for (let i = 0; i < 140; i++) {
+    await store.appendCommitted(agentId, { type: "error", message: String(i) });
+  }
+  await store.appendCommitted(agentId, { type: "user_message", text: "Plan the build" });
+  await store.appendCommitted(agentId, { type: "assistant_message", text: "Plan delivered" });
+  await store.appendCommitted(agentId, { type: "user_message", text: "Fix it and deploy" });
+  await store.appendCommitted(agentId, { type: "user_message", text: "Go ahead" });
+  for (let i = 0; i < 300; i++) {
+    await store.appendCommitted(agentId, { type: "error", message: String(i) });
+  }
+  await store.appendCommitted(agentId, { type: "assistant_message", text: "Still blocked" });
+  const manager = new AgentManager({ clients: {}, durableTimelineStore: store, logger });
+  expect(await manager.readAgentActivity(agentId, 2)).toEqual([
+    { type: "user_message", text: "Check production" },
+    { type: "assistant_message", text: "Production is healthy" },
+    { type: "user_message", text: "Plan the build" },
+    { type: "assistant_message", text: "Plan delivered" },
+    { type: "user_message", text: "Fix it and deploy" },
+    { type: "user_message", text: "Go ahead" },
+    { type: "error", message: "299" },
+    { type: "assistant_message", text: "Still blocked" },
+  ]);
+});
+
 test.each([false, true])(
   "cold task inspection uses and releases a history reader (failure=%s)",
   async (failure) => {
@@ -15392,11 +15436,23 @@ test.each([false, true])(
     const session = new TestAgentSession({ provider: "codex", cwd: tmpdir() });
     session.streamHistory = async function* () {
       if (failure) throw new Error("History read failed");
+      yield { type: "timeline", provider: "codex", item: { type: "user_message", text: "Deploy" } };
       yield {
         type: "timeline",
         provider: "codex",
-        item: { type: "assistant_message", text: "Build verified" },
+        item: { type: "assistant_message", text: "Deployed" },
       };
+      yield {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "user_message", text: "Fix the build" },
+      };
+      for (let index = 0; index < 100; index++) {
+        yield { type: "timeline", provider: "codex", item: { type: "reasoning", text: "Working" } };
+      }
+      for (const text of ["Build", " verified"]) {
+        yield { type: "timeline", provider: "codex", item: { type: "assistant_message", text } };
+      }
     };
     const close = vi.spyOn(session, "close");
     const client = new TestAgentClient();
@@ -15404,17 +15460,104 @@ test.each([false, true])(
     const manager = new AgentManager({ clients: { codex: client }, registry: h.storage, logger });
     const read = manager.readAgentActivity(agent.id);
     if (failure) await expect(read).rejects.toThrow("History read failed");
-    else
-      await expect(read).resolves.toEqual([{ type: "assistant_message", text: "Build verified" }]);
+    else {
+      const activity = await read;
+      expect(activity.slice(0, 3)).toEqual([
+        { type: "user_message", text: "Deploy" },
+        { type: "assistant_message", text: "Deployed" },
+        { type: "user_message", text: "Fix the build" },
+      ]);
+      expect(activity.at(-1)).toEqual({ type: "assistant_message", text: "Build verified" });
+      expect(activity.length).toBeLessThanOrEqual(33);
+    }
     expect(resume).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "history-only" }),
       expect.any(Object),
       expect.objectContaining({ agentId: agent.id }),
-      { purpose: "history" },
+      {
+        purpose: "history",
+        activity: { lastUserMessageAt: record.lastUserMessageAt ?? undefined },
+      },
     );
     expect(close).toHaveBeenCalledOnce();
     expect(manager.getAgent(agent.id)).toBeNull();
     expect((await h.storage.get(agent.id))?.archivedAt).toBeFalsy();
+  },
+);
+
+test.each(["matching", "different", "missing"] as const)(
+  "cold activity at a timestamp boundary checks the latest delivered prompt (%s receipt)",
+  async (receipt) => {
+    const h = idleCleanupHarness();
+    const agent = await h.create();
+    await h.manager.closeAgent(agent.id);
+    const record = (await h.storage.get(agent.id))!;
+    const recordedAt = "2026-12-02T00:01:00.000Z";
+    await h.storage.upsert({
+      ...record,
+      lastUserMessageAt: recordedAt,
+      persistence: { provider: "codex", sessionId: "history-only" },
+    });
+    const directory = join(record.cwd, "receipts");
+    const delivered = "Verify the deployed app";
+    if (receipt !== "missing") {
+      await new MessageReceipts(directory).send({
+        agentId: agent.id,
+        messageId: "check-build",
+        request: { prompt: buildAgentPrompt(delivered), activeTurnBehavior: "interrupt" },
+        send: (beforeDispatch) => beforeDispatch(),
+      });
+      const [file] = readdirSync(directory);
+      utimesSync(join(directory, file!), new Date(recordedAt), new Date(recordedAt));
+    }
+    const session = new TestAgentSession({ provider: "codex", cwd: record.cwd });
+    const latest = receipt === "different" ? "Check only the local build" : delivered;
+    session.streamHistory = async function* () {
+      yield {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "user_message", text: delivered },
+      };
+      yield { type: "timeline", provider: "codex", item: { type: "user_message", text: latest } };
+      yield {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "assistant_message", text: "Checks passed" },
+      };
+    };
+    const close = vi.spyOn(session, "close");
+    const client: AgentClient = new TestAgentClient();
+    const boundary = Object.assign(new Error("Timestamp boundary"), {
+      code: "ACTIVITY_USER_TIME_BOUNDARY",
+    });
+    const resume = vi
+      .spyOn(client, "resumeSession")
+      .mockRejectedValueOnce(boundary)
+      .mockResolvedValue(session);
+    const manager = new AgentManager({
+      clients: { codex: client },
+      registry: h.storage,
+      logger,
+      findCompletedReceiptAt: (id, at) => findCompletedReceiptAt(directory, id, at),
+    });
+    const read = manager.readAgentActivity(agent.id);
+    if (receipt === "missing") {
+      await expect(read).rejects.toBe(boundary);
+      expect(resume).toHaveBeenCalledTimes(1);
+      expect(close).not.toHaveBeenCalled();
+      return;
+    }
+    if (receipt === "matching") {
+      expect((await read).at(-1)).toEqual({ type: "assistant_message", text: "Checks passed" });
+    } else {
+      await expect(read).rejects.toThrow("does not match its delivery receipt");
+    }
+    expect(resume.mock.calls.map((call) => call[3])).toEqual([
+      { purpose: "history", activity: { lastUserMessageAt: recordedAt } },
+      { purpose: "history", activity: { lastUserMessageAt: "2026-12-02T00:00:59.999Z" } },
+    ]);
+    expect(close).toHaveBeenCalledOnce();
+    expect(manager.getAgent(agent.id)).toBeNull();
   },
 );
 

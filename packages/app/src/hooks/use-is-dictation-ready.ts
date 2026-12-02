@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import type { HostRuntimeAgentDirectoryStatus } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { getVoiceReadinessState } from "@/utils/server-info-capabilities";
+import { useVoiceInputPreference } from "@/voice/dictation-source";
 
 function isLegacyDictationReady(agentDirectoryStatus: HostRuntimeAgentDirectoryStatus): boolean {
   return (
@@ -21,6 +22,7 @@ export function useIsDictationReady({
   isConnected: boolean;
   agentDirectoryStatus: HostRuntimeAgentDirectoryStatus;
 }): boolean {
+  const { isAppleLocalDictation } = useVoiceInputPreference();
   const dictationCapabilityEnabled = useSessionStore(
     useCallback(
       (state) => {
@@ -35,6 +37,10 @@ export function useIsDictationReady({
       [serverId],
     ),
   );
+
+  if (isAppleLocalDictation) {
+    return true;
+  }
 
   if (!isConnected) {
     return false;

@@ -25,6 +25,7 @@ export interface AgentLiveMeta {
 export interface ReviewEntry {
   phase: ReviewPhase;
   review?: AgentArchiveReview;
+  reviewedActivityAt?: number;
   reason?: string;
   archivedAt?: string;
   archivedBy?: "ai" | "manual";
@@ -79,6 +80,7 @@ export function deriveLiveRiskFlags(agent: AggregatedAgent, meta: AgentLiveMeta)
     hasError,
     hasBackgroundWork,
     hasChildren,
-    needsConfirmForManualArchive: isRunning || needsPermission || hasBackgroundWork || hasChildren,
+    needsConfirmForManualArchive:
+      isRunning || needsPermission || hasError || hasBackgroundWork || hasChildren,
   };
 }

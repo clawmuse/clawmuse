@@ -22,6 +22,8 @@ import {
 import { DriverProcess } from "./internal/process.js";
 import { Session } from "./internal/session.js";
 import { CredentialMonitor } from "./internal/credentials.js";
+import { resolveAntigravityDataDir } from "./internal/data-dir.js";
+import { readReviewActivity } from "./internal/review-activity.js";
 import {
   acpInitializeResultSchema,
   acpSessionListResultSchema,
@@ -34,6 +36,7 @@ const capabilities = [
   "prompt.command",
   "prompt.image",
   "session.can_stop_runtime",
+  "session.activity",
   "session.configure",
   "session.list",
   "session.persistence",
@@ -199,6 +202,7 @@ function createConnection(
   onInvalidateStatus: () => void,
 ): ProviderConnection {
   const sessions = new Map<string, Session>();
+  const activityReaders = new Set<string>();
   const sessionQueues = new Map<string, Promise<void>>();
   const activeOpens = new Map<string, Promise<void>>();
   const inFlight = new Set<Promise<void>>();
@@ -252,8 +256,32 @@ function createConnection(
   async function openSession(
     input: Extract<ProviderInput, { type: "session.open" }>,
   ): Promise<void> {
-    if (sessions.has(input.sessionId))
+    if (sessions.has(input.sessionId) || activityReaders.has(input.sessionId))
       throw new AntigravityError(`Session already exists: ${input.sessionId}`, "DUPLICATE_SESSION");
+    if (input.activity) {
+      const dataDir = resolveAntigravityDataDir({ ...launch.env, ...input.config.env });
+      const messages = await readReviewActivity(
+        dataDir,
+        input.persistence,
+        input.activity.lastUserMessageAt,
+      );
+      if (messages) {
+        activityReaders.add(input.sessionId);
+        emit({
+          type: "session.opened",
+          requestId: input.requestId,
+          sessionId: input.sessionId,
+          capabilities: [],
+          restoration: "core",
+          persistence: input.persistence,
+          cwd: input.config.cwd,
+        });
+        for (const item of messages)
+          emit({ type: "timeline.item", sessionId: input.sessionId, item });
+        emit({ type: "session.ready", requestId: input.requestId, sessionId: input.sessionId });
+        return;
+      }
+    }
     await ensureCatalog(input.config.cwd);
     if (sessions.has(input.sessionId))
       throw new AntigravityError(`Session already exists: ${input.sessionId}`, "DUPLICATE_SESSION");
@@ -339,6 +367,10 @@ function createConnection(
         await (await resolveSession(input.sessionId)).interrupt();
         break;
       case "session.close": {
+        if (activityReaders.delete(input.sessionId)) {
+          emit({ type: "session.closed", sessionId: input.sessionId });
+          break;
+        }
         const target = await resolveSession(input.sessionId);
         sessions.delete(input.sessionId);
         sessionQueues.delete(input.sessionId);

@@ -496,6 +496,81 @@ it("keeps a stale or busy task open when the host refuses archive", async () => 
   await expect.element(page.getByText("Task changed since review; read it again")).toBeVisible();
   expect(fixture.archived).not.toHaveBeenCalled();
   await expect.element(page.getByTestId("ai-archive-scan")).toBeEnabled();
+  fixture.confirm.mockResolvedValueOnce(false);
+  await page.getByTestId("ai-archive-manual-Completed work").click();
+  expect(fixture.confirm).toHaveBeenCalledOnce();
+  expect(fixture.manualArchive).not.toHaveBeenCalled();
+});
+
+it.each(["unchanged", "changed", "kept"] as const)(
+  "renews an expired approval once and checks the fresh evidence (%s)",
+  async (outcome) => {
+    fixture.agents = [makeAgent("Completed work")];
+    mount();
+    await page.getByTestId("ai-archive-scan").click();
+    await expect.element(page.getByText("Ready to archive", { exact: true })).toBeVisible();
+    const original = await fixture.review.mock.results[0].value;
+    fixture.apply.mockRejectedValueOnce(new Error("Archive review expired; scan again"));
+    fixture.review.mockResolvedValueOnce({
+      ...original,
+      token: outcome === "kept" ? null : "new-token",
+      eligible: outcome !== "kept",
+      reason: outcome === "unchanged" ? original.reason : "New evidence",
+    });
+    const action = outcome === "unchanged" ? "ai-archive-manual-Completed work" : "ai-archive-auto";
+    await page.getByTestId(action).click();
+    if (outcome === "unchanged") {
+      await expect.element(page.getByText("Archived", { exact: true })).toBeVisible();
+      expect(fixture.apply).toHaveBeenLastCalledWith("Completed work", "new-token");
+      expect(fixture.archived).toHaveBeenCalledOnce();
+    } else {
+      await expect.element(page.getByText("New evidence")).toBeVisible();
+      expect(fixture.apply).toHaveBeenCalledTimes(1);
+      expect(fixture.archived).not.toHaveBeenCalled();
+    }
+    expect(fixture.review).toHaveBeenCalledTimes(2);
+    expect(fixture.manualArchive).not.toHaveBeenCalled();
+  },
+);
+
+it("stops a batch during renewal without applying the new token", async () => {
+  fixture.agents = [makeAgent("Completed work")];
+  mount();
+  await page.getByTestId("ai-archive-scan").click();
+  await expect.element(page.getByText("Ready to archive", { exact: true })).toBeVisible();
+  const original = await fixture.review.mock.results[0].value;
+  let finish!: (review: AgentArchiveReview) => void;
+  fixture.review.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fixture.apply.mockRejectedValueOnce(new Error("Archive review expired; scan again"));
+  await page.getByTestId("ai-archive-auto").click();
+  await expect.element(page.getByText("Checking", { exact: true })).toBeVisible();
+  await page.getByTestId("ai-archive-stop").click();
+  await act(async () => finish({ ...original, token: "new-token" }));
+  await expect.element(page.getByTestId("ai-archive-scan")).toBeEnabled();
+  expect(fixture.apply).toHaveBeenCalledTimes(1);
+  expect(fixture.archived).not.toHaveBeenCalled();
+});
+
+it("withdraws the ready recommendation when the conversation changes after a scan", async () => {
+  mount();
+  await page.getByTestId("ai-archive-scan").click();
+  await expect.element(page.getByText("Ready to archive", { exact: true })).toBeVisible();
+  fixture.agents = [makeAgent("Completed work", { lastActivityAt: new Date("2026-11-12") })];
+  mount();
+  await expect
+    .element(page.getByText("The task changed. Check it again before archiving."))
+    .toBeVisible();
+  await expect.element(page.getByTestId("ai-archive-auto")).toBeDisabled();
+  fixture.confirm.mockResolvedValueOnce(false);
+  await page.getByTestId("ai-archive-manual-Completed work").click();
+  expect(fixture.confirm).toHaveBeenCalledOnce();
+  expect(fixture.apply).not.toHaveBeenCalled();
+  expect(fixture.manualArchive).not.toHaveBeenCalled();
 });
 
 it.each([

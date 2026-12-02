@@ -1,4 +1,5 @@
 import { generateProviderText, type HostTextGenerator } from "./text-generation.js";
+import { matchesTextDeliveryReceipt } from "../message-receipts/index.js";
 import type {
   AttachedAgentTool,
   PluginSessionsRuntime,
@@ -422,6 +423,7 @@ export interface CreateAgentOptions {
 }
 
 export interface AgentManagerOptions {
+  findCompletedReceiptAt?(agentId: string, recordedAt: string): Promise<string | null>;
   pluginLifecycle?: PluginLifecycle;
   /** An internal workspace makes every agent created inside it internal. */
   clients?: ProviderClientMap;
@@ -702,6 +704,74 @@ function attachManagedTurnIdentity(
   }
 }
 
+// Keep the latest request plus three earlier exchanges outside the recent activity
+// window. A late tool call should not displace the result of an earlier request.
+const REVIEW_USER_MESSAGES = 4;
+
+function prependReviewContext(
+  older: AgentTimelineItem[],
+  tail: AgentTimelineItem[],
+  missing: number,
+): number {
+  const prefix: AgentTimelineItem[] = [];
+  // If the tail starts mid-turn, it may already contain that turn's final reply.
+  // Only restore replies for requests preceding the current one.
+  let needsReply =
+    tail.find((item) => item.type === "user_message" || item.type === "assistant_message")?.type ===
+    "user_message";
+  for (let index = older.length - 1; index >= 0 && missing > 0; index--) {
+    const item = older[index]!;
+    if (item.type === "user_message") {
+      prefix.push(item);
+      missing--;
+      needsReply = true;
+    } else if (needsReply && item.type === "assistant_message") {
+      prefix.push(item);
+      needsReply = false;
+    }
+  }
+  tail.unshift(...prefix.toReversed());
+  return missing;
+}
+
+function taskActivityWindow(items: AgentTimelineItem[], limit: number): AgentTimelineItem[] {
+  if (limit <= 0 || items.length <= limit) return items;
+  const start = items.length - limit;
+  const tail = items.slice(start);
+  const missing = REVIEW_USER_MESSAGES - tail.filter((item) => item.type === "user_message").length;
+  prependReviewContext(items.slice(0, start), tail, missing);
+  return tail;
+}
+
+async function readTaskActivityPages(
+  fetch: (
+    options: AgentTimelineFetchOptions,
+  ) => AgentTimelineFetchResult | Promise<AgentTimelineFetchResult>,
+  limit: number,
+): Promise<AgentTimelineItem[]> {
+  let page = await fetch({ direction: "tail", limit });
+  const tail = page.rows.map((row) => row.item);
+  let missing = REVIEW_USER_MESSAGES - tail.filter((item) => item.type === "user_message").length;
+  while (missing > 0 && page.hasOlder && page.startSeq !== null) {
+    const cursor = { epoch: page.epoch, seq: page.startSeq };
+    page = await fetch({ direction: "before", cursor, limit: 128 });
+    if (
+      page.reset ||
+      page.gap ||
+      page.staleCursor ||
+      page.startSeq === null ||
+      page.startSeq >= cursor.seq
+    )
+      break;
+    missing = prependReviewContext(
+      page.rows.map((row) => row.item),
+      tail,
+      missing,
+    );
+  }
+  return tail;
+}
+
 function limitAgentStreamEventContent(event: AgentStreamEvent): AgentStreamEvent {
   return event.type === "timeline"
     ? { ...event, item: limitAgentTimelineItemContent(event.item) }
@@ -965,6 +1035,7 @@ export class AgentManager {
   private readonly stopListeners = new Set<(agentId: string) => void>();
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
+  private readonly findCompletedReceiptAt?: AgentManagerOptions["findCompletedReceiptAt"];
   private readonly durableTimelineStore?: AgentTimelineStore;
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
   private readonly backgroundTasks = new Set<Promise<void>>();
@@ -1007,6 +1078,7 @@ export class AgentManager {
     this.timelineStore = options.timelineStore ?? new InMemoryAgentTimelineStore();
     this.idFactory = options.idFactory ?? (() => randomUUID());
     this.registry = options.registry;
+    this.findCompletedReceiptAt = options.findCompletedReceiptAt;
     this.durableTimelineStore = options.durableTimelineStore;
     this.onAgentAttention = options.onAgentAttention;
     this.onAgentTurnStarted = options.onAgentTurnStarted;
@@ -1655,24 +1727,25 @@ export class AgentManager {
 
   /** Read retained history without starting a provider just to inspect a closed task. */
   async readAgentActivity(agentId: string, limit = 30): Promise<AgentTimelineItem[]> {
+    const readLive = () =>
+      readTaskActivityPages((options) => this.timelineStore.fetch(agentId, options), limit);
     if (this.timelineStore.has(agentId)) {
-      return this.timelineStore
-        .fetch(agentId, { direction: "tail", limit })
-        .rows.map((row) => row.item);
+      return readLive();
     }
-    const timeline = await this.durableTimelineStore?.fetchCommitted(agentId, {
-      direction: "tail",
-      limit,
-    });
-    if (timeline?.rows.length) return timeline.rows.map((row) => row.item);
+    const durable = this.durableTimelineStore;
+    if (durable) {
+      const retained = await readTaskActivityPages(
+        (options) => durable.fetchCommitted(agentId, options),
+        limit,
+      );
+      if (retained.length) return retained;
+    }
     // Production history belongs to providers; the optional durable store is not
     // installed by bootstrap. Open a history-only reader without registering or
     // changing the task's lifecycle, and always release it after inspection.
     return this.runLifecycleMutation(agentId, async () => {
       if (this.timelineStore.has(agentId)) {
-        return this.timelineStore
-          .fetch(agentId, { direction: "tail", limit })
-          .rows.map((row) => row.item);
+        return readLive();
       }
       const record = await this.registry?.get(agentId);
       if (!record) return [];
@@ -1686,21 +1759,71 @@ export class AgentManager {
         purpose: "history",
         resolveDefaultModel: false,
       });
-      const session = await this.requireClient(handle.provider).resumeSession(
-        handle,
-        config,
-        { agentId, env: record.launchEnv },
-        { purpose: "history" },
-      );
-      const items: AgentTimelineItem[] = [];
+      const openActivity = (lastUserMessageAt?: string) =>
+        this.requireClient(handle.provider).resumeSession(
+          handle,
+          config,
+          { agentId, env: record.launchEnv },
+          {
+            purpose: "history",
+            activity: { lastUserMessageAt },
+          },
+        );
+      let receipt: string | null = null;
+      const recordedAt = record.lastUserMessageAt ?? undefined;
+      const session = await openActivity(recordedAt).catch(async (error: unknown) => {
+        if (
+          !(error instanceof Error) ||
+          !("code" in error) ||
+          error.code !== "ACTIVITY_USER_TIME_BOUNDARY" ||
+          !this.findCompletedReceiptAt ||
+          !recordedAt
+        )
+          throw error;
+        receipt = await this.findCompletedReceiptAt(agentId, recordedAt);
+        if (!receipt) throw error;
+        // Read the adjacent second provisionally. Only a matching delivered user
+        // message below can make that replay available to the reviewer.
+        return openActivity(new Date(Date.parse(recordedAt) - 1).toISOString());
+      });
+      let items: AgentTimelineItem[] = [];
+      let previousTurnId: string | undefined;
+      let lastUserText: string | undefined;
       try {
-        for await (const rawEvent of session.streamHistory()) {
-          const event = limitAgentStreamEventContent(rawEvent);
+        for await (const event of session.streamHistory()) {
           if (event.type !== "timeline") continue;
-          items.push(...projectAgentMessages(event.item));
-          if (items.length > limit) items.splice(0, items.length - limit);
+          if (event.item.type === "user_message") lastUserText = event.item.text;
+          for (const item of projectAgentMessages(limitAgentTimelineItemContent(event.item))) {
+            const previous = items.at(-1);
+            if (
+              item.type === "assistant_message" &&
+              previous?.type === "assistant_message" &&
+              continuesAssistantMessage(
+                { item: previous, turnId: previousTurnId },
+                { item, turnId: event.turnId },
+              )
+            ) {
+              // Replay can stream thousands of chunks for one reply. Keep both ends of
+              // very long replies for the reviewer's separate opening and evidence excerpts.
+              const text = previous.text + item.text;
+              items[items.length - 1] = {
+                ...previous,
+                text:
+                  text.length <= 32_000
+                    ? text
+                    : text.slice(0, 8_000) + "\n[…]\n" + text.slice(-16_000),
+              };
+            } else {
+              items.push(item);
+            }
+            previousTurnId = event.turnId;
+          }
+          if (limit > 0 && items.length > 2 * limit + 2) items = taskActivityWindow(items, limit);
         }
-        return items;
+        if (receipt && !matchesTextDeliveryReceipt(lastUserText, receipt)) {
+          throw new Error("Latest conversation turn does not match its delivery receipt");
+        }
+        return taskActivityWindow(items, limit);
       } finally {
         await this.closeUnregisteredSession(session);
       }

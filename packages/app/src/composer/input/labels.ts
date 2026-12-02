@@ -40,6 +40,7 @@ export function resolveVoiceAccessibilityLabel(input: {
   isRealtimeVoiceForCurrentAgent: boolean;
   isMuted: boolean;
   isDictating: boolean;
+  source?: "apple" | "server" | null;
   t: TFunction;
 }): string {
   if (input.isRealtimeVoiceForCurrentAgent) {
@@ -48,7 +49,14 @@ export function resolveVoiceAccessibilityLabel(input: {
       : input.t("composer.voice.muteVoiceMode");
   }
   if (input.isDictating) return input.t("composer.voice.stopDictation");
-  return input.t("composer.voice.startDictation");
+  const label = input.t("composer.voice.startDictation");
+  if (!input.source) return label;
+  return [
+    label,
+    input.t(
+      input.source === "apple" ? "speechSettings.appleLocal" : "speechSettings.hostRecognition",
+    ),
+  ].join(", ");
 }
 
 export function resolveVoiceTooltipText(input: {

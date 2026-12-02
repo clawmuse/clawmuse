@@ -1,3 +1,5 @@
+import { insertAtSelection } from "@/composer/insert-text";
+import type { ComposerInputSnapshot } from "./input";
 import type { SendShortcut } from "@/hooks/use-settings";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
@@ -40,31 +42,24 @@ export function resolveComposerSurfacePresentation(
   return showOverlay && !showDictationTranscript ? OVERLAY_PRESENTATION : INPUT_PRESENTATION;
 }
 
-function appendDictationTranscript(value: string, text: string): string {
-  if (!text) return value;
-  const shouldPad = value.length > 0 && !/\s$/.test(value);
-  return `${value}${shouldPad ? " " : ""}${text}`;
-}
+const CJK_BOUNDARY =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 
-/** Streaming results replace the spoken suffix; accepting must not append it twice. */
-export class DictationComposerDraft {
-  private originalText: string | null = null;
-
-  begin(text: string): void {
-    this.originalText ??= text;
-  }
-
-  preview(transcript: string): string | null {
-    return this.originalText === null
-      ? null
-      : appendDictationTranscript(this.originalText, transcript);
-  }
-
-  takeOriginal(): string | null {
-    const originalText = this.originalText;
-    this.originalText = null;
-    return originalText;
-  }
+/** Each recognizer update describes the entire spoken span, including corrections. */
+export function insertDictationTranscript(
+  original: ComposerInputSnapshot,
+  transcript: string,
+): ComposerInputSnapshot {
+  if (!transcript) return original;
+  const { text, selection } = original;
+  // Only separate a new phrase appended at the end of a draft.
+  const appendSpace =
+    selection.start === text.length &&
+    selection.end === text.length &&
+    /\S$/u.test(text) &&
+    /^[\p{L}\p{N}]/u.test(transcript) &&
+    !CJK_BOUNDARY.test(text.slice(-1) + transcript[0]);
+  return insertAtSelection(original, appendSpace ? ` ${transcript}` : transcript);
 }
 
 interface StopRealtimeVoiceContext {
@@ -84,12 +79,12 @@ interface SendActionContext {
 }
 
 interface DictationTranscriptContext {
-  value: string;
+  original: ComposerInputSnapshot;
   defaultSendBehavior: SendBehavior;
   isAgentRunning: boolean;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   onSubmit: (payload: MessagePayload) => void;
-  replaceText: (text: string) => void;
+  replaceText: (text: string, selection?: ComposerInputSnapshot["selection"]) => void;
   attachments: MessagePayload["attachments"];
   cwd: string;
   autoSend: boolean;
@@ -97,14 +92,9 @@ interface DictationTranscriptContext {
 
 export function applyDictationTranscript(text: string, ctx: DictationTranscriptContext): void {
   if (!text) return;
-  const nextValue = appendDictationTranscript(ctx.value, text);
-
-  if (!ctx.autoSend) {
-    ctx.replaceText(nextValue);
-    return;
-  }
-
-  ctx.replaceText(nextValue);
+  const { text: nextValue, selection } = insertDictationTranscript(ctx.original, text);
+  ctx.replaceText(nextValue, selection);
+  if (!ctx.autoSend) return;
 
   if (ctx.defaultSendBehavior === "queue" && ctx.isAgentRunning && ctx.onQueue) {
     ctx.onQueue({ text: nextValue, attachments: ctx.attachments, cwd: ctx.cwd });
@@ -137,7 +127,11 @@ export function computeCanStartDictation(input: {
   isReadyForDictation: boolean | undefined;
   disabled: boolean;
   dictationUnavailableMessage: string | null | undefined;
+  isLocalDictation?: boolean;
 }): boolean {
+  if (input.isLocalDictation) {
+    return !input.disabled && !input.dictationUnavailableMessage;
+  }
   const socketConnected = input.client?.isConnected ?? false;
   const readyForDictation = input.isReadyForDictation ?? socketConnected;
   return (

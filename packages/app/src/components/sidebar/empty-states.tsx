@@ -6,6 +6,10 @@ import { StyleSheet } from "react-native-unistyles";
 import { useClawMuseDeviceLabel } from "@/clawmuse/device-label";
 import { Button } from "@/components/ui/button";
 import {
+  formatSavedHostConnectionMessage,
+  useSavedHostConnections,
+} from "@/components/saved-host-connection-notice";
+import {
   getHostRuntimeStore,
   useHostRuntimeConnectionStatuses,
   useVisibleHosts,
@@ -131,6 +135,7 @@ export function SidebarProjectEmptyState({
 }
 
 interface AwayHost {
+  serverId: string;
   label: string;
   connecting: boolean;
 }
@@ -161,6 +166,7 @@ function useProjectConnectivity(): SidebarProjectConnectivity {
     kind: "hosts-away",
     isFiltered,
     hosts: targets.map((host) => ({
+      serverId: host.serverId,
       label: deviceLabel(host.serverId, host.label),
       connecting: statuses.get(host.serverId) === "connecting",
     })),
@@ -207,6 +213,13 @@ function SidebarHostAwayEmptyState({
   onRefresh?: () => void;
 }) {
   const { t } = useTranslation();
+  const visibleHosts = useVisibleHosts();
+  const awayIds = useMemo(() => new Set(hosts.map((host) => host.serverId)), [hosts]);
+  const awayHosts = useMemo(
+    () => visibleHosts.filter((host) => awayIds.has(host.serverId)),
+    [awayIds, visibleHosts],
+  );
+  const failures = useSavedHostConnections(awayHosts);
   const clearHostFilters = useSidebarViewStore((state) => state.clearHostFilters);
   const handleRetry = useCallback(() => {
     const runtime = getHostRuntimeStore();
@@ -216,17 +229,26 @@ function SidebarHostAwayEmptyState({
   }, [onRefresh]);
 
   const [only] = hosts;
+  const onlyFailure =
+    hosts.length === 1 && only
+      ? failures.find((failure) => failure.serverId === only.serverId)
+      : undefined;
   let title = isFiltered
     ? t("sidebar.display.hostFilter.allOfflineTitle")
     : t("connectionResilience.list.hostsOfflineTitle");
   if (hosts.length === 1 && only) {
-    title = only.connecting
-      ? t("sidebar.display.hostFilter.connectingTitle", { name: only.label })
-      : t("sidebar.display.hostFilter.offlineTitle", { name: only.label });
+    title =
+      only.connecting && !onlyFailure?.reason
+        ? t("sidebar.display.hostFilter.connectingTitle", { name: only.label })
+        : t("sidebar.display.hostFilter.offlineTitle", { name: only.label });
   }
-  const description = isFiltered
+  const failureDetail = failures
+    .map((failure) => formatSavedHostConnectionMessage(failure, t))
+    .join("\n");
+  const fallbackDescription = isFiltered
     ? t("sidebar.display.hostFilter.offlineDescription")
     : t("connectionResilience.list.hostsOfflineDescription");
+  const description = failureDetail || fallbackDescription;
 
   return (
     <SidebarEmptyStateCard

@@ -274,7 +274,27 @@ Archive is a **soft delete**: the agent record stays on disk with `archivedAt` s
 
 **AI archive** in the sidebar lists unarchived agents with live runtime state per visible host (or across all visible hosts). You can switch hosts, inspect live status before scanning, check or manually archive individual agents, open an agent conversation directly, or archive verified completed tasks in one batch. Each host can configure dedicated AI archive models under `agents.metadataGeneration.aiArchiveProviders`, falling back to `agents.metadataGeneration.providers` and automatic provider discovery in disposable text-only sessions without workspace tools. A finished turn alone does not qualify: the review compares the latest user request, reply and recent activity, and must quote completion evidence from that reply. Missing history, errors, pending replies, permissions, background work and unarchived children keep the task open during AI review.
 
-An approval expires after ten minutes and belongs to the requesting session. Archive re-reads the
+To review a follow-up, the host can recover the last three requests together with their replies
+even when tool activity fills the recent timeline. The model first identifies the requested
+deliverable and its acceptance conditions without seeing the final reply. A fresh session
+then checks the final reply alongside relevant earlier deliveries. It still needs a verbatim
+quote from the latest reply to approve an archive. A request with an unresolved target or a
+reported omission from the requested scope stays open for clarification or follow-up. Before
+approval, a separate model session checks for a concrete contradiction between the requested
+outcome and the details of the final report. It can retain a task even when the summary says it
+finished, for example when the requested live verification stopped partway through. The review
+records user quotes for an observed fault and for any required test. If a report says its test
+bypassed the component that caused the fault, the task stays open. A general design change can
+qualify using implementation and test results that cover the requested change. For a progress
+inquiry, the reviewer also checks the requested work being followed up. The verified quote
+shown in the recommendation can come from a different part of the final reply if it better
+establishes what was delivered. For a request with independent outcomes, each needs its own
+supporting passage. A completed implementation with a concrete prerequisite for actual use
+stays open for clarification when the user has left the intended endpoint open. An explicitly
+requested code-only delivery can qualify when its implementation is complete.
+
+An approval belongs to the requesting session and expires after ten minutes or when a new review
+starts for the same agent. Archive re-reads the
 conversation revision and enters the same settled-task lifecycle guard used by the voice assistant.
 New activity or a background-work veto requires another check. When **Archive empty workspaces** is
 enabled in the AI archive sheet (on by default), archiving the last active agent in a workspace

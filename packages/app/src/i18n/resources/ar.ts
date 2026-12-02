@@ -68,7 +68,9 @@ export const ar: TranslationResources = {
     intro:
       "سجّل الدخول بالحساب نفسه على الهاتف والكمبيوتر للاتصال تلقائيًا. يؤدي تسجيل الدخول لأول مرة على الكمبيوتر إلى تفعيل الوصول عن بُعد.",
     email: "البريد الإلكتروني",
+    emailPlaceholder: "name@example.com",
     password: "كلمة المرور",
+    passwordPlaceholder: "أدخل كلمة المرور",
     passwordHint: "8 أحرف على الأقل",
     forgotPassword: "هل نسيت كلمة المرور؟",
     resetIntro: "أدخل بريد حسابك الإلكتروني لتلقي رابط إعادة تعيين كلمة المرور.",
@@ -1929,6 +1931,11 @@ export const ar: TranslationResources = {
   },
   onboarding: {
     tagline: "حوّل أفكارك إلى أفعال.",
+    savedHost: {
+      failed: "تعذر الاتصال بـ {{hostName}}",
+      connecting: "جارٍ الاتصال بـ {{hostName}}",
+      reasonUnavailable: "لم يقبل الكمبيوتر الاتصال.",
+    },
     setup: {
       title: "Paseo",
       stepCounter: "الخطوة {{current}} من {{total}}",
@@ -2532,6 +2539,10 @@ export const ar: TranslationResources = {
     loginRejected: "تم رفض تسجيل الدخول (HTTP {{status}}). {{remedy}}",
     loginExpired: "انتهت صلاحية تسجيل الدخول {{relativeTime}}. {{remedy}}",
     title: "استخدام الخطة",
+    tabs: {
+      quota: "الحصص",
+      usage: "الاستهلاك",
+    },
     refresh: "تحديث",
     reorderCard: "إعادة ترتيب {{source}}",
     sources: "المصادر",

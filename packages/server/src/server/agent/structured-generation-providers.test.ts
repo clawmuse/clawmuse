@@ -276,6 +276,7 @@ describe("resolveArchiveReviewProviders", () => {
     });
 
     expect(providers).toEqual([{ provider: "codex", model: "gpt-5.4" }]);
+    expect(snapshots.calls).toEqual([{ cwd: "/tmp/repo", wait: false }]);
   });
 
   test("falls back to metadataGeneration.providers when aiArchiveProviders is empty", async () => {

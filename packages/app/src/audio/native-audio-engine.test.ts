@@ -169,6 +169,7 @@ test("a failed native recording start rejects with a platform-neutral error", as
   });
 
   await expect(engine.startCapture()).rejects.toMatchObject({ reason: "startFailed" });
+  expect(fake.sessionActive()).toBe(false);
   await engine.destroy();
 });
 

@@ -1054,6 +1054,7 @@ test("parallel gates preserve every suite and reject failed, skipped or incomple
   for (const group of Object.keys(gateGroups)) {
     const plan = childPipeline({ group, source: "a".repeat(40), branch: "ci/cnb-test" });
     const [pipeline] = plan["ci/cnb-test"].api_trigger;
+    assert.equal(pipeline.runner.cpus, group.startsWith("browser") ? 32 : 16);
     assert.deepEqual(pipeline.services, [
       "docker",
       { name: "vscode", options: { keepAliveTimeout: "1m" } },
@@ -1061,7 +1062,7 @@ test("parallel gates preserve every suite and reject failed, skipped or incomple
     for (const stage of pipeline.stages) {
       assert.equal(
         stage.image,
-        stage.script === "bash scripts/cnb/ci.sh website"
+        /^bash scripts\/cnb\/ci\.sh (website$|app$|e2e )/.test(stage.script)
           ? websiteBrowserRuntime.image
           : "node:22-bookworm",
       );
@@ -1238,6 +1239,38 @@ test("release promotion requires every successful stage at the candidate SHA and
   groups.browser2.stages.at(-1).status = "success";
   delete groups.browser2;
   assert.throws(() => assertCandidateGates(report, source, branch), /Required CI/);
+});
+
+test("mobile fast release promotion validates local mobile checks and rejects desktop or web targets", async () => {
+  const { assertMobileFastGates } =
+    await import("../.agents/skills/fabu/scripts/candidate-refs.mjs");
+  const source = "c".repeat(40);
+  const branch = "release-candidate/v1.7.0-beta.1";
+  const report = {
+    kind: "mobile-fast-gates",
+    source,
+    branch,
+    platforms: ["ios"],
+    passed: true,
+    finishedAt: new Date().toISOString(),
+    checks: [
+      { name: "preflight", status: "success" },
+      { name: "format", status: "success" },
+      { name: "lint", status: "success" },
+      { name: "typecheck", status: "success" },
+      { name: "ios-fastlane-tests", status: "success" },
+    ],
+  };
+  assert.doesNotThrow(() => assertMobileFastGates(report, source, branch, ["ios"]));
+  assert.throws(
+    () => assertMobileFastGates(report, source, branch, ["ios", "macos"]),
+    /only cover/,
+  );
+  assert.throws(() => assertMobileFastGates(report, source, branch, ["web"]), /only cover/);
+  assert.throws(() => assertMobileFastGates(report, "d".repeat(40), branch, ["ios"]), /not passed/);
+  report.checks.pop();
+  assert.throws(() => assertMobileFastGates(report, source, branch, ["ios"]), /ios-fastlane-tests/);
+  assert.doesNotThrow(() => assertMobileFastGates(report, source, branch, ["android"]));
 });
 
 test("browser summaries flag losses from truncated or interrupted runs", async () => {

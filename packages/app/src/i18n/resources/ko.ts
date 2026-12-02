@@ -68,7 +68,9 @@ export const ko: TranslationResources = {
     intro:
       "휴대폰과 컴퓨터에서 같은 계정으로 로그인하면 자동으로 연결됩니다. 컴퓨터에서 처음 로그인하면 원격 접속이 활성화됩니다.",
     email: "이메일",
+    emailPlaceholder: "name@example.com",
     password: "비밀번호",
+    passwordPlaceholder: "비밀번호 입력",
     passwordHint: "8자 이상",
     forgotPassword: "비밀번호를 잊으셨나요?",
     resetIntro: "계정 이메일을 입력하면 비밀번호 재설정 링크를 보내드립니다.",
@@ -1943,6 +1945,11 @@ export const ko: TranslationResources = {
   },
   onboarding: {
     tagline: "아이디어를 행동으로.",
+    savedHost: {
+      failed: "{{hostName}}에 연결하지 못했습니다",
+      connecting: "{{hostName}}에 연결하는 중",
+      reasonUnavailable: "컴퓨터가 연결을 거부했습니다.",
+    },
     setup: {
       title: "Paseo",
       stepCounter: "{{total}}단계 중 {{current}}단계",
@@ -2546,6 +2553,10 @@ export const ko: TranslationResources = {
     loginRejected: "로그인이 거부되었습니다 (HTTP {{status}}). {{remedy}}",
     loginExpired: "로그인이 {{relativeTime}}에 만료되었습니다. {{remedy}}",
     title: "플랜 사용량",
+    tabs: {
+      quota: "한도",
+      usage: "사용량",
+    },
     refresh: "새로 고침",
     reorderCard: "{{source}} 순서 변경",
     sources: "소스",

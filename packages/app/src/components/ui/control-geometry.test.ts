@@ -21,6 +21,7 @@ import {
   TOOLBAR_DISC_SIZES,
   TOOLBAR_GLYPH_SIZES,
   TOOLBAR_RINGS,
+  TOOLBAR_VOICE_GLYPH_SIZES,
   toolbarGlyphColor,
   toolbarGlyphsFor,
   toolbarGlyphTone,
@@ -141,6 +142,7 @@ describe("toolbar glyphs and spacing", () => {
     expect(toolbarGlyphsFor("pointer").icon.size).toBeLessThan(TOOLBAR_CONTROL_SIZES.pointer);
     // A disc's solid glyph stays at the `md` size so the stop square does not fill its disc.
     expect(TOOLBAR_DISC_GLYPH_SIZES).toEqual({ touch: 20, pointer: 16 });
+    expect(TOOLBAR_VOICE_GLYPH_SIZES).toEqual({ touch: 24, pointer: 20 });
   });
 
   it("keeps a touch glyph beside a label at the label's 20pt scale", () => {

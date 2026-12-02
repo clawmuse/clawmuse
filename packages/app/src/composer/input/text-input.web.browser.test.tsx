@@ -1,9 +1,10 @@
+import type { ComposerInputSnapshot } from "./input";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { EditingTextInput as ComposerTextInput } from "@/components/ui/text-input/text-input.web";
 import type { EditingTextInputHandle as ComposerTextInputHandle } from "@/components/ui/text-input";
-import { DictationComposerDraft, applyDictationTranscript } from "./state";
+import { insertDictationTranscript, applyDictationTranscript } from "./state";
 
 interface MountedInput {
   root: Root;
@@ -86,24 +87,25 @@ describe("ComposerTextInput streaming dictation", () => {
   it("shows revised Chinese partials in the same editor and keeps the final text editable", () => {
     const mounted = mountInput(ignoreTextChange);
     const editor = mounted.textarea;
-    const draft = new DictationComposerDraft();
-    draft.begin("已有草稿");
-
-    act(() => mounted.inputRef.current?.replaceText(draft.preview("我希望")!));
-    expect(editor.value).toBe("已有草稿 我希望");
+    const original = { text: "已有草稿。", selection: { start: 4, end: 4 } };
+    const replace = (snapshot: ComposerInputSnapshot) =>
+      mounted.inputRef.current?.replaceText(snapshot.text, snapshot.selection);
+    act(() => replace(insertDictationTranscript(original, "我希望")));
+    expect(editor.value).toBe("已有草稿我希望。");
+    expect(editor.selectionEnd).toBe(7);
     expect(editor.getBoundingClientRect().height).toBeGreaterThan(0);
     expect(getComputedStyle(editor).visibility).toBe("visible");
 
-    act(() => mounted.inputRef.current?.replaceText(draft.preview("我希望可以边说边输出文字")!));
-    expect(editor.value).toBe("已有草稿 我希望可以边说边输出文字");
+    act(() => replace(insertDictationTranscript(original, "我希望可以边说边输出文字")));
+    expect(editor.value).toBe("已有草稿我希望可以边说边输出文字。");
 
     act(() => {
-      applyDictationTranscript("我希望可以边说边输出文字。", {
-        value: draft.takeOriginal()!,
+      applyDictationTranscript("我希望可以边说边输出文字", {
+        original,
         defaultSendBehavior: "interrupt",
         isAgentRunning: false,
         onQueue: undefined,
-        replaceText: (text) => mounted.inputRef.current?.replaceText(text),
+        replaceText: (text, selection) => mounted.inputRef.current?.replaceText(text, selection),
         onSubmit: () => {
           throw new Error("Stopping dictation must not send a message");
         },
@@ -114,23 +116,24 @@ describe("ComposerTextInput streaming dictation", () => {
       mounted.inputRef.current?.focus();
     });
     expect(mounted.container.querySelector("textarea")).toBe(editor);
-    expect(editor.value).toBe("已有草稿 我希望可以边说边输出文字。");
+    expect(editor.value).toBe("已有草稿我希望可以边说边输出文字。");
     expect(document.activeElement).toBe(editor);
     act(() => typeFromIme(editor, `${editor.value}继续编辑`));
-    expect(mounted.inputRef.current?.getText()).toBe("已有草稿 我希望可以边说边输出文字。继续编辑");
+    expect(mounted.inputRef.current?.getText()).toBe("已有草稿我希望可以边说边输出文字。继续编辑");
   });
 
   it("keeps the last visible partial for retry and restores the typed draft on discard", () => {
     const mounted = mountInput(ignoreTextChange);
-    const draft = new DictationComposerDraft();
-    draft.begin("不要丢失的草稿");
-    act(() => mounted.inputRef.current?.replaceText(draft.preview("正在识别")!));
-    expect(mounted.textarea.value).toBe("不要丢失的草稿 正在识别");
-    act(() => mounted.inputRef.current?.replaceText(draft.preview("重试后完整的文字")!));
-    expect(mounted.textarea.value).toBe("不要丢失的草稿 重试后完整的文字");
-    act(() => mounted.inputRef.current?.replaceText(draft.takeOriginal()!));
+    const original = { text: "不要丢失的草稿", selection: { start: 2, end: 4 } };
+    const replace = (snapshot: ComposerInputSnapshot) =>
+      mounted.inputRef.current?.replaceText(snapshot.text, snapshot.selection);
+    act(() => replace(insertDictationTranscript(original, "正在识别")));
+    expect(mounted.textarea.value).toBe("不要正在识别的草稿");
+    act(() => replace(insertDictationTranscript(original, "重试后完整的文字")));
+    expect(mounted.textarea.value).toBe("不要重试后完整的文字的草稿");
+    act(() => replace(original));
     expect(mounted.textarea.value).toBe("不要丢失的草稿");
-    expect(draft.preview("discarded late partial")).toBeNull();
+    expect([mounted.textarea.selectionStart, mounted.textarea.selectionEnd]).toEqual([2, 4]);
   });
 });
 

@@ -165,7 +165,9 @@ async function runProviderModelsJson(provider: string): Promise<ProviderModel[]>
   const transientNeedles = ["transport closed", "timed out", "timeout", "socket", "econn"];
 
   async function attemptRun(attempt: number): Promise<ProviderModel[]> {
-    const result = await ctx.paseo(["provider", "models", provider, "--json"]);
+    const result = await ctx.paseo(["provider", "models", provider, "--json"], {
+      timeout: 120_000,
+    });
     if (result.exitCode === 0) {
       return JSON.parse(result.stdout.trim()) as ProviderModel[];
     }

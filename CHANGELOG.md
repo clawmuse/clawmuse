@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.6.2-beta.9 - 2026-12-02
+
+### Improved
+
+- AI Archive now checks progress questions against the work they refer to and quotes the delivered result. It keeps tasks with outstanding approvals, deployment steps, or required device tests visible.
+- Archive review can recover complete replies from Antigravity history. New activity invalidates earlier approval, and empty-workspace cleanup rechecks for active work before archiving.
+
+## 1.6.2-beta.7 - 2026-12-01
+
+### Improved
+
+- Split Quota and Usage into separate tabs, default usage history to Today, and show full model names across two lines on mobile.
+- Refine the account card, paired-device list, and Cloud Space settings layout across desktop and mobile.
+- Enlarge the composer microphone button icon to balance the trailing action disc.
+
+### Fixed
+
+- Recover iOS microphone capture after idle sessions, missed audio interruption endings, and hardware sample-rate or route changes.
+- Reopen the Windows desktop window after installer updates.
+
 ## 1.6.2-beta.6 - 2026-11-30
 
 - **Multi-file HTML previews:** Preview local HTML projects with bundled files and dependencies directly in the workspace.

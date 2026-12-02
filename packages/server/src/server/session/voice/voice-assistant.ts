@@ -33,6 +33,8 @@ export interface AssistantTaskDetail extends AssistantTask {
   updatedAt: string;
   revision: string;
   lastMessage: string | null;
+  latestReplyOpening?: string;
+  previousTurns?: Array<{ request: string; reply: string | null }>;
   recentActivity: string;
   lastUserMessage: string | null;
   awaitingAgentReply: boolean;
@@ -1298,13 +1300,15 @@ export class VoiceAssistant {
     this.checkTaskRead(`get_task:${input.detail}`, task);
     const compact = {
       ...task,
+      previousTurns: undefined,
       lastMessage: task.lastMessage?.slice(-2400) ?? null,
       lastUserMessage: task.lastUserMessage?.slice(-1200) ?? null,
       recentActivity: task.recentActivity.slice(-1600),
     };
     const contextTruncated =
       !input.detail &&
-      (compact.lastMessage !== task.lastMessage ||
+      (Boolean(task.previousTurns?.length) ||
+        compact.lastMessage !== task.lastMessage ||
         compact.lastUserMessage !== task.lastUserMessage ||
         compact.recentActivity !== task.recentActivity);
     if (!contextTruncated) this.reviewedTasks.set(task.id, task.revision);

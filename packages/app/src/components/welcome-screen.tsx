@@ -1,16 +1,21 @@
-import { useEffect, useSyncExternalStore } from "react";
-import { Text, View, ScrollView } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Text, View, ScrollView, type LayoutChangeEvent } from "react-native";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
+import {
+  SavedHostConnectionNotice,
+  useSavedHostConnections,
+} from "@/components/saved-host-connection-notice";
 import { ClawMuseAccountPanel } from "@/clawmuse/account-panel";
 import { ClawMuseLogo } from "@/components/icons/clawmuse-logo";
 import { resolveAppVersion } from "@/utils/app-version";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 import { densityText } from "@/styles/density";
+import { welcomeContentJustification } from "@/components/welcome-host-failures";
 
 function useAnyHostOnline(serverIds: string[]): string | null {
   const runtime = getHostRuntimeStore();
@@ -56,7 +61,37 @@ export function WelcomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const hosts = useHosts();
-  const onlineId = useAnyHostOnline(hosts.map((host) => host.serverId));
+  const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
+  const onlineId = useAnyHostOnline(serverIds);
+  const failures = useSavedHostConnections(hosts);
+  const [justifyContent, setJustifyContent] = useState<"center" | "flex-start">("center");
+  const viewportHeight = useRef(0);
+  const contentHeight = useRef(0);
+  const verticalInsets = insets.top + insets.bottom;
+  const syncJustification = useCallback(() => {
+    const next = welcomeContentJustification({
+      viewportHeight: Math.max(0, viewportHeight.current - verticalInsets),
+      contentHeight: contentHeight.current,
+    });
+    setJustifyContent((current) => (current === next ? current : next));
+  }, [verticalInsets]);
+  useEffect(() => {
+    syncJustification();
+  }, [syncJustification]);
+  const handleViewportLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      viewportHeight.current = event.nativeEvent.layout.height;
+      syncJustification();
+    },
+    [syncJustification],
+  );
+  const handleContentLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      contentHeight.current = event.nativeEvent.layout.height;
+      syncJustification();
+    },
+    [syncJustification],
+  );
   useEffect(() => {
     if (onlineId) router.replace(buildOpenProjectRoute());
   }, [onlineId, router]);
@@ -65,15 +100,23 @@ export function WelcomeScreen() {
       style={styles.root}
       contentContainerStyle={[
         styles.container,
-        { paddingTop: insets.top, paddingBottom: insets.bottom },
+        { paddingTop: insets.top, paddingBottom: insets.bottom, justifyContent },
       ]}
+      onLayout={handleViewportLayout}
       testID="welcome-screen"
       keyboardShouldPersistTaps="handled"
     >
-      <View style={styles.content}>
+      <View style={styles.content} onLayout={handleContentLayout}>
         <ClawMuseLogo size={80} />
         <Text style={styles.title}>ClawMuse</Text>
         <Text style={styles.subtitle}>{t("onboarding.tagline")}</Text>
+        {failures.map((failure) => (
+          <SavedHostConnectionNotice
+            key={failure.serverId}
+            failure={failure}
+            testID={`welcome-host-failure-${failure.serverId}`}
+          />
+        ))}
         <ClawMuseAccountPanel />
         <Text style={styles.subtitle}>{formatVersionWithPrefix(resolveAppVersion())}</Text>
       </View>
@@ -82,7 +125,7 @@ export function WelcomeScreen() {
 }
 const styles = StyleSheet.create((theme) => ({
   root: { flex: 1, backgroundColor: theme.colors.surface0 },
-  container: { flexGrow: 1, justifyContent: "center", alignItems: "center" },
+  container: { flexGrow: 1, alignItems: "center" },
   content: {
     width: "100%",
     maxWidth: 468,

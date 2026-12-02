@@ -70,7 +70,9 @@ export const ptBR: TranslationResources = {
     intro:
       "Entre com a mesma conta no celular e no computador para conectá-los automaticamente. O primeiro acesso em um computador ativa o acesso remoto.",
     email: "E-mail",
+    emailPlaceholder: "name@example.com",
     password: "Senha",
+    passwordPlaceholder: "Sua senha",
     passwordHint: "Pelo menos 8 caracteres",
     forgotPassword: "Esqueceu a senha?",
     resetIntro: "Digite o e-mail da sua conta para receber um link de redefinição de senha.",
@@ -1969,6 +1971,11 @@ export const ptBR: TranslationResources = {
   },
   onboarding: {
     tagline: "Transforme suas ideias em ação.",
+    savedHost: {
+      failed: "Não foi possível conectar a {{hostName}}",
+      connecting: "Conectando a {{hostName}}",
+      reasonUnavailable: "O computador não aceitou a conexão.",
+    },
     setup: {
       title: "Paseo",
       stepCounter: "Etapa {{current}} de {{total}}",
@@ -2578,6 +2585,10 @@ export const ptBR: TranslationResources = {
     loginRejected: "Login rejeitado (HTTP {{status}}). {{remedy}}",
     loginExpired: "O login expirou {{relativeTime}}. {{remedy}}",
     title: "Uso do plano",
+    tabs: {
+      quota: "Cotas",
+      usage: "Consumo",
+    },
     refresh: "Atualizar",
     reorderCard: "Reordenar {{source}}",
     sources: "Fontes",

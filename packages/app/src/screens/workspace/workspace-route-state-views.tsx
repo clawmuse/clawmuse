@@ -1,17 +1,24 @@
+import { useMemo } from "react";
 import { Text, View } from "react-native";
-import { ArrowLeftToLine, RotateCw, Settings } from "@/components/icons/app-icons";
+import { AlertCircle, ArrowLeftToLine, RotateCw, Settings } from "@/components/icons/app-icons";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { savedHostFailureLabels } from "@/components/saved-host-connection-notice";
+import { describeWelcomeHostFailure } from "@/components/welcome-host-failures";
 import { formatConnectionStatus } from "@/utils/daemons";
 import type { WorkspaceRouteState } from "@/screens/workspace/workspace-route-state";
 import type { Theme } from "@/styles/theme";
 
+const ThemedAlertCircle = withUnistyles(AlertCircle);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
+});
+const warningIconMapping = (theme: Theme) => ({
+  color: theme.colors.statusWarning,
 });
 
 interface WorkspaceRouteStateActions {
@@ -82,11 +89,36 @@ export function renderWorkspaceRouteGate(input: {
   }
 }
 
+export function renderWorkspaceReconnectNotice(input: {
+  state: WorkspaceRouteState;
+  onRetryHost: () => void;
+  onManageHost: () => void;
+  bottomInset?: number;
+}): React.ReactNode {
+  // Once a host has hydrated workspaces in this session, mid-session disconnects are owned by
+  // non-shifting pane indicators/toasts so active timelines, tab bars, and retry actions stay stable.
+  if (input.state.kind !== "reconnecting" || input.state.hasHydratedWorkspaces) {
+    return null;
+  }
+  return (
+    <WorkspaceReconnectNotice
+      state={input.state}
+      onRetry={input.onRetryHost}
+      onManageHost={input.onManageHost}
+      bottomInset={input.bottomInset}
+    />
+  );
+}
+
 function getWorkspaceHostStateTitle(
   state: Extract<WorkspaceRouteState, { kind: "unreachable" }>,
   t: ReturnType<typeof useTranslation>["t"],
+  hasFailure: boolean,
 ): string {
-  if (state.connectionStatus === "connecting" || state.connectionStatus === "idle") {
+  if (
+    (state.connectionStatus === "connecting" || state.connectionStatus === "idle") &&
+    !hasFailure
+  ) {
     return t("workspace.route.connecting");
   }
   if (state.connectionStatus === "offline") {
@@ -203,6 +235,69 @@ function WorkspaceRecoveryInspectionFailed({
   );
 }
 
+function WorkspaceReconnectNotice({
+  state,
+  onRetry,
+  onManageHost,
+  bottomInset = 0,
+}: {
+  state: Extract<WorkspaceRouteState, { kind: "reconnecting" }>;
+  onRetry: () => void;
+  onManageHost: () => void;
+  bottomInset?: number;
+}) {
+  const { t } = useTranslation();
+  const labels = useMemo(() => savedHostFailureLabels(t), [t]);
+  const explained = describeWelcomeHostFailure({
+    reason: state.lastError,
+    status: state.connectionStatus,
+    labels,
+  });
+  if (!explained) {
+    return null;
+  }
+  const detail = [state.hostAddress, explained.summary, explained.raw]
+    .filter((line): line is string => Boolean(line))
+    .join("\n");
+
+  return (
+    <View
+      style={[styles.reconnectNotice, bottomInset > 0 ? { marginBottom: bottomInset } : null]}
+      testID="workspace-reconnect-failure"
+    >
+      <View style={styles.reconnectCopy}>
+        <View style={styles.reconnectTitleRow}>
+          <ThemedAlertCircle size={14} uniProps={warningIconMapping} />
+          <Text style={styles.reconnectTitle}>
+            {t("onboarding.savedHost.failed", { hostName: state.hostName })}
+          </Text>
+        </View>
+        <Text style={styles.reconnectDescription}>{detail}</Text>
+      </View>
+      <View style={styles.reconnectActions}>
+        <Button
+          size="sm"
+          variant="outline"
+          leftIcon={RotateCw}
+          onPress={onRetry}
+          testID="workspace-reconnect-retry"
+        >
+          {t("common.actions.retry")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          leftIcon={Settings}
+          onPress={onManageHost}
+          testID="workspace-reconnect-manage-host"
+        >
+          {t("workspace.route.manageHost")}
+        </Button>
+      </View>
+    </View>
+  );
+}
+
 function WorkspaceUnreachable({
   state,
   onRetry,
@@ -213,41 +308,68 @@ function WorkspaceUnreachable({
   onManageHost: () => void;
 }) {
   const { t } = useTranslation();
-  const canRetry = state.connectionStatus === "offline" || state.connectionStatus === "error";
+  const labels = useMemo(() => savedHostFailureLabels(t), [t]);
+  const explained = describeWelcomeHostFailure({
+    reason: state.lastError,
+    status: state.connectionStatus,
+    labels,
+  });
+  const hasFailure = explained !== null;
+  const canRetry =
+    state.connectionStatus === "offline" || state.connectionStatus === "error" || hasFailure;
+  const showSpinner =
+    (state.connectionStatus === "connecting" || state.connectionStatus === "idle") && !hasFailure;
+  const description = [
+    state.connectionStatus === "connecting" || state.connectionStatus === "idle"
+      ? state.hostName
+      : t("workspace.route.hostStatus", {
+          status: formatConnectionStatus(state.connectionStatus),
+        }),
+    state.hostAddress,
+  ]
+    .filter((line): line is string => Boolean(line))
+    .join("\n");
+  const errorText = explained
+    ? [explained.summary, explained.raw].filter((line): line is string => Boolean(line)).join("\n")
+    : state.lastError;
 
   return (
-    <View style={styles.emptyState}>
-      {state.connectionStatus === "connecting" || state.connectionStatus === "idle" ? (
+    <View style={styles.emptyState} testID="workspace-unreachable">
+      {showSpinner ? (
         <ThemedLoadingSpinner size="small" uniProps={foregroundMutedColorMapping} />
       ) : null}
       <View style={styles.textStack}>
-        <Text style={styles.title}>{getWorkspaceHostStateTitle(state, t)}</Text>
-        <Text style={styles.description}>
-          {state.connectionStatus === "connecting" || state.connectionStatus === "idle"
-            ? state.hostName
-            : t("workspace.route.hostStatus", {
-                status: formatConnectionStatus(state.connectionStatus),
-              })}
-        </Text>
-        {state.lastError ? (
+        <Text style={styles.title}>{getWorkspaceHostStateTitle(state, t, hasFailure)}</Text>
+        <Text style={styles.description}>{description}</Text>
+        {errorText ? (
           <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
             <TooltipTrigger asChild>
-              <Text style={styles.error} numberOfLines={3}>
-                {state.lastError}
+              <Text style={styles.error} numberOfLines={4}>
+                {errorText}
               </Text>
             </TooltipTrigger>
             <TooltipContent side="top" align="center" offset={8}>
-              <Text style={styles.errorTooltip}>{state.lastError}</Text>
+              <Text style={styles.errorTooltip}>{errorText}</Text>
             </TooltipContent>
           </Tooltip>
         ) : null}
       </View>
       {canRetry ? (
         <View style={styles.actions}>
-          <Button variant="default" leftIcon={RotateCw} onPress={onRetry}>
+          <Button
+            variant="default"
+            leftIcon={RotateCw}
+            onPress={onRetry}
+            testID="workspace-unreachable-retry"
+          >
             {t("common.actions.retry")}
           </Button>
-          <Button variant="outline" leftIcon={Settings} onPress={onManageHost}>
+          <Button
+            variant="outline"
+            leftIcon={Settings}
+            onPress={onManageHost}
+            testID="workspace-unreachable-manage-host"
+          >
             {t("workspace.route.manageHost")}
           </Button>
         </View>
@@ -325,5 +447,48 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
     flexWrap: "wrap",
     gap: theme.spacing[2],
+  },
+  reconnectNotice: {
+    flexShrink: 0,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[2],
+    marginHorizontal: theme.spacing[3],
+    marginVertical: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface2,
+  },
+  reconnectCopy: {
+    flex: 1,
+    minWidth: 180,
+    gap: theme.spacing[1],
+  },
+  reconnectTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1.5],
+  },
+  reconnectTitle: {
+    flex: 1,
+    minWidth: 0,
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+  reconnectDescription: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  reconnectActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: theme.spacing[1.5],
   },
 }));

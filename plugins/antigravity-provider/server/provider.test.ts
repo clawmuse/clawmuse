@@ -24,6 +24,100 @@ const fake = fileURLToPath(new URL("../test/agy.mjs", import.meta.url));
 const credentials = new CredentialMonitor({ read: readCredentialFile, intervalMs: 20 });
 const provider = createAntigravityProvider(undefined, credentials);
 
+it("reviews a closed conversation from its transcript without starting the driver", async () => {
+  const h = await harness();
+  const conversationId = "155a02b6-e019-462f-b0a2-b15f275ff1c9";
+  const logs = path.join(h.dataDir, "brain", conversationId, ".system_generated", "logs");
+  await mkdir(logs, { recursive: true });
+  const rows = [
+    {
+      type: "USER_INPUT",
+      source: "USER_EXPLICIT",
+      content: "<USER_REQUEST>Fix build</USER_REQUEST>",
+    },
+    { type: "PLANNER_RESPONSE", source: "MODEL", content: "Will look into it" },
+    { type: "GENERIC", source: "MODEL", content: "Done" },
+    { type: "PLANNER_RESPONSE", source: "MODEL", content: "Fixed the failing build" },
+  ].map((row, step_index) =>
+    JSON.stringify({
+      ...row,
+      step_index: step_index * 2,
+      created_at: "2026-11-30T10:27:14Z",
+      status: "DONE",
+    }),
+  );
+  await writeFile(path.join(logs, "transcript.jsonl"), [rows[0], ...rows].join("\n"));
+  const input = {
+    type: "session.open",
+    requestId: "read",
+    sessionId: "reader",
+    history: "replay",
+    config: { cwd: h.cwd, env: {}, mcpServers: {}, settings: {}, persist: false },
+    persistence: { version: 1, data: { conversationId } },
+    activity: { lastUserMessageAt: "2026-11-30T10:27:14.144Z" },
+  } as const;
+  await h.request(input);
+  expect(
+    h.events.filter((event) => event.type === "timeline.item").map((event) => event.item),
+  ).toEqual([
+    { type: "user_message", id: "user-0", text: "Fix build" },
+    { type: "assistant_message", id: "reply-6", text: "Fixed the failing build" },
+  ]);
+  await h.request({ type: "session.close", sessionId: "reader", requestId: "close" });
+  await h.request({
+    ...input,
+    requestId: "boundary",
+    activity: { lastUserMessageAt: "2026-11-30T10:27:15.000Z" },
+  });
+  expect(h.events).toContainEqual(
+    expect.objectContaining({
+      type: "request.failed",
+      requestId: "boundary",
+      error: expect.objectContaining({ code: "ACTIVITY_USER_TIME_BOUNDARY" }),
+    }),
+  );
+  await h.request({
+    ...input,
+    requestId: "stale",
+    activity: { lastUserMessageAt: "2026-12-01T00:00:00Z" },
+  });
+  expect(h.events).toContainEqual(
+    expect.objectContaining({ type: "request.failed", requestId: "stale" }),
+  );
+  const fullPath = path.join(logs, "transcript_full.jsonl");
+  const shortened = rows.join("\n").replace(" the failing ", "\\n<truncated 13 bytes>\\n");
+  await writeFile(path.join(logs, "transcript.jsonl"), shortened);
+  await h.request({ ...input, requestId: "missing-full" });
+  expect(h.events).toContainEqual(
+    expect.objectContaining({ type: "request.failed", requestId: "missing-full" }),
+  );
+  await writeFile(fullPath, rows.slice(0, -1).join("\n"));
+  await h.request({ ...input, requestId: "stale-full" });
+  expect(h.events).toContainEqual(
+    expect.objectContaining({ type: "request.failed", requestId: "stale-full" }),
+  );
+  await writeFile(fullPath, rows.join("\n"));
+  await h.request({ ...input, sessionId: "restored", requestId: "complete-full" });
+  expect(h.events).toContainEqual(
+    expect.objectContaining({
+      type: "timeline.item",
+      sessionId: "restored",
+      item: { type: "assistant_message", id: "reply-6", text: "Fixed the failing build" },
+    }),
+  );
+  for (const [requestId, lines] of [
+    ["truncated", [...rows, '{"step_index":']],
+    ["reordered", [...rows, rows[1]]],
+    ["conflicting-duplicate", [rows[0]!.replace("Fix build", "Other task"), ...rows]],
+    ["missing-start", rows.slice(1)],
+  ] as const) {
+    await writeFile(path.join(logs, "transcript.jsonl"), lines.join("\n"));
+    await h.request({ ...input, requestId });
+    expect(h.events).toContainEqual(expect.objectContaining({ type: "request.failed", requestId }));
+  }
+  await expect(stat(path.join(h.cwd, "argv.ndjson"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 it("registers the ACP provider without registering an account usage source", () => {
   const registrations: string[] = [];
   const server = {
@@ -474,6 +568,7 @@ it("starts via agy acp --stdio without full-access warnings, passes systemPrompt
     "prompt.command",
     "prompt.image",
     "session.can_stop_runtime",
+    "session.activity",
     "session.configure",
     "session.list",
     "session.persistence",

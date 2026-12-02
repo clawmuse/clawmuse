@@ -83,15 +83,30 @@ export async function openSettingsSection(page: Page, section: SettingsSection):
 export async function revealSettingsSidebarSection(
   page: Page,
   section: SettingsSection,
+  alsoVisibleSection?: SettingsSection,
 ): Promise<number> {
-  await page
-    .getByRole("navigation", { name: "Settings" })
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  const scrollBody = page.locator('[data-testid="settings-sidebar-scroll-body"]:visible');
+  await nav
     .getByRole("button", { name: SECTION_LABELS[section], exact: true })
     .scrollIntoViewIfNeeded();
-  const offset = await page
-    .getByTestId("settings-sidebar-scroll-body")
-    .evaluate((node) => node.scrollTop);
+  if (alsoVisibleSection) {
+    const companion = nav.getByRole("button", {
+      name: SECTION_LABELS[alsoVisibleSection],
+      exact: true,
+    });
+    const [bodyBox, companionBox] = await Promise.all([
+      scrollBody.boundingBox(),
+      companion.boundingBox(),
+    ]);
+    if (bodyBox && companionBox && companionBox.y < bodyBox.y + 8) {
+      await scrollSettingsSidebarUp(page, Math.ceil(bodyBox.y + 16 - companionBox.y));
+      await expect(companion).toBeInViewport();
+    }
+  }
+  const offset = await scrollBody.evaluate((node) => node.scrollTop);
   expect(offset).toBeGreaterThan(0);
+  await expectSettingsSidebarScrollSettled(page, offset);
   return offset;
 }
 

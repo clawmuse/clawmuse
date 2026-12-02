@@ -10,6 +10,7 @@ export const PROVIDER_CAPABILITIES = [
   "prompt.output_schema",
   "prompt.steer",
   "session.can_stop_runtime",
+  "session.activity",
   "session.archive",
   "session.configure",
   "session.launch_wrap",
@@ -363,6 +364,8 @@ export type ProviderInput =
       config: ProviderSessionConfig;
       persistence?: ProviderPersistence;
       history: "replay" | "skip";
+      /** Disposable activity reader; may emit only the conversation needed for a task review. */
+      activity?: { lastUserMessageAt?: string };
     }
   | { type: "session.prompt"; sessionId: string; prompt: ProviderPrompt }
   | { type: "session.interrupt"; requestId: string; sessionId: string }
@@ -829,6 +832,7 @@ export function requiredProviderCapabilities(input: ProviderInput): readonly Pro
       return ["session.list"];
     case "session.open": {
       const capabilities: ProviderCapability[] = [];
+      if (input.activity) capabilities.push("session.activity");
       if (input.persistence) capabilities.push("session.persistence");
       if (input.config.toolPolicy) capabilities.push("permission.tool_policy");
       if (input.config.wrap) capabilities.push("session.launch_wrap");
@@ -1098,6 +1102,7 @@ export const ProviderInputSchema: z.ZodType<ProviderInput> = z.discriminatedUnio
       config: sessionConfigSchema,
       persistence: persistenceSchema.optional(),
       history: z.enum(["replay", "skip"]),
+      activity: z.object({ lastUserMessageAt: z.string().optional() }).optional(),
     })
     .strict(),
   z

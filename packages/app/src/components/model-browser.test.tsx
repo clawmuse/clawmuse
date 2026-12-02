@@ -3,7 +3,10 @@
  */
 import React from "react";
 import { render } from "@testing-library/react";
+import { I18nextProvider } from "react-i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SheetHeaderView } from "@/components/adaptive-modal-sheet";
+import { i18n } from "@/i18n/i18next";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 
 const sheetScrollViewSpy = vi.hoisted(() => vi.fn());
@@ -49,14 +52,6 @@ vi.mock("@/constants/layout", async (importOriginal) => {
   };
 });
 
-vi.mock("react-i18next", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react-i18next")>();
-  return {
-    ...actual,
-    useTranslation: () => ({ t: (key: string) => key }),
-  };
-});
-
 import { ModelBrowser, useModelBrowser } from "./model-browser";
 
 const PROVIDERS: ProviderSelectorProvider[] = [
@@ -97,10 +92,10 @@ const PROVIDERS: ProviderSelectorProvider[] = [
 function noop() {}
 
 function Harness({
-  selectedProvider,
+  selectedProvider = "",
   scrolling = "sheet",
 }: {
-  selectedProvider: string;
+  selectedProvider?: string;
   scrolling?: "sheet" | "independent";
 }) {
   const state = useModelBrowser({
@@ -111,9 +106,14 @@ function Harness({
   });
   const { selectProviderTab } = state;
   React.useEffect(() => {
-    selectProviderTab(selectedProvider);
+    if (selectedProvider) selectProviderTab(selectedProvider);
   }, [selectedProvider, selectProviderTab]);
-  return <ModelBrowser state={state} onSelect={noop} scrolling={scrolling} />;
+  return (
+    <>
+      <SheetHeaderView header={state.header} onClose={noop} testID="model-browser-header" />
+      <ModelBrowser state={state} onSelect={noop} scrolling={scrolling} />
+    </>
+  );
 }
 
 beforeEach(() => {
@@ -122,7 +122,19 @@ beforeEach(() => {
   sheetFlatListSpy.mockClear();
 });
 
-describe("ModelBrowser sheet scrolling", () => {
+describe("ModelBrowser sheet", () => {
+  it("shows the all-models title and provider states in Chinese", () => {
+    const view = render(
+      <I18nextProvider i18n={i18n.cloneInstance({ lng: "zh-CN" })}>
+        <Harness />
+      </I18nextProvider>,
+    );
+
+    expect(view.getByTestId("model-browser-header").textContent).toBe("选择模型");
+    expect(view.getByTestId("model-provider-claude").textContent).toContain("1 个模型");
+    expect(view.getByTestId("model-provider-antigravity").textContent).toContain("错误");
+  });
+
   it("renders providers and model rows through the sheet-aware scroll views", () => {
     render(<Harness selectedProvider="claude" scrolling="sheet" />);
 

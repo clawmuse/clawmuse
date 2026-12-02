@@ -71,7 +71,9 @@ export const ja: TranslationResources = {
     intro:
       "スマートフォンとパソコンで同じアカウントにログインすると、自動的に接続されます。パソコンでの初回ログイン時にリモートアクセスが有効になります。",
     email: "メールアドレス",
+    emailPlaceholder: "name@example.com",
     password: "パスワード",
+    passwordPlaceholder: "パスワードを入力",
     passwordHint: "8 文字以上",
     forgotPassword: "パスワードをお忘れですか？",
     resetIntro: "アカウントのメールアドレスを入力して、パスワード再設定リンクを受け取ります。",
@@ -1955,6 +1957,11 @@ export const ja: TranslationResources = {
   },
   onboarding: {
     tagline: "アイデアを、行動に。",
+    savedHost: {
+      failed: "{{hostName}} に接続できません",
+      connecting: "{{hostName}} に接続しています",
+      reasonUnavailable: "パソコンが接続を受け付けませんでした。",
+    },
     setup: {
       title: "Paseo",
       stepCounter: "ステップ {{current}}/{{total}}",
@@ -2563,6 +2570,10 @@ export const ja: TranslationResources = {
     loginRejected: "ログインが拒否されました (HTTP {{status}})。{{remedy}}",
     loginExpired: "ログインは{{relativeTime}}に期限切れになりました。{{remedy}}",
     title: "プラン使用量",
+    tabs: {
+      quota: "上限枠",
+      usage: "トークン使用量",
+    },
     refresh: "更新",
     reorderCard: "{{source}} を並べ替え",
     sources: "ソース",

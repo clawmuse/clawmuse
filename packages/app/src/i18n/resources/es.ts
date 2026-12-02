@@ -70,7 +70,9 @@ export const es: TranslationResources = {
     intro:
       "Inicia sesión con la misma cuenta en tu teléfono y ordenador para conectarlos automáticamente. El primer inicio de sesión en un ordenador activa el acceso remoto.",
     email: "Correo electrónico",
+    emailPlaceholder: "name@example.com",
     password: "Contraseña",
+    passwordPlaceholder: "Tu contraseña",
     passwordHint: "Al menos 8 caracteres",
     forgotPassword: "¿Olvidaste tu contraseña?",
     resetIntro: "Introduce el correo de tu cuenta para recibir un enlace de restablecimiento.",
@@ -1986,6 +1988,11 @@ export const es: TranslationResources = {
   },
   onboarding: {
     tagline: "Convierte tus ideas en acción.",
+    savedHost: {
+      failed: "No se pudo conectar con {{hostName}}",
+      connecting: "Conectando con {{hostName}}",
+      reasonUnavailable: "El ordenador no aceptó la conexión.",
+    },
     setup: {
       title: "Paseo",
       stepCounter: "Paso {{current}} de {{total}}",
@@ -2595,6 +2602,10 @@ export const es: TranslationResources = {
     loginRejected: "Inicio de sesión rechazado (HTTP {{status}}). {{remedy}}",
     loginExpired: "La sesión caducó {{relativeTime}}. {{remedy}}",
     title: "Uso del plan",
+    tabs: {
+      quota: "Cuotas",
+      usage: "Consumo",
+    },
     refresh: "Actualizar",
     reorderCard: "Reordenar {{source}}",
     sources: "Fuentes",

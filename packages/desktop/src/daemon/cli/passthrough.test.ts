@@ -45,6 +45,36 @@ describe("passthrough CLI", () => {
     ).toBeNull();
   });
 
+  it("opens the GUI for the Windows installer relaunch marker", () => {
+    expect(
+      parsePassthroughCliArgs({
+        argv: ["C:/Program Files/ClawMuse/ClawMuse.exe", "--updated"],
+        isDefaultApp: false,
+        forceCli: false,
+      }),
+    ).toBeNull();
+  });
+
+  it.each(["--updated-other", "--updated=true"])("preserves the CLI argument %s", (arg) => {
+    expect(
+      parsePassthroughCliArgs({
+        argv: ["ClawMuse.exe", arg],
+        isDefaultApp: false,
+        forceCli: false,
+      }),
+    ).toEqual([arg]);
+  });
+
+  it("preserves installer-like arguments in explicit CLI mode", () => {
+    expect(
+      parsePassthroughCliArgs({
+        argv: ["ClawMuse.exe", "--updated"],
+        isDefaultApp: false,
+        forceCli: true,
+      }),
+    ).toEqual(["--updated"]);
+  });
+
   it("ignores --no-sandbox injected by Linux wrapper", () => {
     expect(
       parsePassthroughCliArgs({

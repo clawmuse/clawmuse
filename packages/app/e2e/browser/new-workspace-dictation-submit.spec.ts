@@ -110,6 +110,7 @@ async function installDictationFailureHarness(page: Page) {
     resolveCreateRequest = resolve;
   });
   let failCreate: (() => void) | null = null;
+  let publishPartial: ((text: string) => void) | null = null;
 
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
@@ -120,6 +121,11 @@ async function installDictationFailureHarness(page: Page) {
       const dictationId = typeof request?.dictationId === "string" ? request.dictationId : null;
 
       if (type === "dictation_stream_start" && dictationId) {
+        publishPartial = (text) =>
+          sendSessionMessage(ws, {
+            type: "dictation_stream_partial",
+            payload: { dictationId, text },
+          });
         sendSessionMessage(ws, {
           type: "dictation_stream_ack",
           payload: { dictationId, ackSeq: -1 },
@@ -171,6 +177,10 @@ async function installDictationFailureHarness(page: Page) {
 
   return {
     waitForAudio: () => audioChunk,
+    publishPartial: (text: string) => {
+      if (!publishPartial) throw new Error("Dictation has not started");
+      publishPartial(text);
+    },
     waitForCreateRequest: () => createRequest,
     failWorkspaceCreation: () => {
       if (!failCreate) {
@@ -181,10 +191,15 @@ async function installDictationFailureHarness(page: Page) {
   };
 }
 
-async function dictateAndSend(page: Page, waitForAudio: () => Promise<void>): Promise<void> {
-  await page.getByRole("button", { name: "Start dictation" }).click();
-  await waitForAudio();
-  await page.getByRole("button", { name: "Insert transcription and send" }).click();
+function lastLineFitsPreview(bar: Element) {
+  const range = document.createRange();
+  range.selectNodeContents(bar.previousSibling!);
+  const lines = range.getClientRects();
+  const lastLine = lines[lines.length - 1];
+  return (
+    lastLine.bottom <=
+    bar.closest('[data-testid="dictation-preview"]')!.getBoundingClientRect().bottom + 1
+  );
 }
 
 test.describe("New Workspace dictation submit", () => {
@@ -204,17 +219,51 @@ test.describe("New Workspace dictation submit", () => {
       });
       await selectWorkspaceIsolation(page, "local");
 
-      await dictateAndSend(page, harness.waitForAudio);
+      const composer = page.getByRole("textbox", { name: "Message agent..." });
+      await composer.fill("Before [...] after");
+      await composer.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 12));
+      const mic = page.getByRole("button", { name: "Start dictation" });
+      const idleMic = await mic.elementHandle();
+      const idleBox = await mic.boundingBox();
+      await mic.click();
+      await harness.waitForAudio();
+      const caret = page.getByTestId("dictation-caret");
+      await expect(caret).toBeVisible();
+      const recordingMic = page.getByTestId("dictation-stop");
+      await expect(recordingMic).toHaveText("");
+      expect(await recordingMic.evaluate((node, idle) => node === idle, idleMic)).toBe(true);
+      expect(await recordingMic.boundingBox()).toMatchObject({
+        width: idleBox!.width,
+        height: idleBox!.height,
+      });
+      const caretBox = await caret.boundingBox();
+      expect(caretBox!.height).toBeGreaterThanOrEqual(20);
+      expect(caretBox!.width).toBeLessThanOrEqual(2);
+      harness.publishPartial("第一行\n最后一行 gyp");
+      await expect(composer).toHaveValue("Before 第一行\n最后一行 gyp after");
+      await expect.poll(() => caret.evaluate(lastLineFitsPreview)).toBe(true);
+      harness.publishPartial("old wording");
+      await expect(composer).toHaveValue("Before old wording after");
+      harness.publishPartial("revised");
+      await expect(composer).toHaveValue("Before revised after");
+      expect(await composer.evaluate((el: HTMLTextAreaElement) => el.selectionEnd)).toBe(14);
+      expect(
+        await caret.evaluate((bar) => [
+          bar.previousSibling?.textContent,
+          bar.nextSibling?.textContent,
+        ]),
+      ).toEqual(["Before revised", " after"]);
+      await page.getByRole("button", { name: "Insert transcription and send" }).click();
       await harness.waitForCreateRequest();
 
-      const composer = page.getByRole("textbox", { name: "Message agent..." });
-      await expect(composer).toHaveValue(TRANSCRIPT);
+      const submitted = `Before ${TRANSCRIPT} after`;
+      await expect(composer).toHaveValue(submitted);
       await expect(composer).not.toBeEditable();
 
       harness.failWorkspaceCreation();
 
       await expect(composer).toBeEditable();
-      await expect(composer).toHaveValue(TRANSCRIPT);
+      await expect(composer).toHaveValue(submitted);
       await expect(page.getByText(CREATE_FAILURE).first()).toBeVisible();
     } finally {
       await seeded.cleanup();
@@ -244,8 +293,11 @@ test("dictation shortcut leaves retained fullscreen and exposes recording contro
     await enterComposerFullscreen(page);
     await resizeComposerViewport(page, "landscape");
     await expectComposerFullscreenControls(page);
+    await composerLocator(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 10));
     await startDictationWithShortcut(page);
     await harness.waitForAudio();
+    harness.publishPartial("spoken");
+    await expect(composerLocator(page)).toHaveValue("First spoken\nSecond line\nThird line");
     await expect(page.getByRole("button", { name: "Exit fullscreen", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Cancel dictation", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop dictation", exact: true })).toBeVisible();
@@ -255,6 +307,12 @@ test("dictation shortcut leaves retained fullscreen and exposes recording contro
     await page.getByRole("button", { name: "Cancel dictation", exact: true }).click();
     await expect(composerLocator(page)).toBeEditable();
     await expect(composerLocator(page)).toHaveValue(draft);
+    expect(
+      await composerLocator(page).evaluate((el: HTMLTextAreaElement) => [
+        el.selectionStart,
+        el.selectionEnd,
+      ]),
+    ).toEqual([6, 10]);
     await resizeComposerViewport(page, "portrait");
     await enterComposerFullscreen(page);
     await resizeComposerViewport(page, "landscape");

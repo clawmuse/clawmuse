@@ -104,8 +104,10 @@ from the background is not a cold start.
 On mobile, **Settings → About → App updates** shows the native build number,
 the running OTA update ID (or the embedded bundle), and its timestamp. Downloaded
 updates are shown separately until applied. **Check for updates** downloads a
-compatible update; **Restart to update** asks for confirmation before reloading
-the client. This does not restart the host daemon or its agents. A failed update
+compatible update. On iOS build 1006002007, close ClawMuse in the app switcher
+and open it again after downloading. An in-process reload can abort while the
+bundled Unistyles runtime is being released. Other compatible builds offer
+**Restart to update**. Both actions leave the host daemon and its agents running. A failed update
 check does not mean the installed version is current. Disabled builds cannot
 check for updates; F-Droid still excludes the native updater entirely.
 

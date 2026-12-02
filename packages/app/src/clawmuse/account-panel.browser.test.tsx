@@ -319,3 +319,64 @@ it("does not show a red error or lock inputs when background startup refresh tim
   expect(container.querySelector('[data-testid="clawmuse-auth-error"]')).toBeNull();
   expect(container.textContent).not.toContain("TimeoutError");
 });
+
+it("shows email and password placeholders inside a bordered field", () => {
+  const email = element<HTMLInputElement>("clawmuse-email");
+  const password = element<HTMLInputElement>("clawmuse-password");
+  expect(email.placeholder).toBe("name@example.com");
+  expect(password.placeholder).toBe("输入密码");
+  expect(email.readOnly).toBe(false);
+  expect(password.readOnly).toBe(false);
+  const border = getComputedStyle(email.parentElement!).borderTopColor;
+  expect(border).not.toBe("");
+  expect(border).not.toBe("transparent");
+  expect(border).not.toBe("rgba(0, 0, 0, 0)");
+});
+
+it("renders signed-in devices in grouped rows with independent open and remove actions", async () => {
+  respond = async (path) => {
+    if (path === "/clawmuse/devices") {
+      return {
+        status: 200,
+        data: {
+          account: { id: "et", name: "ET", email: "et@clawmuse.com" },
+          devices: [
+            {
+              serverId: "srv-kr",
+              label: "kr-oracle",
+              offer: {
+                v: 2,
+                serverId: "srv-kr",
+                daemonPublicKeyB64: "pk-kr",
+                relay: { endpoint: "agent-relay.ppb.cn:443", useTls: true },
+              },
+            },
+            {
+              serverId: "srv-vm",
+              label: "grok-bot-vm-431814140",
+              offer: {
+                v: 2,
+                serverId: "srv-vm",
+                daemonPublicKeyB64: "pk-vm",
+                relay: { endpoint: "agent-relay.ppb.cn:443", useTls: true },
+              },
+            },
+          ],
+        },
+      };
+    }
+    return { status: 200, data: { ok: true } };
+  };
+  await act(async () => account.current!.refresh());
+  expect(container.textContent).toContain("et@clawmuse.com");
+  expect(element("clawmuse-device-row-srv-kr").textContent).toContain("kr-oracle");
+  expect(element("clawmuse-device-row-srv-vm").textContent).toContain("grok-bot-vm-431814140");
+  expect(element("clawmuse-device-row-srv-vm").textContent).toContain("等待电脑上线");
+
+  // Removing one device calls /clawmuse/devices/remove without triggering row refresh.
+  calls = [];
+  await act(async () => element("clawmuse-remove-device-srv-kr").click());
+  expect(calls).toEqual([{ path: "/clawmuse/devices/remove", body: { serverId: "srv-kr" } }]);
+  expect(container.querySelector('[data-testid="clawmuse-device-row-srv-kr"]')).toBeNull();
+  expect(element("clawmuse-device-row-srv-vm")).toBeDefined();
+});

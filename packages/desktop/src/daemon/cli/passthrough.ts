@@ -15,6 +15,10 @@ export function parsePassthroughCliArgs(input: {
   const effective: string[] = [];
 
   for (const arg of input.argv.slice(startIndex)) {
+    // NSIS passes this marker when reopening the GUI after an update.
+    if (!input.forceCli && arg === "--updated") {
+      continue;
+    }
     if (IGNORED_ARG_PREFIXES.some((prefix) => arg.startsWith(prefix))) {
       continue;
     }

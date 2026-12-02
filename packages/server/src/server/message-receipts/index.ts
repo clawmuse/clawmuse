@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { opendir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomic } from "../atomic-file.js";
@@ -68,6 +68,43 @@ async function readReceipt(file: string): Promise<z.infer<typeof ReceiptSchema> 
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
   }
+}
+
+// Older receipts have no embedded admission time. Only a unique latest completed
+// receipt whose atomic write rounds to the recorded millisecond can identify the turn.
+export async function findCompletedReceiptAt(
+  directory: string,
+  agentId: string,
+  recordedAt: string,
+): Promise<string | null> {
+  const expected = Date.parse(recordedAt);
+  if (!Number.isFinite(expected)) return null;
+  let match: string | null = null;
+  const entries = await opendir(directory).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!entries) return null;
+  for await (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const file = path.join(directory, entry.name);
+    const writtenAt = Math.round((await stat(file)).mtimeMs);
+    if (writtenAt < expected) continue;
+    const receipt = await readReceipt(file);
+    if (receipt?.agentId !== agentId) continue;
+    if (writtenAt !== expected || receipt.state !== "completed" || match) return null;
+    match = receipt.fingerprint;
+  }
+  return match;
+}
+
+export function matchesTextDeliveryReceipt(text: string | undefined, fingerprint: string): boolean {
+  return (
+    Boolean(text) &&
+    ["interrupt", "steer"].some(
+      (activeTurnBehavior) => digest({ prompt: text, activeTurnBehavior }) === fingerprint,
+    )
+  );
 }
 
 function digest(value: unknown): string {

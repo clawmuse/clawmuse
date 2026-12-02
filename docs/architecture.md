@@ -136,10 +136,14 @@ Cross-platform React Native app that connects to one or more daemons.
 - Timeline sync correctness is documented in [docs/timeline-sync.md](timeline-sync.md): live streams are for immediacy, `fetch_agent_timeline_request` is authoritative, and catch-up is paged but complete.
 - Voice features: dictation (STT), voice agent, and the independent [realtime voice assistant](voice-assistant.md)
 
-Realtime input selection and language belong to the device, apply to every connected host,
-and live in Settings → Voice independently of the host's dictation configuration. Apple local input sends completed text to the daemon; agent
-execution and spoken replies still use the host. It requires iOS 26, supported on-device
-speech assets, a new native binary, and the `clientVoiceTranscription` host capability.
+Device voice input selection and language belong to the device, apply to every connected host,
+and live in Settings → Voice independently of the host's dictation configuration. Selecting Apple
+local transcribes composer and goal dictation on device without sending audio over the network,
+and sends completed utterance text to the daemon during realtime conversation; agent execution
+and spoken replies still use the host. Selecting host recognition uses the host's configured
+speech provider. Apple local input requires iOS 26, supported on-device speech assets, and a
+native binary with `AppleSpeechInput`; realtime conversation also requires the
+`clientVoiceTranscription` host capability.
 An [OTA update](ota-updates.md) cannot add the native implementation. Voice processing and
 speech detection do not establish speaker identity.
 

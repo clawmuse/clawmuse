@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { AgentSnapshotPayload } from "../../messages.js";
 import type { AgentManager } from "../../agent/agent-manager.js";
+import type { AgentTimelineItem } from "../../agent/agent-sdk-types.js";
 import { curateAgentActivity } from "../../agent/activity-curator.js";
 import type { AssistantTask, AssistantTaskDetail, VoiceAssistantHost } from "./voice-assistant.js";
 
@@ -16,6 +17,38 @@ interface Options {
     expectedUpdatedAt: string,
     signal?: AbortSignal,
   ): Promise<{ agentId: string; archivedAt: string }>;
+}
+
+function excerpt(text: string, limit: number, marker = "\n[…]\n"): string {
+  if (text.length <= limit) return text;
+  const head = Math.floor((limit - marker.length) / 2);
+  return text.slice(0, head) + marker + text.slice(-(limit - marker.length - head));
+}
+
+function priorExchanges(activity: AgentTimelineItem[], lastUserIndex: number) {
+  const maxTurns = 3;
+  const replyShare = 1800;
+  const turns: NonNullable<AssistantTaskDetail["previousTurns"]> = [];
+  let spare = maxTurns * replyShare;
+  let reply: string | null = null;
+  for (let index = lastUserIndex - 1; index >= 0 && turns.length < maxTurns; index--) {
+    const item = activity[index]!;
+    if (item.type === "assistant_message" && reply === null) {
+      reply = item.text;
+    } else if (item.type === "user_message") {
+      turns.unshift({ request: excerpt(item.text, 1000), reply });
+      spare -= Math.min(reply?.length ?? 0, replyShare);
+      reply = null;
+    }
+  }
+  // Short or absent replies leave room for the preceding report the user is referring to.
+  for (const turn of turns.toReversed()) {
+    if (!turn.reply || turn.reply.length <= replyShare) continue;
+    const extra = Math.min(spare, turn.reply.length - replyShare);
+    turn.reply = excerpt(turn.reply, replyShare + extra, "\n[… middle omitted …]\n");
+    spare -= extra;
+  }
+  return turns;
 }
 
 function taskFromSnapshot(agent: AgentSnapshotPayload): AssistantTask {
@@ -48,30 +81,46 @@ export function createVoiceAssistantTaskHost(
     const lastUserIndex = activity.findLastIndex((item) => item.type === "user_message");
     const lastAssistantIndex = activity.findLastIndex((item) => item.type === "assistant_message");
     // A history-only provider reader does not populate the live timeline cache.
-    if (!lastMessage && lastAssistantIndex >= 0) {
-      const chunks: string[] = [];
-      for (let index = lastAssistantIndex; index >= 0; index--) {
-        const item = activity[index];
-        if (item.type !== "assistant_message") break;
-        chunks.unshift(item.text);
-      }
-      lastMessage = chunks.join("");
-    }
+    const lastAssistant = activity[lastAssistantIndex];
+    if (!lastMessage && lastAssistant?.type === "assistant_message")
+      lastMessage = lastAssistant.text;
     const lastUser = activity[lastUserIndex];
-    const olderActivity = activity.filter((item, index) => {
-      if (index === lastUserIndex) return false;
-      if (item.type === "assistant_message" && lastMessage?.includes(item.text)) return false;
-      return true;
-    });
-    const recentActivity = curateAgentActivity(olderActivity, {
-      labelAssistantMessages: true,
-    }).slice(-4000);
+    const previousUserIndex = activity.findLastIndex(
+      (item, index) => index < lastUserIndex && item.type === "user_message",
+    );
+    const previousUser = activity[previousUserIndex];
+    const previousRequest =
+      previousUser?.type === "user_message"
+        ? `[Previous user request] ${excerpt(previousUser.text, 1600)}\n`
+        : "";
+    const olderActivity = activity.filter(
+      (_, index) =>
+        index !== lastUserIndex && index !== previousUserIndex && index !== lastAssistantIndex,
+    );
+    const recentActivity =
+      previousRequest +
+      curateAgentActivity(olderActivity, {
+        labelAssistantMessages: true,
+        includeKinds: [
+          "assistant_message",
+          "user_message",
+          "tool_call",
+          "todo",
+          "error",
+          "compaction",
+        ],
+        includeExternalToolInput: false,
+      }).slice(previousRequest.length - 4000);
     const result = {
       ...taskFromSnapshot(agent),
+      previousTurns: priorExchanges(activity, lastUserIndex),
       updatedAt: agent.updatedAt,
       lastMessage: lastMessage?.slice(-8000) ?? null,
+      ...(lastMessage && lastMessage.length > 8000
+        ? { latestReplyOpening: lastMessage.slice(0, Math.min(2000, lastMessage.length - 8000)) }
+        : {}),
       recentActivity,
-      lastUserMessage: lastUser?.type === "user_message" ? lastUser.text.slice(-4000) : null,
+      lastUserMessage: lastUser?.type === "user_message" ? excerpt(lastUser.text, 4000) : null,
       awaitingAgentReply: lastUserIndex > lastAssistantIndex,
       error: agent.lastError?.slice(0, 1000) ?? null,
       pendingPermissions: agent.pendingPermissions.map((request) => ({

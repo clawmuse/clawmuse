@@ -292,6 +292,8 @@ const formInputStyles = StyleSheet.create((theme) => {
     },
     controlRest: {
       ...geometry.controlRest,
+      // A transparent rest border makes an empty field look like a disabled button.
+      borderColor: theme.colors.border,
     },
     controlHover: {
       ...geometry.controlHover,

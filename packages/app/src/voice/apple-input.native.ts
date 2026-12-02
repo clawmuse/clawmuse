@@ -1,11 +1,16 @@
 import { Platform } from "react-native";
 import * as native from "@getpaseo/expo-two-way-audio";
 import { i18n } from "@/i18n/i18next";
+import { createAppleDictationSession, type AppleDictationSession } from "./apple-dictation-session";
 import type { LocalVoiceInput } from "./local-input";
 import { createAppleInputSession } from "./apple-input-session";
 
 export async function isAppleInputAvailable(): Promise<boolean> {
   return Platform.OS === "ios" && (await native.isAppleSpeechAvailable());
+}
+
+export function isAppleVoiceInputSelected(voiceInputSource: "server" | "apple"): boolean {
+  return Platform.OS === "ios" && voiceInputSource === "apple";
 }
 
 export function createAppleInput(): LocalVoiceInput | undefined {
@@ -26,4 +31,11 @@ export function createAppleInput(): LocalVoiceInput | undefined {
       await input.stop();
     },
   };
+}
+
+export function createAppleDictation(): AppleDictationSession | undefined {
+  if (Platform.OS !== "ios") return undefined;
+  return createAppleDictationSession(native, isAppleInputAvailable, () =>
+    i18n.t("speechSettings.appleUnavailable"),
+  );
 }

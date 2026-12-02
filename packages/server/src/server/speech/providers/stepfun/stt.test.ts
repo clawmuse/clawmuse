@@ -4,6 +4,7 @@ import pino from "pino";
 import { afterEach, describe, expect, test } from "vitest";
 import { StepSTT } from "./stt.js";
 import type { StreamingTranscriptionEvent } from "../../speech-provider.js";
+import { DictationStreamManager } from "../../../dictation/dictation-stream-manager.js";
 
 const logger = pino({ level: "silent" });
 const cleanups: Array<() => Promise<void>> = [];
@@ -37,6 +38,42 @@ function frame(event: unknown) {
 }
 
 describe("STEP Plan speech recognition", () => {
+  test("streams text to the composer during continuous dictation, before the user stops", async () => {
+    let finishResponse!: () => void;
+    const provider = await serve((_body, _path, response) => {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.write(frame({ type: "transcript.text.delta", delta: "正在说" }));
+      finishResponse = () =>
+        response.end(frame({ type: "transcript.text.done", text: "正在说话。" }));
+    });
+    const partial = Promise.withResolvers<string>();
+    const final = Promise.withResolvers<string>();
+    const manager = new DictationStreamManager({
+      logger,
+      sessionId: "live",
+      stt: provider,
+      emit(message) {
+        if (message.type === "dictation_stream_partial") partial.resolve(message.payload.text);
+        if (message.type === "dictation_stream_final") final.resolve(message.payload.text);
+      },
+    });
+    const dictationId = "speaking";
+    const format = "audio/pcm;rate=16000;bits=16";
+    const audioBase64 = Buffer.alloc(3200, 16).toString("base64");
+    try {
+      await manager.handleStart(dictationId, format);
+      for (let seq = 0; seq < 30; seq++) {
+        await manager.handleChunk({ dictationId, format, seq, audioBase64 });
+      }
+      expect(await partial.promise).toBe("正在说");
+      await manager.handleFinish(dictationId, 29);
+      finishResponse();
+      expect(await final.promise).toBe("正在说话。");
+    } finally {
+      manager.cleanupAll();
+    }
+  });
+
   test("sends PCM to the Plan endpoint and publishes Chinese text before the final result", async () => {
     let complete: () => void = () => {};
     let requestBody: unknown;

@@ -313,4 +313,10 @@ test("updateStatus prefers error, available, and checked over idle", () => {
       t,
     ),
   ).toBe("mobileUpdates.ready");
+  expect(
+    updateStatus(
+      { buildNumber: "1006002007", enabled: true, pending: true, requiresColdStart: true },
+      t,
+    ),
+  ).toBe("mobileUpdates.coldStart");
 });

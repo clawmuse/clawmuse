@@ -8,6 +8,7 @@ import { X } from "@/components/icons/app-icons";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { densityText } from "@/styles/density";
 import { settingsStyles } from "@/styles/settings";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import {
@@ -107,9 +108,14 @@ function resolveDaySecondaryText(detail: HistoryDayDetail, isZh: boolean): strin
   return formatCompactCompositionLine(detail.composition, isZh) ?? detail.costLabel;
 }
 
-function resolveBreakdownHint(activeTab: HistoryBreakdownTab, isZh: boolean): string {
+function resolveBreakdownHint(
+  activeTab: HistoryBreakdownTab,
+  isSingleDay: boolean,
+  isZh: boolean,
+): string {
   if (!isZh) return "Tap to filter";
-  return activeTab === "hosts" ? "点击切换电脑" : "点击筛选趋势";
+  if (activeTab === "hosts") return "点击切换电脑";
+  return isSingleDay ? "点击筛选" : "点击筛选趋势";
 }
 
 function formatCompactCompositionLine(comp: TokenComposition, isZh: boolean): string | null {
@@ -295,25 +301,18 @@ function ModelBreakdownRowItem({
   const handlePress = useCallback(() => onToggle?.(row.key), [onToggle, row.key]);
   const compLine = formatCompactCompositionLine(row.composition, isZh);
   const hostSuffix = showHostHint && row.hostLabels.length > 0 ? row.hostLabels.join(", ") : null;
+  const chineseHint = isZh ? formatChineseTokenHint(row.tokens) : null;
+  const hasSubRow = Boolean(row.harnessLabel || hostSuffix || compLine || chineseHint);
 
   const content = (
     <View style={[styles.breakdownRow, selected && styles.breakdownRowSelected]}>
       <View style={styles.breakdownTopLine}>
         <View style={styles.breakdownLabelGroup}>
           <BrandColorDot color={row.color} gradient={row.gradient} />
-          <Text style={styles.modelName} numberOfLines={1}>
-            {row.name}
-          </Text>
-          {row.harnessLabel ? (
-            <View style={styles.tagPill}>
-              <Text style={styles.tagPillText} numberOfLines={1}>
-                {row.harnessLabel}
-              </Text>
-            </View>
-          ) : null}
+          <Text style={styles.modelName}>{row.name}</Text>
         </View>
         <Text style={styles.modelValue}>
-          {`${formatHistoryModelTokens(row.tokens, isZh)} (${row.shareLabel})`}
+          {`${formatHistoryTokens(row.tokens)} (${row.shareLabel})`}
         </Text>
       </View>
       <View style={styles.progressTrack}>
@@ -331,18 +330,18 @@ function ModelBreakdownRowItem({
           ) : null}
         </View>
       </View>
-      {compLine || hostSuffix ? (
+      {hasSubRow ? (
         <View style={styles.breakdownSubRow}>
-          {compLine ? (
-            <Text style={styles.breakdownSubText} numberOfLines={1}>
-              {compLine}
-            </Text>
-          ) : null}
-          {hostSuffix ? (
-            <Text style={styles.breakdownSubMeta} numberOfLines={1}>
-              {hostSuffix}
-            </Text>
-          ) : null}
+          <View style={styles.breakdownMetaGroup}>
+            {row.harnessLabel ? (
+              <View style={styles.tagPill}>
+                <Text style={styles.tagPillText}>{row.harnessLabel}</Text>
+              </View>
+            ) : null}
+            {hostSuffix ? <Text style={styles.breakdownSubMeta}>{hostSuffix}</Text> : null}
+            {compLine ? <Text style={styles.breakdownSubText}>{compLine}</Text> : null}
+          </View>
+          {chineseHint ? <Text style={styles.breakdownHintValue}>{chineseHint}</Text> : null}
         </View>
       ) : null}
     </View>
@@ -378,6 +377,7 @@ function HarnessBreakdownRowItem({
   const handlePress = useCallback(() => onToggle(row.harness), [onToggle, row.harness]);
   const compLine = formatCompactCompositionLine(row.composition, isZh);
   const modelsText = isZh ? `${row.modelCount} 个模型` : `${row.modelCount} models`;
+  const chineseHint = isZh ? formatChineseTokenHint(row.tokens) : null;
 
   return (
     <PressHighlight
@@ -392,15 +392,10 @@ function HarnessBreakdownRowItem({
         <View style={styles.breakdownTopLine}>
           <View style={styles.breakdownLabelGroup}>
             <BrandColorDot color={row.color} gradient={row.gradient} />
-            <Text style={styles.modelName} numberOfLines={1}>
-              {row.label}
-            </Text>
-            <View style={styles.tagPill}>
-              <Text style={styles.tagPillText}>{modelsText}</Text>
-            </View>
+            <Text style={styles.modelName}>{row.label}</Text>
           </View>
           <Text style={styles.modelValue}>
-            {`${formatHistoryModelTokens(row.tokens, isZh)} (${row.shareLabel})`}
+            {`${formatHistoryTokens(row.tokens)} (${row.shareLabel})`}
           </Text>
         </View>
         <View style={styles.progressTrack}>
@@ -418,11 +413,15 @@ function HarnessBreakdownRowItem({
             ) : null}
           </View>
         </View>
-        {compLine ? (
-          <Text style={styles.breakdownSubText} numberOfLines={1}>
-            {compLine}
-          </Text>
-        ) : null}
+        <View style={styles.breakdownSubRow}>
+          <View style={styles.breakdownMetaGroup}>
+            <View style={styles.tagPill}>
+              <Text style={styles.tagPillText}>{modelsText}</Text>
+            </View>
+            {compLine ? <Text style={styles.breakdownSubText}>{compLine}</Text> : null}
+          </View>
+          {chineseHint ? <Text style={styles.breakdownHintValue}>{chineseHint}</Text> : null}
+        </View>
       </View>
     </PressHighlight>
   );
@@ -431,32 +430,34 @@ function HarnessBreakdownRowItem({
 function HostBreakdownRowItem({
   row,
   isZh,
+  showTodayHint = true,
   onToggle,
 }: {
   row: HistoryHostBreakdownRow;
   isZh: boolean;
+  showTodayHint?: boolean;
   onToggle?: (serverId: string) => void;
 }) {
   const handlePress = useCallback(() => onToggle?.(row.serverId), [onToggle, row.serverId]);
   const subParts: string[] = [];
-  if (row.todayTokens > 0) {
+  if (showTodayHint && row.todayTokens > 0) {
     subParts.push(`${isZh ? "今天" : "Today"} ${formatHistoryTokens(row.todayTokens)}`);
   }
   if (row.topModel) {
     subParts.push(`${isZh ? "主力" : "Top"} ${row.topModel}`);
   }
+  const subText = subParts.length > 0 ? subParts.join(" · ") : null;
+  const chineseHint = isZh ? formatChineseTokenHint(row.tokens) : null;
 
   const content = (
     <View style={[styles.breakdownRow, !row.selected && styles.breakdownRowDimmed]}>
       <View style={styles.breakdownTopLine}>
         <View style={styles.breakdownLabelGroup}>
           <View style={[styles.colorDot, inlineUnistylesStyle({ backgroundColor: row.color })]} />
-          <Text style={styles.modelName} numberOfLines={1}>
-            {row.label}
-          </Text>
+          <Text style={styles.modelName}>{row.label}</Text>
         </View>
         <Text style={styles.modelValue}>
-          {`${formatHistoryModelTokens(row.tokens, isZh)} (${row.shareLabel})`}
+          {`${formatHistoryTokens(row.tokens)} (${row.shareLabel})`}
         </Text>
       </View>
       <View style={styles.progressTrack}>
@@ -470,10 +471,13 @@ function HostBreakdownRowItem({
           ]}
         />
       </View>
-      {subParts.length > 0 ? (
-        <Text style={styles.breakdownSubText} numberOfLines={1}>
-          {subParts.join(" · ")}
-        </Text>
+      {subText || chineseHint ? (
+        <View style={styles.breakdownSubRow}>
+          <View style={styles.breakdownMetaGroup}>
+            {subText ? <Text style={styles.breakdownSubText}>{subText}</Text> : null}
+          </View>
+          {chineseHint ? <Text style={styles.breakdownHintValue}>{chineseHint}</Text> : null}
+        </View>
       ) : null}
     </View>
   );
@@ -627,7 +631,12 @@ function DayDetailPanel({
         <View style={styles.daySubSection} testID="usage-history-day-hosts">
           <Text style={styles.daySubHeading}>{isZh ? "按电脑" : "By computer"}</Text>
           {detail.hosts.map((hostRow) => (
-            <HostBreakdownRowItem key={hostRow.serverId} row={hostRow} isZh={isZh} />
+            <HostBreakdownRowItem
+              key={hostRow.serverId}
+              row={hostRow}
+              isZh={isZh}
+              showTodayHint={false}
+            />
           ))}
         </View>
       ) : null}
@@ -677,6 +686,7 @@ function UsageHistoryBreakdownSection({
   if (model.models.length === 0 && model.harnesses.length === 0 && model.hosts.length <= 1) {
     return null;
   }
+  const isSingleDay = model.windowDaysCount <= 1;
   return (
     <View style={styles.breakdownContainer}>
       <View style={styles.breakdownHeader}>
@@ -687,7 +697,9 @@ function UsageHistoryBreakdownSection({
           onValueChange={onTabChange}
           testID="usage-history-tabs"
         />
-        <Text style={styles.breakdownHint}>{resolveBreakdownHint(activeTab, isZh)}</Text>
+        <Text style={styles.breakdownHint}>
+          {resolveBreakdownHint(activeTab, isSingleDay, isZh)}
+        </Text>
       </View>
 
       {activeTab === "models" ? (
@@ -726,6 +738,7 @@ function UsageHistoryBreakdownSection({
               key={row.serverId}
               row={row}
               isZh={isZh}
+              showTodayHint={!isSingleDay}
               onToggle={onToggleHost}
             />
           ))}
@@ -746,9 +759,42 @@ function UsageHistorySummaryAndChart({
   baseTokenUnit: string;
   onToggleDay: (date: string) => void;
 }) {
+  const isSingleDay = model.windowDaysCount <= 1;
   const todaySecondary = model.todayHasReportedCost
     ? model.todayCostLabel
     : (formatCompactCompositionLine(model.todayComposition, isZh) ?? model.todayCostLabel);
+  if (isSingleDay) {
+    let singleDaySecondary = model.todayCostLabel;
+    if (model.todayTokens <= 0 && model.activeFilterLabel === null) {
+      singleDaySecondary = isZh
+        ? "今日暂无消耗，可切换 7天 / 30天 查看历史"
+        : "No usage today yet — switch to 7d or 30d for history";
+    } else if (!model.todayHasReportedCost && !model.rangeComposition.available) {
+      singleDaySecondary = todaySecondary;
+    }
+
+    return (
+      <>
+        <View style={styles.summaryColumn}>
+          <Text style={styles.summaryCaption}>{model.todayCaption}</Text>
+          <View style={styles.figureRow}>
+            <Text style={styles.figureValue} testID="usage-history-today-tokens">
+              {formatHistoryTokens(model.todayTokens)}
+            </Text>
+            <Text style={styles.figureUnit}>
+              {formatHistoryTokenUnit(model.todayTokens, baseTokenUnit, isZh)}
+            </Text>
+          </View>
+          <Text style={styles.costText} testID="usage-history-today-cost">
+            {singleDaySecondary}
+          </Text>
+        </View>
+
+        <TokenCompositionStrip composition={model.rangeComposition} isZh={isZh} />
+      </>
+    );
+  }
+
   const activeDaysText = isZh
     ? `活跃 ${model.activeDaysCount}/${model.windowDaysCount} 天`
     : `${model.activeDaysCount}/${model.windowDaysCount} active days`;
@@ -777,7 +823,7 @@ function UsageHistorySummaryAndChart({
               {formatHistoryTokenUnit(model.todayTokens, baseTokenUnit, isZh)}
             </Text>
           </View>
-          <Text style={styles.costText} numberOfLines={1} testID="usage-history-today-cost">
+          <Text style={styles.costText} testID="usage-history-today-cost">
             {todaySecondary}
           </Text>
         </View>
@@ -792,7 +838,7 @@ function UsageHistorySummaryAndChart({
               {formatHistoryTokenUnit(model.rangeTotalTokens, baseTokenUnit, isZh)}
             </Text>
           </View>
-          <Text style={styles.costText} numberOfLines={1} testID="usage-history-month-cost">
+          <Text style={styles.costText} testID="usage-history-month-cost">
             {rangeSecondary}
           </Text>
         </View>
@@ -857,15 +903,17 @@ export function UsageHistoryCard({
   histories,
   hostHistories,
   scope,
+  showHostChips = true,
   testID = "usage-history-card",
 }: {
   histories?: readonly (UsageDailyHistory | undefined)[];
   hostHistories?: readonly HostDailyHistoryEntry[];
   scope: "all" | "local";
+  showHostChips?: boolean;
   testID?: string;
 }) {
   const { t, i18n } = useTranslation();
-  const [rangeDays, setRangeDays] = useState<HistoryRangeDays>(30);
+  const [rangeDays, setRangeDays] = useState<HistoryRangeDays>(1);
   const [selectedHostIds, setSelectedHostIds] = useState<string[]>([]);
   const [selectedHarness, setSelectedHarness] = useState<UsageHistoryHarness | "all">("all");
   const [selectedModelKey, setSelectedModelKey] = useState<string | null>(null);
@@ -919,7 +967,10 @@ export function UsageHistoryCard({
   const closeSelectedDay = useCallback(() => setSelectedDay(null), []);
   const handleRangeChange = useCallback((value: string) => {
     const parsed = Number(value);
-    if (parsed === 7 || parsed === 14 || parsed === 30) setRangeDays(parsed);
+    if (parsed === 1 || parsed === 7 || parsed === 14 || parsed === 30) {
+      if (parsed === 1) setSelectedDay(null);
+      setRangeDays(parsed);
+    }
   }, []);
   const handleSelectAllHosts = useCallback(() => setSelectedHostIds([]), []);
   const handleToggleHost = useCallback(
@@ -946,10 +997,12 @@ export function UsageHistoryCard({
   const handleClearFilter = useCallback(() => {
     setSelectedModelKey(null);
     setSelectedHarness("all");
-  }, []);
+    if (!showHostChips) setSelectedHostIds([]);
+  }, [showHostChips]);
 
   const rangeOptions = useMemo<SegmentedControlOption<string>[]>(
     () => [
+      { value: "1", label: isZh ? "今天" : "Today", testID: "usage-history-range-1" },
       { value: "7", label: isZh ? "7天" : "7d", testID: "usage-history-range-7" },
       { value: "14", label: isZh ? "14天" : "14d", testID: "usage-history-range-14" },
       { value: "30", label: isZh ? "30天" : "30d", testID: "usage-history-range-30" },
@@ -1011,19 +1064,23 @@ export function UsageHistoryCard({
         />
       </View>
 
-      <UsageHistoryHostChips
-        hosts={model.hosts}
-        availableHostCount={model.availableHostCount}
-        selectedHostIds={selectedHostIds}
-        isZh={isZh}
-        onSelectAll={handleSelectAllHosts}
-        onToggleHost={handleToggleHost}
-      />
+      {showHostChips ? (
+        <UsageHistoryHostChips
+          hosts={model.hosts}
+          availableHostCount={model.availableHostCount}
+          selectedHostIds={selectedHostIds}
+          isZh={isZh}
+          onSelectAll={handleSelectAllHosts}
+          onToggleHost={handleToggleHost}
+        />
+      ) : null}
 
-      {model.activeFilterLabel ? (
+      {model.activeFilterLabel || (!showHostChips && selectedHostIds.length > 0) ? (
         <View style={styles.activeFilterRow} testID="usage-history-filter-badge">
           <Text style={styles.activeFilterText} numberOfLines={1}>
-            {isZh ? `已筛选：${model.activeFilterLabel}` : `Filtered: ${model.activeFilterLabel}`}
+            {isZh
+              ? `已筛选：${model.activeFilterLabel ?? model.scopeCaption}`
+              : `Filtered: ${model.activeFilterLabel ?? model.scopeCaption}`}
           </Text>
           <Button
             variant="ghost"
@@ -1045,7 +1102,7 @@ export function UsageHistoryCard({
         onToggleDay={toggleDay}
       />
 
-      {model.selectedDayDetail ? (
+      {model.windowDaysCount > 1 && model.selectedDayDetail ? (
         <DayDetailPanel
           detail={model.selectedDayDetail}
           isZh={isZh}
@@ -1360,7 +1417,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   breakdownRow: {
     paddingVertical: theme.spacing[1.5],
-    paddingHorizontal: theme.spacing[2],
+    paddingHorizontal: theme.spacing[1.5],
     borderRadius: theme.borderRadius.md,
     gap: theme.spacing[1],
   },
@@ -1403,8 +1460,8 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   tagPillText: {
+    ...densityText(theme, "footnote"),
     color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
   modelValue: {
     color: theme.colors.foreground,
@@ -1429,16 +1486,30 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
     gap: theme.spacing[2],
   },
+  breakdownMetaGroup: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: theme.spacing[1.5],
+  },
   breakdownSubText: {
+    ...densityText(theme, "footnote"),
     flexShrink: 1,
     color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
     fontVariant: ["tabular-nums"],
   },
   breakdownSubMeta: {
+    ...densityText(theme, "footnote"),
     flexShrink: 1,
     color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
+  },
+  breakdownHintValue: {
+    ...densityText(theme, "footnote"),
+    color: theme.colors.foregroundMuted,
+    fontVariant: ["tabular-nums"],
+    flexShrink: 0,
   },
   emptyTitle: {
     color: theme.colors.foreground,

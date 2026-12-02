@@ -126,7 +126,7 @@ test.describe("Composer control density across tab switches", () => {
       await expect(attach).toHaveCSS("width", "36px");
       await expect(attach.locator("svg")).toHaveAttribute("width", "20");
       await expect(send.locator("svg")).toHaveAttribute("width", "20");
-      await expect(dictation.locator("svg")).toHaveAttribute("width", "20");
+      await expect(dictation.locator("svg")).toHaveAttribute("width", "24");
       await expect(send.locator("div").first()).toHaveCSS("background-color", "rgb(26, 26, 30)");
       await expect(send.locator("svg")).toHaveAttribute("stroke", "#ffffff");
       await page.screenshot({ path: "/tmp/clawmuse-chat-mobile.png" });
@@ -145,6 +145,7 @@ test.describe("Composer control density across tab switches", () => {
       await page.setViewportSize({ width: 1280, height: 900 });
       await expect(send).toHaveCSS("width", "28px");
       await expect(send.locator("svg")).toHaveAttribute("width", "16");
+      await expect(dictation.locator("svg")).toHaveAttribute("width", "20");
       await page.screenshot({ path: "/tmp/clawmuse-chat-desktop.png" });
     } finally {
       await session.cleanup();

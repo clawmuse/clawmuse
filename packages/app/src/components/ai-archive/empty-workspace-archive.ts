@@ -93,12 +93,26 @@ function hasKnownWorktreeRisk(workspace: WorkspaceDescriptor): boolean {
   return workspace.gitRuntime?.isDirty === true || (workspace.gitRuntime?.aheadOfOrigin ?? 0) > 0;
 }
 
+function localArchiveBlocker(
+  agents: Map<string, EmptyWorkspaceSessionAgent>,
+  workspace: WorkspaceDescriptor,
+  archivedAgentId: string,
+): EmptyWorkspaceArchiveOutcome | null {
+  if (workspace.archivingAt != null) return "skipped";
+  if (hasOtherActiveAgents(agents, workspace.id, archivedAgentId)) return "kept_other_agents";
+  if (hasRunningScripts(workspace)) return "kept_running_scripts";
+  if (workspace.workspaceKind === "worktree" && hasKnownWorktreeRisk(workspace)) {
+    return "kept_dirty_worktree";
+  }
+  return null;
+}
+
 async function hasActiveTerminals(
   client: EmptyWorkspaceArchiveClient,
   workspace: WorkspaceDescriptor,
 ): Promise<boolean> {
   if (typeof client.listTerminals !== "function") {
-    return false;
+    return true;
   }
   try {
     const terminalResult = await client.listTerminals(workspace.workspaceDirectory, undefined, {
@@ -117,7 +131,7 @@ async function hasWorktreeArchiveRisk(
   if (workspace.workspaceKind !== "worktree") {
     return false;
   }
-  if (hasKnownWorktreeRisk(workspace) || typeof client.getCheckoutStatus !== "function") {
+  if (typeof client.getCheckoutStatus !== "function") {
     return true;
   }
   try {
@@ -125,7 +139,7 @@ async function hasWorktreeArchiveRisk(
       { getCheckoutStatus: client.getCheckoutStatus.bind(client) },
       workspace.workspaceDirectory,
     );
-    return risk.isDirty === true || (risk.aheadOfOrigin ?? 0) > 0;
+    return risk.isDirty !== false || risk.aheadOfOrigin !== 0;
   } catch {
     return true;
   }
@@ -159,17 +173,12 @@ export async function archiveEmptyWorkspaceIfSafe(input: {
     workspaceId,
   });
   const workspace = workspaceKey ? session.workspaces.get(workspaceKey) : undefined;
-  if (!workspace || workspace.archivingAt != null) {
+  if (!workspaceKey || !workspace) {
     return "skipped";
   }
 
-  if (hasOtherActiveAgents(session.agents, workspace.id, input.archivedAgentId)) {
-    return "kept_other_agents";
-  }
-
-  if (hasRunningScripts(workspace)) {
-    return "kept_running_scripts";
-  }
+  const initialBlocker = localArchiveBlocker(session.agents, workspace, input.archivedAgentId);
+  if (initialBlocker) return initialBlocker;
 
   if (await hasActiveTerminals(input.client, workspace)) {
     return "kept_terminals";
@@ -178,6 +187,25 @@ export async function archiveEmptyWorkspaceIfSafe(input: {
   if (await hasWorktreeArchiveRisk(input.client, workspace)) {
     return "kept_dirty_worktree";
   }
+
+  // Session events can add agents or start scripts while the host answers the probes.
+  const latestSession = deps.readSession(input.serverId);
+  const latestWorkspace = latestSession?.workspaces.get(workspaceKey);
+  if (
+    !latestSession ||
+    !latestWorkspace ||
+    latestWorkspace.id !== workspace.id ||
+    latestWorkspace.workspaceKind !== workspace.workspaceKind ||
+    latestWorkspace.workspaceDirectory !== workspace.workspaceDirectory
+  ) {
+    return "skipped";
+  }
+  const latestBlocker = localArchiveBlocker(
+    latestSession.agents,
+    latestWorkspace,
+    input.archivedAgentId,
+  );
+  if (latestBlocker) return latestBlocker;
 
   try {
     const target: WorkspaceArchiveTarget = {

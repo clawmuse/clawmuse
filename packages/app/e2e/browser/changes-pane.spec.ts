@@ -1961,20 +1961,29 @@ test("horizontally scrolled selection copies exactly and does not paint the gutt
   await useUnwrappedDiffLines(page);
   await openSelectionWorkspaceChanges(page, workspace);
   const horizontalOffset = await horizontallyScrollFirstFile(page, 320);
-  const before = await readSelectionPaintSamples(page);
-  await dragAddedTextRange(page, {
+  const { characterWidth } = await diffCanvasFontMetrics(page);
+  // Pick a 10-character span that starts inside the visible scrolled code area on any monospace font.
+  const startOffset = Math.ceil(horizontalOffset / characterWidth) + 2;
+  const endOffset = startOffset + 10;
+  const range = {
     lines: [content],
     horizontalOffset,
-    start: { line: 0, offset: 48 },
-    end: { line: 0, offset: 58 },
-  });
+    start: { line: 0, offset: startOffset },
+    end: { line: 0, offset: endOffset },
+  };
+  const { start, end } = await addedTextRangePoints(page, range);
+  const selectedPoint = { x: (start.x + end.x) / 2, y: start.y };
+  const before = await readSelectionPaintSamples(page, "unified", selectedPoint);
+  await dragAddedTextRange(page, range);
   await page.keyboard.press("ControlOrMeta+C");
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe(content.slice(48, 58));
-  const after = await readSelectionPaintSamples(page);
-  expect(after.gutter).toEqual(before.gutter);
-  expect(after.code).not.toEqual(before.code);
+    .toBe(content.slice(startOffset, endOffset));
+  await expect(async () => {
+    const after = await readSelectionPaintSamples(page, "unified", selectedPoint);
+    expect(after.gutter).toEqual(before.gutter);
+    expect(after.code).not.toEqual(before.code);
+  }).toPass({ timeout: 5_000 });
 });
 
 test("dragging within one wide grapheme or outside its cell never opens a review", async ({
@@ -2918,31 +2927,32 @@ async function dragExactAddedText(
   await page.mouse.up();
 }
 
-async function dragAddedTextRange(
+interface AddedTextRange {
+  lines: string[];
+  start: { line: number; offset: number };
+  end: { line: number; offset: number };
+  side?: "left" | "right";
+  wrapped?: boolean;
+  horizontalOffset?: number;
+  clickCount?: 1 | 2 | 3;
+  fraction?: number;
+}
+
+async function diffCanvasFontMetrics(
   page: Page,
-  input: {
-    lines: string[];
-    start: { line: number; offset: number };
-    end: { line: number; offset: number };
-    side?: "left" | "right";
-    wrapped?: boolean;
-    horizontalOffset?: number;
-    clickCount?: 1 | 2 | 3;
-    fraction?: number;
-  },
-): Promise<void> {
+): Promise<{ fontSize: number; characterWidth: number }> {
+  return page.getByTestId("git-diff-canvas").evaluate((element) => {
+    const style = getComputedStyle(element);
+    const fontSize = Number.parseFloat(style.fontSize);
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.font = `${fontSize}px ${style.fontFamily}`;
+    return { fontSize, characterWidth: context.measureText("A").width };
+  });
+}
+
+async function addedTextRangePoints(page: Page, input: AddedTextRange) {
   const body = page.getByTestId("diff-file-0-body");
-  const canvas = page.getByTestId("git-diff-canvas");
-  const [bounds, metrics] = await Promise.all([
-    body.boundingBox(),
-    canvas.evaluate((element) => {
-      const style = getComputedStyle(element);
-      const fontSize = Number.parseFloat(style.fontSize);
-      const context = document.createElement("canvas").getContext("2d")!;
-      context.font = `${fontSize}px ${style.fontFamily}`;
-      return { fontSize, characterWidth: context.measureText("A").width };
-    }),
-  ]);
+  const [bounds, metrics] = await Promise.all([body.boundingBox(), diffCanvasFontMetrics(page)]);
   if (!bounds) throw new Error("Expanded diff body has no bounds");
   const lineHeight = Math.round(metrics.fontSize * 1.5);
   const gutterWidth = 2 * Math.ceil(metrics.fontSize * 0.62) + 12;
@@ -2972,8 +2982,11 @@ async function dragAddedTextRange(
       y: bounds.y + (1 + fragmentsBefore(line) + fragment + 0.5) * lineHeight,
     };
   };
-  const start = point(input.start);
-  const end = point(input.end);
+  return { start: point(input.start), end: point(input.end) };
+}
+
+async function dragAddedTextRange(page: Page, input: AddedTextRange): Promise<void> {
+  const { start, end } = await addedTextRangePoints(page, input);
   const clickCount = input.clickCount ?? 1;
   await page.mouse.move(start.x, start.y);
   if (clickCount > 1) {
@@ -3007,31 +3020,37 @@ async function dragAddedTextRange(
 async function readSelectionPaintSamples(
   page: Page,
   side: "unified" | "right" = "unified",
+  selectedPoint?: { x: number; y: number },
 ): Promise<{ gutter: number[]; code: number[]; opposite: number[] }> {
-  return page.getByTestId("diff-file-0-body").evaluate((body, selectedSide) => {
-    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="git-diff-canvas"]')!;
-    const bodyBounds = body.getBoundingClientRect();
-    const canvasBounds = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / canvasBounds.width;
-    const scaleY = canvas.height / canvasBounds.height;
-    const context = canvas.getContext("2d")!;
-    const sample = (left: number, top: number, width: number, height: number) =>
-      Array.from(
-        context.getImageData(
-          Math.round((left - canvasBounds.left) * scaleX),
-          Math.round((top - canvasBounds.top) * scaleY),
-          Math.max(1, Math.round(width * scaleX)),
-          Math.max(1, Math.round(height * scaleY)),
-        ).data,
-      );
-    const columnLeft =
-      selectedSide === "right" ? bodyBounds.left + bodyBounds.width / 2 : bodyBounds.left;
-    return {
-      gutter: sample(columnLeft + 2, bodyBounds.top + 24, 8, 8),
-      code: sample(columnLeft + 80, bodyBounds.top + 24, 80, 10),
-      opposite: sample(bodyBounds.left + 80, bodyBounds.top + 24, 80, 10),
-    };
-  }, side);
+  return page.getByTestId("diff-file-0-body").evaluate(
+    (body, { side: selectedSide, selectedPoint: point }) => {
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="git-diff-canvas"]')!;
+      const bodyBounds = body.getBoundingClientRect();
+      const canvasBounds = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / canvasBounds.width;
+      const scaleY = canvas.height / canvasBounds.height;
+      const context = canvas.getContext("2d")!;
+      const sample = (left: number, top: number, width: number, height: number) =>
+        Array.from(
+          context.getImageData(
+            Math.round((left - canvasBounds.left) * scaleX),
+            Math.round((top - canvasBounds.top) * scaleY),
+            Math.max(1, Math.round(width * scaleX)),
+            Math.max(1, Math.round(height * scaleY)),
+          ).data,
+        );
+      const columnLeft =
+        selectedSide === "right" ? bodyBounds.left + bodyBounds.width / 2 : bodyBounds.left;
+      return {
+        gutter: sample(columnLeft + 2, bodyBounds.top + 24, 8, 8),
+        code: point
+          ? sample(point.x - 2, point.y - 2, 4, 4)
+          : sample(columnLeft + 80, bodyBounds.top + 24, 80, 10),
+        opposite: sample(bodyBounds.left + 80, bodyBounds.top + 24, 80, 10),
+      };
+    },
+    { side, selectedPoint },
+  );
 }
 
 async function dragWithinFirstAddedGrapheme(page: Page): Promise<void> {

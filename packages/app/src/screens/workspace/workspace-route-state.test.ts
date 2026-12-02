@@ -32,14 +32,18 @@ function createWorkspaceDescriptor(): WorkspaceDescriptor {
 
 function resolve(input: {
   workspace?: WorkspaceDescriptor | null;
-  connectionStatus?: "online" | "offline";
+  hostAddress?: string | null;
+  connectionStatus?: "online" | "offline" | "connecting" | "error";
+  lastError?: string | null;
   hasHydratedWorkspaces?: boolean;
   recovery?: WorkspaceRecoveryModel;
 }) {
+  const fallbackError = input.connectionStatus === "offline" ? "transport closed" : null;
   return resolveWorkspaceRouteState({
     hostName: "Laptop",
+    hostAddress: input.hostAddress ?? null,
     connectionStatus: input.connectionStatus ?? "online",
-    lastError: input.connectionStatus === "offline" ? "transport closed" : null,
+    lastError: input.lastError !== undefined ? input.lastError : fallbackError,
     workspace: input.workspace ?? null,
     hasHydratedWorkspaces: input.hasHydratedWorkspaces ?? true,
     recovery: input.recovery ?? { kind: "checking" },
@@ -61,9 +65,10 @@ const recoverable = {
 
 describe("resolveWorkspaceRouteState", () => {
   it("keeps a missing route unreachable while its host is offline", () => {
-    expect(resolve({ connectionStatus: "offline" })).toEqual({
+    expect(resolve({ connectionStatus: "offline", hostAddress: "127.0.0.1:6769" })).toEqual({
       kind: "unreachable",
       hostName: "Laptop",
+      hostAddress: "127.0.0.1:6769",
       connectionStatus: "offline",
       lastError: "transport closed",
     });
@@ -71,12 +76,37 @@ describe("resolveWorkspaceRouteState", () => {
 
   it("keeps a cached workspace visible while its host reconnects", () => {
     expect(
-      resolve({ workspace: createWorkspaceDescriptor(), connectionStatus: "offline" }),
+      resolve({
+        workspace: createWorkspaceDescriptor(),
+        hostAddress: "127.0.0.1:6769",
+        connectionStatus: "connecting",
+        lastError: "connect ECONNREFUSED 127.0.0.1:6769",
+        hasHydratedWorkspaces: false,
+      }),
     ).toEqual({
       kind: "reconnecting",
       hostName: "Laptop",
-      connectionStatus: "offline",
-      lastError: "transport closed",
+      hostAddress: "127.0.0.1:6769",
+      connectionStatus: "connecting",
+      lastError: "connect ECONNREFUSED 127.0.0.1:6769",
+      hasHydratedWorkspaces: false,
+    });
+
+    expect(
+      resolve({
+        workspace: createWorkspaceDescriptor(),
+        hostAddress: "127.0.0.1:6769",
+        connectionStatus: "connecting",
+        lastError: "Dropped by reconnect test.",
+        hasHydratedWorkspaces: true,
+      }),
+    ).toEqual({
+      kind: "reconnecting",
+      hostName: "Laptop",
+      hostAddress: "127.0.0.1:6769",
+      connectionStatus: "connecting",
+      lastError: "Dropped by reconnect test.",
+      hasHydratedWorkspaces: true,
     });
   });
 

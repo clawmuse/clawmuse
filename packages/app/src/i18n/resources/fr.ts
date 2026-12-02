@@ -71,7 +71,9 @@ export const fr: TranslationResources = {
     intro:
       "Connectez-vous avec le même compte sur votre téléphone et votre ordinateur pour les connecter automatiquement. La première connexion sur un ordinateur active l’accès à distance.",
     email: "Adresse e-mail",
+    emailPlaceholder: "name@example.com",
     password: "Mot de passe",
+    passwordPlaceholder: "Votre mot de passe",
     passwordHint: "Au moins 8 caractères",
     forgotPassword: "Mot de passe oublié ?",
     resetIntro: "Saisissez votre adresse e-mail pour recevoir un lien de réinitialisation.",
@@ -1984,6 +1986,11 @@ export const fr: TranslationResources = {
   },
   onboarding: {
     tagline: "Passez de l’idée à l’action.",
+    savedHost: {
+      failed: "Connexion impossible à {{hostName}}",
+      connecting: "Connexion à {{hostName}}",
+      reasonUnavailable: "L’ordinateur n’a pas accepté la connexion.",
+    },
     setup: {
       title: "Paseo",
       stepCounter: "Étape {{current}} sur {{total}}",
@@ -2595,6 +2602,10 @@ export const fr: TranslationResources = {
     loginRejected: "Connexion refusée (HTTP {{status}}). {{remedy}}",
     loginExpired: "Connexion expirée {{relativeTime}}. {{remedy}}",
     title: "Utilisation du forfait",
+    tabs: {
+      quota: "Quotas",
+      usage: "Consommation",
+    },
     refresh: "Actualiser",
     reorderCard: "Réorganiser {{source}}",
     sources: "Sources",

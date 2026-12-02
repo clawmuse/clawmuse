@@ -306,6 +306,7 @@ export function createNativeAudioEngine(
           ? native.startDictation()
           : native.toggleRecording(true);
       if (!isRecording) {
+        releaseSessionIfIdle();
         throw new AudioCaptureStartError(
           "startFailed",
           i18n.t("common.errors.microphoneCaptureUnavailable"),

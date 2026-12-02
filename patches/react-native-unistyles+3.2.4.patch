@@ -382,6 +382,15 @@ index 01026dc..3786ec4 100644
  #else
          const auto& shadowTreeRegistry = UIManagerBinding::getBinding(rt)->getUIManager().getShadowTreeRegistry();
  
+diff --git a/node_modules/react-native-unistyles/ios/NativePlatform+ios.swift b/node_modules/react-native-unistyles/ios/NativePlatform+ios.swift
+--- a/node_modules/react-native-unistyles/ios/NativePlatform+ios.swift
++++ b/node_modules/react-native-unistyles/ios/NativePlatform+ios.swift
+@@ -27,3 +27,4 @@
+     deinit {
+-        removePlatformListeners()
++        // The JS thread can release the final owner. Enqueuing unregisterPlatformListeners
++        // here would retain self past deinit. ARC releases the subscriptions and callbacks.
+         removeKeyboardListeners()
 diff --git a/node_modules/react-native-unistyles/ios/NativePlatformListener+ios.swift b/node_modules/react-native-unistyles/ios/NativePlatformListener+ios.swift
 index ef0e6c0..cf618ce 100644
 --- a/node_modules/react-native-unistyles/ios/NativePlatformListener+ios.swift

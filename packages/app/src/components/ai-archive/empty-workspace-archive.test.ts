@@ -68,7 +68,10 @@ function createHarness(options?: {
         currentBranch: "main",
         baseRef: "main",
         aheadBehind: { ahead: 0, behind: 0 },
-        aheadOfOrigin: options?.checkoutStatus?.aheadOfOrigin ?? 0,
+        aheadOfOrigin:
+          options?.checkoutStatus?.aheadOfOrigin === undefined
+            ? 0
+            : options.checkoutStatus.aheadOfOrigin,
         behindOfOrigin: 0,
         hasRemote: true,
         isDirty: options?.checkoutStatus?.isDirty ?? false,
@@ -106,6 +109,8 @@ function createHarness(options?: {
 
   return {
     workspace,
+    agents,
+    workspaces,
     client,
     deps,
     listTerminals,
@@ -160,33 +165,51 @@ describe("archiveEmptyWorkspaceIfSafe", () => {
     expect(h.archiveWorkspaceDep).not.toHaveBeenCalled();
   });
 
-  it("keeps the workspace when a workspace script is running", async () => {
-    const h = createHarness({
-      workspace: makeWorkspace({
-        scripts: [
-          {
-            scriptName: "dev",
-            type: "service",
-            hostname: "localhost",
-            port: 3000,
-            proxyUrl: null,
-            lifecycle: "running",
-            health: "healthy",
-            exitCode: null,
-            terminalId: null,
-          },
-        ],
-      }),
-    });
-    const outcome = await archiveEmptyWorkspaceIfSafe({
+  it.each(["before", "during"])("keeps scripts that start %s the host probes", async (timing) => {
+    const h = createHarness();
+    const startScript = () =>
+      h.workspaces.set(
+        h.workspace.id,
+        makeWorkspace({
+          scripts: [
+            {
+              scriptName: "dev",
+              type: "service",
+              hostname: "localhost",
+              port: 3000,
+              proxyUrl: null,
+              lifecycle: "running",
+              health: "healthy",
+              exitCode: null,
+              terminalId: null,
+            },
+          ],
+        }),
+      );
+    if (timing === "before") startScript();
+    const pending = archiveEmptyWorkspaceIfSafe({
       serverId: "host-a",
       workspaceId: "ws-1",
       archivedAgentId: "agent-1",
       client: h.client,
       deps: h.deps,
     });
+    if (timing === "during") startScript();
+    expect(await pending).toBe("kept_running_scripts");
+    expect(h.archiveWorkspaceDep).not.toHaveBeenCalled();
+  });
 
-    expect(outcome).toBe("kept_running_scripts");
+  it("keeps an agent created during the host probes", async () => {
+    const h = createHarness();
+    const pending = archiveEmptyWorkspaceIfSafe({
+      serverId: "host-a",
+      workspaceId: "ws-1",
+      archivedAgentId: "agent-1",
+      client: h.client,
+      deps: h.deps,
+    });
+    h.agents.set("new", { id: "new", workspaceId: "ws-1" });
+    expect(await pending).toBe("kept_other_agents");
     expect(h.archiveWorkspaceDep).not.toHaveBeenCalled();
   });
 
@@ -235,6 +258,38 @@ describe("archiveEmptyWorkspaceIfSafe", () => {
     expect(outcome).toBe("archived");
     expect(h.getCheckoutStatus).toHaveBeenCalledWith("/worktrees/ws-1");
     expect(h.archiveWorkspaceDep).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps workspaces when the client cannot list terminals", async () => {
+    const h = createHarness();
+    delete h.client.listTerminals;
+    expect(
+      await archiveEmptyWorkspaceIfSafe({
+        serverId: "host-a",
+        workspaceId: "ws-1",
+        archivedAgentId: "agent-1",
+        client: h.client,
+        deps: h.deps,
+      }),
+    ).toBe("kept_terminals");
+    expect(h.archiveWorkspaceDep).not.toHaveBeenCalled();
+  });
+
+  it("keeps a clean worktree whose upstream comparison is unavailable", async () => {
+    const h = createHarness({
+      workspace: makeWorkspace({ workspaceKind: "worktree" }),
+      checkoutStatus: { isDirty: false, aheadOfOrigin: null },
+    });
+    expect(
+      await archiveEmptyWorkspaceIfSafe({
+        serverId: "host-a",
+        workspaceId: "ws-1",
+        archivedAgentId: "agent-1",
+        client: h.client,
+        deps: h.deps,
+      }),
+    ).toBe("kept_dirty_worktree");
+    expect(h.archiveWorkspaceDep).not.toHaveBeenCalled();
   });
 
   it("keeps a worktree workspace when dirty, unpushed, or git status fails", async () => {

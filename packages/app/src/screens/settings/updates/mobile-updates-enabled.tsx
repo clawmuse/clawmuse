@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { Platform } from "react-native";
 import * as Updates from "expo-updates";
 import { useTranslation } from "react-i18next";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -11,6 +12,8 @@ import {
 import { MobileUpdatesView } from "./mobile-updates-view";
 
 export function MobileUpdatesEnabled({ buildNumber }: { buildNumber: string }) {
+  // This binary can abort in Unistyles deinit when Expo reloads the JS runtime in process.
+  const requiresColdStart = Platform.OS === "ios" && buildNumber === "1006002007";
   const { t } = useTranslation();
   const state = Updates.useUpdates();
   const check = useMutation({
@@ -72,7 +75,8 @@ export function MobileUpdatesEnabled({ buildNumber }: { buildNumber: string }) {
       error={error}
       emergency={state.currentlyRunning.isEmergencyLaunch}
       onCheck={handleCheck}
-      onApply={handleApply}
+      onApply={requiresColdStart ? undefined : handleApply}
+      requiresColdStart={requiresColdStart}
     />
   );
 }

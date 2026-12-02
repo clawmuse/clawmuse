@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { MessageReceipts } from "./index.js";
+import { MessageReceipts, findCompletedReceiptAt, matchesTextDeliveryReceipt } from "./index.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -33,6 +33,32 @@ test("message retries survive reconstruction without submitting twice", async ()
   expect(deliveries).toBe(1);
   await requests.send({ ...input, agentId: "another" });
   expect(deliveries).toBe(2);
+});
+
+test("clock-boundary review requires a unique latest completed receipt for this agent and exact text", async () => {
+  const { directory, requests } = await fixture();
+  const input = {
+    agentId: "agent",
+    messageId: "first",
+    request: { prompt: "Please verify", activeTurnBehavior: "interrupt" },
+    send: async (beforeDispatch: () => Promise<void>) => beforeDispatch(),
+  };
+  await requests.send(input);
+  const file = path.join(directory, (await readdir(directory))[0]!);
+  const written = new Date("2026-11-18T09:59:10Z");
+  await utimes(file, written, written);
+  const recordedAt = new Date(Math.round((await stat(file)).mtimeMs)).toISOString();
+  const found = await findCompletedReceiptAt(directory, "agent", recordedAt);
+  expect(found).toEqual(expect.any(String));
+  expect(matchesTextDeliveryReceipt("Please verify", found!)).toBe(true);
+  expect(matchesTextDeliveryReceipt("Please verify again", found!)).toBe(false);
+  expect(await findCompletedReceiptAt(directory, "other", recordedAt)).toBeNull();
+  await requests.send({
+    ...input,
+    messageId: "later",
+    request: { prompt: "Continue", activeTurnBehavior: "interrupt" },
+  });
+  expect(await findCompletedReceiptAt(directory, "agent", recordedAt)).toBeNull();
 });
 
 test("ambiguous provider delivery is never blindly replayed after restart", async () => {

@@ -1,10 +1,5 @@
-import { createAgentArchiveReview } from "./session/agent-archive-review.js";
+import { createAgentArchiveReview, evaluateArchiveTask } from "./session/agent-archive-review.js";
 import { withTimeout } from "../utils/promise-timeout.js";
-import {
-  parseTaskDecisionText,
-  taskReviewInstructions,
-  taskReviewInput,
-} from "./session/voice/task-review.js";
 import { resolveArchiveReviewProviders } from "./agent/structured-generation-providers.js";
 import { deleteWorkspace } from "./workspace-delete-service.js";
 import { createVoiceAssistantTaskHost } from "./session/voice/voice-assistant-host.js";
@@ -1537,29 +1532,31 @@ export class Session {
             "No model available for archive review. Configure an AI archive model or enable a provider on this host.",
           );
         }
-        const available = await providerSnapshotManager.listProviders({ cwd, wait: true });
-        const signal = AbortSignal.timeout(90_000);
+        const signal = AbortSignal.timeout(150_000);
         const failures: string[] = [];
         for (const provider of providers) {
           signal.throwIfAborted();
-          const models = available.find((entry) => entry.provider === provider.provider)?.models;
-          const model =
-            provider.model ?? models?.find((entry) => entry.isDefault)?.id ?? models?.[0]?.id;
+          let model = provider.model;
+          if (!model) {
+            const [available] = await providerSnapshotManager.listProviders({
+              cwd,
+              providers: [provider.provider],
+              wait: true,
+            });
+            model =
+              available?.models?.find((entry) => entry.isDefault)?.id ?? available?.models?.[0]?.id;
+          }
           if (!model) {
             failures.push(`${provider.provider}: No model available`);
             continue;
           }
           try {
-            const text = await this.agentManager.generateText(
-              {
-                ...provider,
-                model,
-                systemPrompt: taskReviewInstructions,
-                prompt: taskReviewInput(task),
-              },
-              { timeoutMs: 60_000, signal },
+            const decision = await evaluateArchiveTask(task, (systemPrompt, prompt) =>
+              this.agentManager.generateText(
+                { ...provider, model, systemPrompt, prompt },
+                { timeoutMs: 60_000, signal },
+              ),
             );
-            const decision = parseTaskDecisionText(text);
             return {
               ...decision,
               evaluatedBy: { provider: provider.provider, model },

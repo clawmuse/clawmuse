@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  DictationComposerDraft,
+  insertDictationTranscript,
   applyDictationTranscript,
   computeCanStartDictation,
   type MessageInputEnterContext,
@@ -156,6 +156,28 @@ describe("computeCanStartDictation", () => {
       }),
     ).toBe(false);
   });
+
+  it("allows local dictation while offline or without a client unless input is disabled", () => {
+    expect(
+      computeCanStartDictation({
+        client: null,
+        isReadyForDictation: false,
+        disabled: false,
+        dictationUnavailableMessage: null,
+        isLocalDictation: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      computeCanStartDictation({
+        client: disconnected,
+        isReadyForDictation: false,
+        disabled: true,
+        dictationUnavailableMessage: null,
+        isLocalDictation: true,
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("dictation keyboard behavior", () => {
@@ -181,13 +203,18 @@ describe("dictation keyboard behavior", () => {
 
 describe("dictation transcript behavior", () => {
   it("replaces each partial result and accepts the final text once", () => {
-    const draft = new DictationComposerDraft();
-    draft.begin("请帮我");
-    expect(draft.preview("修复")).toBe("请帮我 修复");
-    expect(draft.preview("修复中文输入")).toBe("请帮我 修复中文输入");
+    const original = { text: "请帮我这个问题", selection: { start: 3, end: 3 } };
+    expect(insertDictationTranscript(original, "修")).toEqual({
+      text: "请帮我修这个问题",
+      selection: { start: 4, end: 4 },
+    });
+    expect(insertDictationTranscript(original, "修复")).toEqual({
+      text: "请帮我修复这个问题",
+      selection: { start: 5, end: 5 },
+    });
     const actions: string[] = [];
-    applyDictationTranscript("修复中文输入。", {
-      value: draft.takeOriginal()!,
+    applyDictationTranscript("解决", {
+      original,
       defaultSendBehavior: "interrupt",
       isAgentRunning: false,
       onQueue: undefined,
@@ -197,25 +224,23 @@ describe("dictation transcript behavior", () => {
       cwd: "/repo",
       autoSend: false,
     });
-    expect(actions).toEqual(["请帮我 修复中文输入。"]);
-    expect(draft.preview("late result")).toBeNull();
+    expect(actions).toEqual(["请帮我解决这个问题"]);
   });
 
-  it("restores the original typed text on cancel and starts the next recording cleanly", () => {
-    const draft = new DictationComposerDraft();
-    draft.begin("typed context\n");
-    expect(draft.preview("discard this")).toBe("typed context\ndiscard this");
-    expect(draft.takeOriginal()).toBe("typed context\n");
-    expect(draft.preview("late result")).toBeNull();
-    draft.begin("");
-    expect(draft.preview("新的语音")).toBe("新的语音");
+  it("keeps the original selection when a partial is retracted", () => {
+    const original = { text: "🎙️旧文字。", selection: { start: 3, end: 6 } };
+    expect(insertDictationTranscript(original, "新")).toEqual({
+      text: "🎙️新。",
+      selection: { start: 4, end: 4 },
+    });
+    expect(insertDictationTranscript(original, "")).toEqual(original);
   });
 
   it("publishes an auto-sent transcript to the composer before submitting it", () => {
     const actions: string[] = [];
 
     applyDictationTranscript("spoken prompt", {
-      value: "typed context",
+      original: { text: "typed context", selection: { start: 13, end: 13 } },
       defaultSendBehavior: "interrupt",
       isAgentRunning: false,
       onQueue: undefined,

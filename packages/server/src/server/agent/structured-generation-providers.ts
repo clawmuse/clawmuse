@@ -62,6 +62,24 @@ export async function resolveArchiveReviewProviders(
   const configuredArchiveProviders = readConfiguredProviderList(
     options.daemonConfig?.metadataGeneration?.aiArchiveProviders,
   );
+  const configured = configuredArchiveProviders.length
+    ? configuredArchiveProviders
+    : readConfiguredProviders(options.daemonConfig);
+  if (configured.length && configured.every((entry) => entry.model?.trim())) {
+    // A named model on a registered provider needs no catalog lookup. A cold or
+    // offline unrelated CLI can otherwise hold up every review for this project.
+    const direct = await options.providerSnapshotManager.listProviders({
+      cwd: options.cwd,
+      providers: configured.map((entry) => entry.provider.trim()),
+      wait: false,
+    });
+    const byProvider = new Map(
+      direct.filter((entry) => entry.enabled).map((entry) => [entry.provider, entry]),
+    );
+    if (configured.every((entry) => byProvider.has(entry.provider.trim()))) {
+      return resolveConfiguredList(configured, direct, byProvider);
+    }
+  }
   const providerEntries = await options.providerSnapshotManager.listProviders({
     cwd: options.cwd,
     wait: true,
@@ -70,13 +88,8 @@ export async function resolveArchiveReviewProviders(
   const modelEntries = enabledEntries.filter((entry) => (entry.models?.length ?? 0) > 0);
   const entriesByProvider = new Map(enabledEntries.map((entry) => [entry.provider, entry]));
 
-  if (configuredArchiveProviders.length > 0) {
-    return resolveConfiguredList(configuredArchiveProviders, modelEntries, entriesByProvider);
-  }
-
-  const configuredMetadataProviders = readConfiguredProviders(options.daemonConfig);
-  if (configuredMetadataProviders.length > 0) {
-    return resolveConfiguredList(configuredMetadataProviders, modelEntries, entriesByProvider);
+  if (configured.length > 0) {
+    return resolveConfiguredList(configured, modelEntries, entriesByProvider);
   }
 
   const providers: StructuredGenerationProvider[] = [];

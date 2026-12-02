@@ -216,6 +216,12 @@ export function toolbarGlyphColor(theme: Theme, tone: ToolbarGlyphTone): string 
  */
 export const TOOLBAR_DISC_GLYPH_SIZES = iconSizeFor("md");
 
+/**
+ * The composer microphone glyph sits unpainted right beside the filled trailing disc, and its
+ * narrow vertical outline occupies less of its box than other icons, so it steps up to `lg`.
+ */
+export const TOOLBAR_VOICE_GLYPH_SIZES = iconSizeFor("lg");
+
 /** The height of a control of `size`, for code that has to compute with it outside a stylesheet. */
 export function controlHeightForLayout(size: ControlSize, isCompact: boolean): number {
   return CONTROL_SIZES[size][controlSizingForLayout(isCompact)];

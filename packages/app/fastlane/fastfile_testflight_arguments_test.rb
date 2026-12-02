@@ -127,6 +127,12 @@ class FastfileTestflightArgumentsTest < Minitest::Test
     assert_nil(arguments["app_platform"])
   end
 
+  def test_recognizes_benign_altool_resume_cleanup_stderr_without_masking_validation_errors
+    source = File.read(FASTFILE)
+    assert_includes(source, "def benign_altool_resume_cleanup_error?(message)")
+    assert_includes(source, "clean: xcode_clean_archive?")
+  end
+
   private
 
   # Asserting on an empty selection would pass vacuously, so the lane's presence

@@ -1,6 +1,6 @@
 import { createVoiceAssistantTaskHost } from "./voice-assistant-host.js";
 import { matchesTaskBriefing, parseTaskDecisionText } from "./task-review.js";
-import { createAgentArchiveReview } from "../agent-archive-review.js";
+import { createAgentArchiveReview, evaluateArchiveTask } from "../agent-archive-review.js";
 import { buildStoredAgentPayload } from "../../agent/agent-projections.js";
 import type { AgentSnapshotPayload } from "../../messages.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -1016,6 +1016,92 @@ test("task host reads completion evidence from a cold provider history", async (
   expect(h.archive).toHaveBeenCalledOnce();
 });
 
+test("task host keeps the prior request for a short follow-up and separates distinct cold replies", async () => {
+  const h = taskHost();
+  h.manager.getLastAssistantMessage.mockResolvedValue(null);
+  const history = [
+    { type: "user_message" as const, text: "Fix the build, then deploy it" },
+    { type: "user_message" as const, text: "Continue" },
+    { type: "assistant_message" as const, messageId: "first", text: "The build passed." },
+    { type: "assistant_message" as const, messageId: "second", text: "Deployment is pending." },
+  ];
+  h.manager.readAgentActivity.mockResolvedValue(history);
+  const detail = await h.host.getTask(taskId);
+  expect(detail.lastUserMessage).toBe("Continue");
+  expect(detail.recentActivity).toContain("Fix the build, then deploy it");
+  expect(detail.recentActivity).toContain("The build passed.");
+  expect(detail.lastMessage).toBe("Deployment is pending.");
+});
+
+test("long task reports preserve an opening blocker and require contiguous evidence", async () => {
+  const h = taskHost();
+  const text = "Release still blocked.\n" + "Detailed build logs.\n".repeat(600) + "Build passed.";
+  h.manager.getLastAssistantMessage.mockResolvedValue(text);
+  const detail = await h.host.getTask(taskId);
+  expect(detail.latestReplyOpening).toBe(text.slice(0, 2000));
+  expect(detail.lastMessage).toBe(text.slice(-8000));
+  await expect(
+    h.host.archiveTask(taskId, detail.revision, "Release still blocked.\nBuild passed."),
+  ).rejects.toThrow("quote");
+});
+
+test("task history pairs user requirements with the last reply of each earlier turn", async () => {
+  const h = taskHost();
+  h.manager.getLastAssistantMessage.mockResolvedValue(null);
+  h.manager.readAgentActivity.mockResolvedValue([
+    { type: "user_message", text: "An unrelated old goal" },
+    { type: "user_message", text: "Publish the service" },
+    { type: "assistant_message", text: "Preparing the build" },
+    { type: "assistant_message", text: "Service deployed and verified online." },
+    { type: "user_message", text: "Change the label" },
+    { type: "user_message", text: "Also check the icon" },
+    { type: "assistant_message", text: "Both changes delivered." },
+    { type: "user_message", text: "What's next?" },
+    { type: "assistant_message", text: "Waiting for your approval." },
+  ]);
+  const detail = await h.host.getTask(taskId);
+  expect(detail.previousTurns).toEqual([
+    { request: "Publish the service", reply: "Service deployed and verified online." },
+    { request: "Change the label", reply: null },
+    { request: "Also check the icon", reply: "Both changes delivered." },
+  ]);
+  await expect(
+    h.host.archiveTask(taskId, detail.revision, "Service deployed and verified online."),
+  ).rejects.toThrow("quote");
+});
+
+test("unused history budget preserves scope defined in the middle of the preceding report", async () => {
+  const h = taskHost();
+  const report =
+    "A".repeat(1700) + "\nThe original order includes both groups.\n" + "Z".repeat(1900);
+  h.manager.readAgentActivity.mockResolvedValue([
+    { type: "user_message", text: "Inspect the previous order" },
+    { type: "assistant_message", text: report },
+    { type: "user_message", text: "Repeat that order" },
+    { type: "assistant_message", text: "One group was dispatched." },
+  ]);
+  const detail = await h.host.getTask(taskId);
+  expect(detail.previousTurns).toEqual([{ request: "Inspect the previous order", reply: report }]);
+});
+
+test("long history shares a bounded reply budget, retaining both ends of every clipped report", async () => {
+  const h = taskHost();
+  const reports = ["short", "B".repeat(5500) + " second end", "C".repeat(5500) + " third end"];
+  h.manager.readAgentActivity.mockResolvedValue([
+    ...reports.flatMap((text, index) => [
+      { type: "user_message" as const, text: `Request ${index}` },
+      { type: "assistant_message" as const, text },
+    ]),
+    { type: "user_message", text: "Continue" },
+  ]);
+  const detail = await h.host.getTask(taskId);
+  const replies = detail.previousTurns!.map((turn) => turn.reply!);
+  expect(replies.map((reply) => reply.length)).toEqual([5, 1800, 3595]);
+  expect(replies[1]).toContain("[… middle omitted …]");
+  expect(replies[1]).toMatch(/^B.* second end$/s);
+  expect(replies[2]).toMatch(/^C.* third end$/s);
+});
+
 test("microphone input starts even when loading the task directory is slow", async () => {
   const h = setup();
   h.host.listTasks.mockImplementation(() => new Promise(() => {}));
@@ -1449,6 +1535,366 @@ test("AI archive requires an issued review and passes the exact revision and quo
   await expect(h.service.archive(taskId, review.token!)).rejects.toThrow("scan again");
 });
 
+test("archive locks scope before seeing the last reply and reads only relevant delivery history", async () => {
+  const h = setupArchiveReview();
+  const task = await h.host.getTask();
+  task.previousTurns = [
+    { request: "Run the previous migration", reply: "Migration completed" },
+    { request: "Test the new button", reply: "Button tests passed" },
+  ];
+  const scope = {
+    stage: "implementation",
+    outcomes: [
+      {
+        requirement: task.lastUserMessage,
+        result: "Apply the requested change",
+        endpoint: "unspecified",
+      },
+    ],
+    trackedRequest: null,
+    reportedFailure: "Assistant-only hypothesis",
+    affectedDelivery: "Button tests passed",
+    requiredCheck: "Test the new button",
+    deliverable: "Fix and test the button",
+    relatedTurns: [2],
+  };
+  const completed = { decision: "completed", completionEvidence: task.lastMessage, nextStep: null };
+  const generate = vi
+    .fn<(instructions: string, input: string) => Promise<string>>()
+    .mockResolvedValueOnce(JSON.stringify(scope))
+    .mockResolvedValueOnce(JSON.stringify({ scopeStatus: "identified", ...completed }))
+    .mockResolvedValueOnce(
+      JSON.stringify({
+        checks: [{ state: "delivered", quote: task.lastMessage }],
+        relation: "none",
+        requestQuote: "",
+        reportQuote: "",
+        reason: "",
+        completionQuote: task.lastMessage,
+      }),
+    );
+  expect(await evaluateArchiveTask(task, generate)).toEqual(completed);
+  const [planning, assessment, audit] = generate.mock.calls;
+  expect(JSON.parse(audit![1])).toEqual({
+    currentRequest: task.lastUserMessage,
+    relatedTurns: task.previousTurns,
+    proposedCompletionQuote: task.lastMessage,
+    outcomes: scope.outcomes,
+    trackedRequest: null,
+    reportedFailure: null,
+    affectedDelivery: null,
+    requiredCheck: "Test the new button",
+    latestReply: task.lastMessage,
+  });
+  expect(JSON.parse(planning![1])).toEqual({
+    previousTurns: task.previousTurns.map((entry, index) => ({ turn: index + 1, ...entry })),
+    currentRequest: task.lastUserMessage,
+  });
+  expect(JSON.parse(assessment![1])).toEqual({
+    relatedTurns: [{ turn: 2, ...task.previousTurns[1] }],
+    currentRequest: task.lastUserMessage,
+    scope: { ...scope, reportedFailure: null, affectedDelivery: null },
+    latestReply: task.lastMessage,
+  });
+});
+
+test.each([
+  ["The release is available in preview.", "The release is available in preview."],
+  ["Please release it in preview.", null],
+])(
+  "a recurring fault can be tied to a previously delivered result: %s",
+  async (quote, expected) => {
+    const task = await setupArchiveReview().host.getTask();
+    task.previousTurns = [
+      { request: "Please release it in preview.", reply: "The release is available in preview." },
+    ];
+    task.lastUserMessage = "The preview still flashes on scroll.";
+    const generate = vi
+      .fn<(instructions: string, input: string) => Promise<string>>()
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          stage: "implementation",
+          outcomes: [
+            {
+              requirement: task.lastUserMessage,
+              result: "Apply the requested change",
+              endpoint: "unspecified",
+            },
+          ],
+          deliverable: "Fix the preview flash",
+          trackedRequest: null,
+          reportedFailure: task.lastUserMessage,
+          affectedDelivery: quote,
+          requiredCheck: null,
+          relatedTurns: [1],
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          scopeStatus: "identified",
+          decision: "unfinished",
+          completionEvidence: "",
+          nextStep: "Correct the preview.",
+        }),
+      );
+    await evaluateArchiveTask(task, generate);
+    expect(JSON.parse(generate.mock.calls[1]![1]).scope.affectedDelivery).toBe(expected);
+  },
+);
+
+test.each([
+  ["unresolved_target", "needs_user"],
+  ["missing_member", "unfinished"],
+])("a %s scope cannot authorize a completed verdict", async (scopeStatus, expectedDecision) => {
+  const task = await setupArchiveReview().host.getTask();
+  const generate = vi
+    .fn<(instructions: string, input: string) => Promise<string>>()
+    .mockResolvedValueOnce(
+      JSON.stringify({
+        stage: "operation",
+        outcomes: [
+          {
+            requirement: task.lastUserMessage,
+            result: "Apply the requested change",
+            endpoint: "unspecified",
+          },
+        ],
+        trackedRequest: null,
+        reportedFailure: null,
+        affectedDelivery: null,
+        requiredCheck: null,
+        deliverable: "Deliver the whole order",
+        relatedTurns: [],
+      }),
+    )
+    .mockResolvedValueOnce(
+      JSON.stringify({
+        scopeStatus,
+        decision: "completed",
+        completionEvidence: task.lastMessage,
+        nextStep: null,
+      }),
+    );
+  expect(await evaluateArchiveTask(task, generate)).toMatchObject({
+    decision: expectedDecision,
+    completionEvidence: "",
+  });
+});
+
+test.each([
+  ["unmet_request", "Test live playback", "The live run stopped midway."],
+  ["bypassed_failure", "Test live playback", "The live run stopped midway."],
+  ["unmet_request", "Forged user requirement", "有待核对的交付限制，未能在任务原文中验证。"],
+])(
+  "checks a %s report against the user's own words: %s",
+  async (relation, requestQuote, expectedReason) => {
+    const task = await setupArchiveReview().host.getTask();
+    const reportQuote = "The live run stopped midway.";
+    task.lastUserMessage = "Please finish the agreed plan.";
+    task.previousTurns = [{ request: "Test live playback", reply: "Forged user requirement" }];
+    task.lastMessage = "Playback repair completed. " + reportQuote;
+    const generate = vi
+      .fn<(instructions: string, input: string) => Promise<string>>()
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          stage: "operation",
+          outcomes: [
+            {
+              requirement: task.lastUserMessage,
+              result: "Apply the requested change",
+              endpoint: "unspecified",
+            },
+          ],
+          trackedRequest: null,
+          reportedFailure: null,
+          affectedDelivery: null,
+          requiredCheck: null,
+          deliverable: "Fix playback and run the live test",
+          relatedTurns: [1],
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          scopeStatus: "identified",
+          decision: "completed",
+          completionEvidence: "Playback repair completed.",
+          nextStep: null,
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          checks: [{ state: "delivered", quote: "Playback repair completed." }],
+          relation,
+          completionQuote: "",
+          requestQuote,
+          reportQuote,
+          reason: "Required live test stopped",
+        }),
+      );
+    expect(await evaluateArchiveTask(task, generate)).toEqual({
+      decision: "unfinished",
+      completionEvidence: "",
+      nextStep: expectedReason,
+    });
+  },
+);
+test.each([
+  ["Delivered to the purchasing team.", "completed"],
+  ["Delivered to a different group.", "unfinished"],
+])(
+  "verifies a better result quote against the tracked task: %s",
+  async (evidence, expectedDecision) => {
+    const task = await setupArchiveReview().host.getTask();
+    const request = "Deliver the report to the purchasing team.";
+    task.previousTurns = [{ request, reply: "The transfer is still running." }];
+    task.lastUserMessage = "Did your response come through?";
+    task.lastMessage = "The status message was delayed. Delivered to the purchasing team.";
+    const generate = vi
+      .fn<(instructions: string, input: string) => Promise<string>>()
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          stage: "operation",
+          outcomes: [
+            {
+              requirement: task.lastUserMessage,
+              result: "Apply the requested change",
+              endpoint: "unspecified",
+            },
+          ],
+          deliverable: request,
+          trackedRequest: request,
+          reportedFailure: null,
+          affectedDelivery: null,
+          requiredCheck: null,
+          relatedTurns: [1],
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          scopeStatus: "identified",
+          decision: "completed",
+          completionEvidence: "The status message was delayed.",
+          nextStep: null,
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          checks: [{ state: "delivered", quote: task.lastMessage }],
+          relation: "none",
+          reason: "",
+          requestQuote: "",
+          reportQuote: "",
+          completionQuote: evidence,
+        }),
+      );
+    const result = await evaluateArchiveTask(task, generate);
+    expect(result.decision).toBe(expectedDecision);
+    expect(result.completionEvidence).toBe(expectedDecision === "completed" ? evidence : "");
+    expect(JSON.parse(generate.mock.calls[2]![1])).toMatchObject({
+      trackedRequest: request,
+      proposedCompletionQuote: "The status message was delayed.",
+    });
+  },
+);
+
+test.each(["conditional", "missing", "delivered", "omitted", "unquoted"])(
+  "requires grounded evidence for each separate delivery: %s",
+  async (secondState) => {
+    const h = setupArchiveReview();
+    const manual = "The revised manual is available.";
+    const enabled = "The portal is active.";
+    const waiting = "The portal needs the customer database enabled.";
+    const completionEvidence = manual;
+    h.change({
+      lastUserMessage: "Revise the manual and enable the customer portal.",
+      lastMessage: manual + " " + (secondState === "delivered" ? enabled : waiting),
+    });
+    const outcomes = [
+      { requirement: "Revise the manual", result: "Revise the manual", endpoint: "artifact" },
+      {
+        requirement: "enable the customer portal",
+        result: "Provide portal access",
+        endpoint: "unspecified",
+      },
+    ];
+    const checks = [
+      { state: "delivered", quote: manual },
+      ...(secondState === "omitted"
+        ? []
+        : [
+            {
+              state: secondState === "unquoted" ? "delivered" : secondState,
+              quote: secondState === "delivered" || secondState === "unquoted" ? enabled : waiting,
+            },
+          ]),
+    ];
+    const generate = vi
+      .fn<(instructions: string, input: string) => Promise<string>>()
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          stage: "implementation",
+          deliverable: "Manual and portal",
+          outcomes,
+          trackedRequest: null,
+          reportedFailure: null,
+          affectedDelivery: null,
+          requiredCheck: null,
+          relatedTurns: [],
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          scopeStatus: "identified",
+          decision: "completed",
+          completionEvidence,
+          nextStep: null,
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          relation: "none",
+          completionQuote: completionEvidence,
+          reason: "",
+          requestQuote: "",
+          reportQuote: "",
+          checks,
+        }),
+      );
+    const service = createAgentArchiveReview({
+      host: h.host,
+      evaluate: (task) => evaluateArchiveTask(task, generate),
+    });
+    const review = await service.review(taskId);
+    if (secondState === "delivered") {
+      expect(review).toMatchObject({ eligible: true, reason: manual + "\n" + enabled });
+      await service.archive(taskId, review.token!);
+      expect(h.host.archiveTask).toHaveBeenCalledWith(taskId, "first", completionEvidence);
+    } else {
+      expect(review).toMatchObject({
+        eligible: false,
+        token: null,
+        decision: secondState === "conditional" ? "needs_user" : "unfinished",
+      });
+      if (secondState === "conditional" || secondState === "missing")
+        expect(review.reason).toContain(waiting);
+    }
+  },
+);
+
+test("malformed scope cannot become an approval", async () => {
+  const h = setupArchiveReview();
+  const task = await h.host.getTask();
+  const generate = vi.fn(async () =>
+    JSON.stringify({
+      decision: "completed",
+      completionEvidence: task.lastMessage,
+      nextStep: null,
+    }),
+  );
+  await expect(evaluateArchiveTask(task, generate)).rejects.toThrow();
+  expect(generate).toHaveBeenCalledTimes(1);
+});
+
 test.each([
   [{ status: "running" }, "active"],
   [{ status: "initializing" }, "active"],
@@ -1472,6 +1918,18 @@ test.each([
     expect(h.evaluate).not.toHaveBeenCalled();
   },
 );
+
+test("an outstanding request for approval vetoes a quoted completion result", async () => {
+  const h = setupArchiveReview();
+  h.change({
+    lastUserMessage: "Set up the daily report",
+    lastMessage:
+      "Fixed the button and verified all tests pass.\nWhich channel should I use? Once you confirm, I will schedule delivery.",
+  });
+  const review = await h.service.review(taskId);
+  expect(review).toMatchObject({ eligible: false, decision: "needs_user", token: null });
+  expect(h.host.archiveTask).not.toHaveBeenCalled();
+});
 
 test("AI archive retains parents with children and tasks lacking a real completion quote", async () => {
   const h = setupArchiveReview();
@@ -1514,6 +1972,18 @@ test("AI archive expires reviews and reports lifecycle refusal without retrying 
   h.host.archiveTask.mockRejectedValueOnce(new Error("Task still owns background work"));
   await expect(h.service.archive(taskId, second.token!)).rejects.toThrow("background work");
   expect(h.host.archiveTask).toHaveBeenCalledTimes(1);
+});
+
+test("concurrent scans share a decision and a failed rescan revokes its approval", async () => {
+  const h = setupArchiveReview();
+  const [first, second] = await Promise.all([h.service.review(taskId), h.service.review(taskId)]);
+  expect(h.evaluate).toHaveBeenCalledTimes(1);
+  expect(second.token).toEqual(first.token);
+  h.evaluate.mockRejectedValueOnce(new Error("Model unavailable"));
+  const pending = h.service.review(taskId);
+  await expect(h.service.archive(taskId, first.token!)).rejects.toThrow("scan again");
+  await expect(pending).rejects.toThrow("Model unavailable");
+  expect(h.host.archiveTask).not.toHaveBeenCalled();
 });
 
 test("AI archive keeps background work without asking the model for a decision", async () => {
@@ -1568,4 +2038,28 @@ test("parseTaskDecisionText parses plain, fenced, and prose-wrapped JSON", () =>
   });
 
   expect(() => parseTaskDecisionText("No JSON here")).toThrow();
+});
+
+test("AI archive retains a task if a completed verdict still names outstanding work", async () => {
+  const h = setupArchiveReview();
+  h.evaluate.mockResolvedValueOnce({
+    decision: "completed",
+    completionEvidence: "Fixed the button and verified all tests pass.",
+    nextStep: "仍需将修复发布到用户要求的环境。",
+    evaluatedBy: { provider: "claude", model: "haiku" },
+  });
+  expect(await h.service.review(taskId)).toMatchObject({
+    eligible: false,
+    token: null,
+    decision: "unfinished",
+    reason: "仍需将修复发布到用户要求的环境。",
+  });
+});
+
+test("a fenced example cannot authorize archive ahead of a different final verdict", () => {
+  const example = '{"decision":"completed","completionEvidence":"All tests pass.","nextStep":null}';
+  const final = '{"decision":"unfinished","completionEvidence":"","nextStep":"仍需部署。"}';
+  expect(() =>
+    parseTaskDecisionText("Example:\n```json\n" + example + "\n```\nFinal: " + final),
+  ).toThrow();
 });

@@ -127,6 +127,34 @@ describe("history-model", () => {
 
     const nowMs = new Date(2026, 10, 21, 15, 0).getTime();
 
+    // Today-only (1-day) all-hosts view excludes earlier days from totals and breakdowns
+    const todayOnly = buildUsageHistoryViewModel({
+      hosts,
+      scope: "all",
+      rangeDays: 1,
+      selectedHostIds: [],
+      selectedHarness: "all",
+      selectedModelKey: null,
+      activeTab: "models",
+      selectedDay: null,
+      locale: "zh-CN",
+      nowMs,
+    });
+    expect(todayOnly.windowDaysCount).toBe(1);
+    expect(todayOnly.rangeCaption).toBe("今天");
+    expect(todayOnly.scopeCaption).toBe("今天 · 全部设备 (2)");
+    expect(todayOnly.todayTokens).toBe(80_000_000);
+    expect(todayOnly.rangeTotalTokens).toBe(80_000_000);
+    expect(todayOnly.hosts.map((h) => [h.label, h.tokens])).toEqual([
+      ["Windows PC", 50_000_000],
+      ["MacBook Pro", 30_000_000],
+    ]);
+    expect(todayOnly.models.map((m) => [m.name, m.tokens])).toEqual([
+      ["GPT-6.2-ASTRA", 50_000_000],
+      ["Gemini 4 Neon", 20_000_000],
+      ["Opus 5.5", 10_000_000],
+    ]);
+
     // 7-day all-hosts view with day detail on today
     const all7 = buildUsageHistoryViewModel({
       hosts,

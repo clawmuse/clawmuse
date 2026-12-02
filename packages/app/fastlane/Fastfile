@@ -104,6 +104,18 @@ def signing_keychain_xcargs
   "OTHER_CODE_SIGN_FLAGS=#{Shellwords.escape("--keychain #{keychain_path}")}"
 end
 
+def xcode_clean_archive?
+  ENV.fetch("CLAWMUSE_IOS_XCODE_CLEAN", "0") == "1"
+end
+
+def benign_altool_resume_cleanup_error?(message)
+  text = message.to_s
+  return false unless text.include?("CDUploaderStateInfoResumeFilePath")
+  return false if text.match?(/ITMS-|Asset validation failed|Authentication failed/i)
+
+  true
+end
+
 def require_prebuilt_workspace
   return if Dir.exist?(WORKSPACE)
 
@@ -172,7 +184,6 @@ end
 # Store screenshots are rendered into assets/store-screenshots/output; see the
 # README there. Google Play and F-Droid both read fastlane/metadata/android at
 # the repo root, whose screenshot files link to those renders.
-REPO_ROOT = File.expand_path("../../..", __dir__)
 STORE_SCREENSHOTS = File.join(REPO_ROOT, "assets/store-screenshots/output")
 ANDROID_METADATA = File.join(REPO_ROOT, "fastlane/metadata/android")
 
@@ -307,7 +318,7 @@ platform :ios do
       },
       output_directory: BUILD_OUTPUT_DIRECTORY,
       output_name: IPA_NAME,
-      clean: true,
+      clean: xcode_clean_archive?,
       codesigning_identity: signing_identity,
       xcargs: keychain_xcargs,
     )
@@ -330,8 +341,9 @@ platform :ios do
         distribute_external: false,
       )
     rescue => error
-      # Xcode 27.2 altool can log a benign CDUploaderStateInfoResumeFilePath error after UPLOAD SUCCEEDED.
-      raise unless error.message.include?("CDUploaderStateInfoResumeFilePath") && error.message.include?("UPLOAD SUCCEEDED with no errors")
+      # Xcode 27.2 altool can log a benign CDUploaderStateInfoResumeFilePath error on stderr after
+      # UPLOAD SUCCEEDED; Fastlane strips INFO lines from error.message so only stderr remains.
+      raise unless benign_altool_resume_cleanup_error?(error.message)
 
       UI.important("Ignoring benign altool resume-file cleanup warning after successful upload.")
     end

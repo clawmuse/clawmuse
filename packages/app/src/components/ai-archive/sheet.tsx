@@ -40,7 +40,7 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
-import { AgentArchiveRow } from "./agent-row";
+import { AgentArchiveRow, resolveReviewReasonText } from "./agent-row";
 import { archiveEmptyWorkspaceIfSafe } from "./empty-workspace-archive";
 import {
   AiArchiveModelConfigCard,
@@ -247,13 +247,33 @@ function HostCapabilityAlert({ host }: { host: HostArchiveInfo | null }) {
 
 function buildManualConfirmMessage(item: ArchiveRowItem, t: TFunction): string | null {
   const flags = deriveLiveRiskFlags(item.agent, item.meta);
-  if (!flags.needsConfirmForManualArchive) return null;
   const reasons: string[] = [];
+  if (item.entry.phase === "kept" || item.entry.phase === "failed") {
+    reasons.push(resolveReviewReasonText(item, t) || t("aiArchive.reason.missing_evidence"));
+  }
   if (flags.isRunning) reasons.push(t("aiArchive.manualConfirm.running"));
   if (flags.needsPermission) reasons.push(t("aiArchive.manualConfirm.permission"));
+  if (flags.hasError) reasons.push(t("aiArchive.reason.error"));
   if (flags.hasBackgroundWork) reasons.push(t("aiArchive.manualConfirm.backgroundWork"));
   if (flags.hasChildren) reasons.push(t("aiArchive.manualConfirm.subagents"));
-  return reasons.join("\n");
+  return [...new Set(reasons)].join("\n") || null;
+}
+
+function currentReviewEntry(
+  agent: AggregatedAgent,
+  meta: AgentLiveMeta,
+  entry: ReviewEntry | undefined,
+): ReviewEntry {
+  if (!entry) return { phase: "idle" };
+  if (entry.phase !== "ready" && entry.phase !== "kept") return entry;
+  if (
+    (entry.reviewedActivityAt !== undefined &&
+      entry.reviewedActivityAt !== agent.lastActivityAt.getTime()) ||
+    (entry.phase === "ready" && deriveLiveRiskFlags(agent, meta).needsConfirmForManualArchive)
+  ) {
+    return { phase: "kept", reason: "changed" };
+  }
+  return entry;
 }
 
 function getBatchProgressText(input: {
@@ -511,11 +531,12 @@ export function AiAgentArchiveSheet({
     for (const agent of agents) {
       const key = keyOfAgent(agent);
       liveKeys.add(key);
+      const meta = storeSlice.agentMetaByKey[key] ?? EMPTY_AGENT_META;
       items.push({
         key,
         agent,
-        meta: storeSlice.agentMetaByKey[key] ?? EMPTY_AGENT_META,
-        entry: entriesByKey[key] ?? { phase: "idle" },
+        meta,
+        entry: currentReviewEntry(agent, meta, entriesByKey[key]),
       });
     }
     for (const [key, snapshot] of Object.entries(archivedSnapshots)) {
@@ -591,6 +612,10 @@ export function AiAgentArchiveSheet({
     () => new Map(hostInfos.map((info) => [info.serverId, info])),
     [hostInfos],
   );
+  const rowBusy = allItems.some(
+    (item) => item.entry.phase === "reviewing" || item.entry.phase === "archiving",
+  );
+  const actionsBusy = batchBusy || rowBusy;
 
   const activeHostInfo = isAllHosts ? null : (hostInfoById.get(selectedHost) ?? null);
   const scanTargets = useMemo(
@@ -684,27 +709,62 @@ export function AiAgentArchiveSheet({
     [queryClient, updateEntry],
   );
 
+  const reviewItem = useCallback(
+    async (item: ArchiveRowItem) => {
+      updateEntry(item.key, { phase: "reviewing" });
+      const review = await requireAiClient(item.agent.serverId).reviewAgentArchive(item.agent.id);
+      const entry: ReviewEntry = {
+        review,
+        reviewedActivityAt: item.agent.lastActivityAt.getTime(),
+        phase: review.eligible && review.token ? "ready" : "kept",
+        reason: review.reason,
+      };
+      updateEntry(item.key, entry);
+      return review;
+    },
+    [requireAiClient, updateEntry],
+  );
+
   const applyVerifiedArchive = useCallback(
     async (item: ArchiveRowItem, token: string) => {
       updateEntry(item.key, { phase: "archiving" });
       const client = requireAiClient(item.agent.serverId);
-      const result = await client.applyAgentArchive(item.agent.id, token);
+      let result: { archivedAt: string };
+      try {
+        result = await client.applyAgentArchive(item.agent.id, token);
+      } catch (error) {
+        // This rejection guarantees the host did not apply the archive. A timeout does not.
+        if (!(error instanceof Error) || error.message !== "Archive review expired; scan again") {
+          throw error;
+        }
+        if (!mountedRef.current || stoppedRef.current) throw error;
+        const renewed = await reviewItem(item);
+        const original = item.entry.review;
+        if (
+          !mountedRef.current ||
+          stoppedRef.current ||
+          !renewed.eligible ||
+          !renewed.token ||
+          !original ||
+          renewed.reason !== original.reason ||
+          renewed.latestUserMessage !== original.latestUserMessage ||
+          renewed.latestReply !== original.latestReply
+        ) {
+          return;
+        }
+        updateEntry(item.key, { phase: "archiving" });
+        result = await client.applyAgentArchive(item.agent.id, renewed.token);
+      }
       await markArchived(item, result.archivedAt, "ai");
     },
-    [markArchived, requireAiClient, updateEntry],
+    [markArchived, requireAiClient, reviewItem, updateEntry],
   );
 
   const handleCheckRow = useCallback(
     async (item: ArchiveRowItem) => {
       if (runningRef.current) return;
-      updateEntry(item.key, { phase: "reviewing" });
       try {
-        const review = await requireAiClient(item.agent.serverId).reviewAgentArchive(item.agent.id);
-        updateEntry(item.key, {
-          review,
-          phase: review.eligible ? "ready" : "kept",
-          reason: review.reason,
-        });
+        await reviewItem(item);
       } catch (error) {
         updateEntry(item.key, {
           phase: "failed",
@@ -713,12 +773,13 @@ export function AiAgentArchiveSheet({
         });
       }
     },
-    [requireAiClient, t, updateEntry],
+    [reviewItem, t, updateEntry],
   );
 
   const handleArchiveRow = useCallback(
     async (item: ArchiveRowItem) => {
       if (runningRef.current) return;
+      stoppedRef.current = false;
       if (item.entry.phase === "ready" && item.entry.review?.token) {
         try {
           await applyVerifiedArchive(item, item.entry.review.token);
@@ -766,14 +827,7 @@ export function AiAgentArchiveSheet({
         }
         return;
       }
-      updateEntry(item.key, { phase: "reviewing" });
-      const review = await requireAiClient(item.agent.serverId).reviewAgentArchive(item.agent.id);
-      const nextEntry: ReviewEntry = {
-        review,
-        phase: review.eligible ? "ready" : "kept",
-        reason: review.reason,
-      };
-      updateEntry(item.key, nextEntry);
+      const review = await reviewItem(item);
       const shouldArchiveNow =
         autoArchive &&
         review.eligible &&
@@ -781,15 +835,15 @@ export function AiAgentArchiveSheet({
         mountedRef.current &&
         !stoppedRef.current;
       if (shouldArchiveNow && review.token) {
-        await applyVerifiedArchive({ ...item, entry: nextEntry }, review.token);
+        await applyVerifiedArchive({ ...item, entry: { phase: "ready", review } }, review.token);
       }
     },
-    [applyVerifiedArchive, requireAiClient, updateEntry],
+    [applyVerifiedArchive, reviewItem],
   );
 
   const runBatch = useCallback(
     async (autoArchive: boolean) => {
-      if (runningRef.current) return;
+      if (runningRef.current || rowBusy) return;
       const readyItems = scopedItems.filter((item) => item.entry.phase === "ready");
       const applyReviewedOnly = autoArchive && readyItems.length > 0;
       const targets = applyReviewedOnly ? readyItems : scanTargets;
@@ -848,7 +902,7 @@ export function AiAgentArchiveSheet({
         }
       }
     },
-    [runSingleBatchStep, scanTargets, scopedItems, t, updateEntry],
+    [rowBusy, runSingleBatchStep, scanTargets, scopedItems, t, updateEntry],
   );
 
   const stopBatch = useCallback(() => {
@@ -1012,7 +1066,7 @@ export function AiAgentArchiveSheet({
         <View style={styles.actionSpacer} />
         <Button
           variant="outline"
-          disabled={batchBusy || isInitialLoad || scanTargets.length === 0 || !canRunAiInScope}
+          disabled={actionsBusy || isInitialLoad || scanTargets.length === 0 || !canRunAiInScope}
           onPress={scan}
           testID="ai-archive-scan"
         >
@@ -1022,7 +1076,7 @@ export function AiAgentArchiveSheet({
           variant="default"
           loading={batchBusy}
           disabled={
-            batchBusy ||
+            actionsBusy ||
             isInitialLoad ||
             !canRunAiInScope ||
             (hasReviewedInScope ? counts.ready === 0 : scanTargets.length === 0)
@@ -1037,6 +1091,7 @@ export function AiAgentArchiveSheet({
       </View>
     ),
     [
+      actionsBusy,
       archiveEmptyWorkspaces,
       autoArchive,
       batchBusy,
@@ -1095,7 +1150,7 @@ export function AiAgentArchiveSheet({
               key={item.key}
               item={item}
               showHostLabel={isAllHosts}
-              hostBusy={batchBusy}
+              hostBusy={actionsBusy}
               canCheckAi={canCheckAi}
               canArchive={canArchive}
               onCheck={handleCheckRow}

@@ -5,6 +5,7 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { settingsStyles } from "@/styles/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import type { UsageDisplay } from "./display";
@@ -15,6 +16,8 @@ import { UsageControls } from "./controls";
 import { UsageMonitoringSettings } from "./monitoring";
 import { UsageList } from "./list";
 import type { UsageView } from "./types";
+
+type UsageSectionTab = "quota" | "usage";
 
 export function UsageSection({
   serverId,
@@ -35,22 +38,28 @@ export function UsageSection({
 }) {
   const { t } = useTranslation();
   const [monitoring, setMonitoring] = useState(false);
+  const [activeTab, setActiveTab] = useState<UsageSectionTab>("quota");
   const manageMonitoring = useCallback(() => setMonitoring(true), []);
   const closeMonitoring = useCallback(() => setMonitoring(false), []);
   const hostProfile = useHosts().find((host) => host.serverId === serverId);
-  const hostHistories = useMemo<HostDailyHistoryEntry[] | undefined>(
-    () =>
-      dailyUsage === undefined
-        ? undefined
-        : [
-            {
-              serverId,
-              label: hostProfile?.label ?? serverId,
-              color: hostProfile?.appearance.color,
-              dailyUsage,
-            },
-          ],
+  const hostHistories = useMemo<HostDailyHistoryEntry[]>(
+    () => [
+      {
+        serverId,
+        label: hostProfile?.label ?? serverId,
+        color: hostProfile?.appearance.color,
+        dailyUsage,
+      },
+    ],
     [dailyUsage, hostProfile?.appearance.color, hostProfile?.label, serverId],
+  );
+  const showTabs = view.kind !== "off" && view.kind !== "unavailable";
+  const tabOptions = useMemo<SegmentedControlOption<UsageSectionTab>[]>(
+    () => [
+      { value: "quota", label: t("providerUsage.tabs.quota"), testID: "usage-view-tab-quota" },
+      { value: "usage", label: t("providerUsage.tabs.usage"), testID: "usage-view-tab-usage" },
+    ],
+    [t],
   );
   const trailing = useMemo(
     () => (
@@ -64,6 +73,17 @@ export function UsageSection({
     [onRefresh, view, manageMonitoring, serverId],
   );
 
+  let tabBody: React.ReactNode;
+  if (!showTabs || activeTab === "quota") {
+    tabBody = <UsageBody serverId={serverId} view={view} display={display} onRefresh={onRefresh} />;
+  } else if (view.kind === "loading" && dailyUsage === undefined) {
+    tabBody = <UsageMessage text={t("providerUsage.loading")} />;
+  } else if (view.kind === "error" && dailyUsage === undefined) {
+    tabBody = <UsageBody serverId={serverId} view={view} display={display} onRefresh={onRefresh} />;
+  } else {
+    tabBody = <UsageHistoryCard hostHistories={hostHistories} scope="local" />;
+  }
+
   return (
     <SettingsSection title={title} testID={testID} trailing={trailing}>
       {monitoring ? (
@@ -75,10 +95,16 @@ export function UsageSection({
         </>
       ) : (
         <View style={styles.sectionBody}>
-          {view.kind === "ready" && hostHistories ? (
-            <UsageHistoryCard hostHistories={hostHistories} scope="local" />
+          {showTabs ? (
+            <SegmentedControl
+              options={tabOptions}
+              value={activeTab}
+              onValueChange={setActiveTab}
+              style={styles.tabs}
+              testID="usage-view-tabs"
+            />
           ) : null}
-          <UsageBody serverId={serverId} view={view} display={display} onRefresh={onRefresh} />
+          {tabBody}
         </View>
       )}
     </SettingsSection>
@@ -178,6 +204,9 @@ export function UsageMessage({ text }: { text: string }) {
 const styles = StyleSheet.create((theme) => ({
   sectionBody: {
     gap: theme.spacing[3],
+  },
+  tabs: {
+    alignSelf: "flex-start",
   },
   emptyCard: {
     padding: theme.spacing[4],

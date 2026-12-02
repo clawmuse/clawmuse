@@ -480,7 +480,7 @@ export function useModelBrowser({
   const header = useMemo<SheetHeader>(() => {
     if (view.kind === "all") {
       return {
-        title: t("modelSelector.title"),
+        title: t("modelSelector.selectModel"),
         search: {
           onChange: handleSearchQueryChange,
           onFocus: () => setIsSearchFocused(true),
@@ -1295,9 +1295,9 @@ function GroupProviderButton({
       const count = selection.rows.length;
       return (
         <Text style={styles.drillDownCount}>
-          {t(count === 1 ? "modelSelector.modelCount" : "modelSelector.modelCountPlural", {
-            count,
-          })}
+          {count === 1
+            ? t("settings.providers.models.one")
+            : t("settings.providers.models.many", { count })}
         </Text>
       );
     }
@@ -1314,7 +1314,7 @@ function GroupProviderButton({
     return (
       <View style={styles.rowStateInline}>
         <ThemedAlertTriangle size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
-        <Text style={styles.drillDownCount}>{t("modelSelector.error")}</Text>
+        <Text style={styles.drillDownCount}>{t("providerSelection.error")}</Text>
       </View>
     );
   }, [selection, t]);

@@ -1,5 +1,6 @@
 import type { AudioCaptureStartFailure } from "@/audio";
 import { i18n } from "@/i18n/i18next";
+import type { AppleDictationSession } from "@/voice/apple-dictation-session";
 
 export type DictationStatus = "idle" | "recording" | "paused" | "uploading" | "failed";
 
@@ -12,6 +13,7 @@ export interface UseDictationOptions {
   canStart?: () => boolean;
   canConfirm?: () => boolean;
   enableDuration?: boolean;
+  appleDictation?: AppleDictationSession | null;
 }
 
 export interface UseDictationResult {
@@ -20,6 +22,7 @@ export interface UseDictationResult {
   isProcessing: boolean;
   partialTranscript: string;
   volume: number;
+  activeSource: "apple" | "server" | null;
   duration: number;
   error: string | null;
   startError: AudioCaptureStartFailure | null;

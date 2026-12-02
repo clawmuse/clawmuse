@@ -1,5 +1,5 @@
 export interface DictationAudioSourceConfig {
-  onPcmSegment: (pcm16Base64: string) => void;
+  onPcmSegment: (pcm16Base64: string, pcm16Bytes?: Uint8Array) => void;
   onError?: (error: Error) => void;
   onInterruption?: () => void;
 }

@@ -24,7 +24,7 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
     engineRef.current = createAudioEngine(
       {
         onCaptureData: (pcm) => {
-          onPcmSegmentRef.current(Buffer.from(pcm).toString("base64"));
+          onPcmSegmentRef.current(Buffer.from(pcm).toString("base64"), pcm);
         },
         onVolumeLevel: (level) => {
           setVolume(level);

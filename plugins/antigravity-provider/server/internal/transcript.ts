@@ -306,7 +306,10 @@ async function tryStatRegularFile(filePath: string): Promise<{ size: number; ino
   }
 }
 
-function parseStepLine(rawLine: string, nextFallbackIndex: () => number): TranscriptStep | null {
+export function parseStepLine(
+  rawLine: string,
+  nextFallbackIndex: () => number,
+): TranscriptStep | null {
   const obj = tryParseObjectLine(rawLine);
   if (!obj) return null;
 

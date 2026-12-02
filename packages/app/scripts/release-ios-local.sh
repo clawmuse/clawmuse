@@ -18,6 +18,7 @@
 #   ./scripts/release-ios-local.sh --distribute    also release it to the external testers
 #   ./scripts/release-ios-local.sh --keep-version  reuse the build number already resolved
 #   ./scripts/release-ios-local.sh --keep-native   reuse the existing ios/ instead of regenerating
+#   ./scripts/release-ios-local.sh --clean         force clean npm ci, pod install, and xcodebuild clean
 set -euo pipefail
 
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,6 +29,7 @@ RELEASE_VERSION_FILE="${APP_ROOT}/build/ios-release-version.json"
 distribute=0
 keep_version=0
 keep_native=0
+clean_build=0
 changelog="${TESTFLIGHT_CHANGELOG:-}"
 
 while [ $# -gt 0 ]; do
@@ -35,6 +37,7 @@ while [ $# -gt 0 ]; do
     --distribute) distribute=1 ;;
     --keep-version) keep_version=1 ;;
     --keep-native) keep_native=1 ;;
+    --clean) clean_build=1 ;;
     --changelog) changelog="${2:?--changelog needs a value}"; shift ;;
     -h|--help) awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
@@ -117,14 +120,25 @@ printf '%s\n' 'retry = 6' 'retry-all-errors' 'retry-delay = 5' 'connect-timeout 
 export CURL_HOME
 
 # ── Build ────────────────────────────────────────────────────────────────────
-step "Install JS dependencies"
-npm --prefix "${REPO_ROOT}" ci
+export CLAWMUSE_IOS_XCODE_CLEAN="${clean_build}"
+LOCK_STAMP="${REPO_ROOT}/node_modules/.clawmuse-lock.sha256"
+lock_hash="$(shasum -a 256 "${REPO_ROOT}/package-lock.json" | awk '{print $1}')"
+if [ "${clean_build}" -eq 0 ] \
+  && [ -x "${REPO_ROOT}/node_modules/.bin/expo" ] \
+  && [ -f "${LOCK_STAMP}" ] \
+  && [ "$(cat "${LOCK_STAMP}")" = "${lock_hash}" ]; then
+  step "Reuse installed JS dependencies (package-lock.json unchanged)"
+else
+  step "Install JS dependencies"
+  npm --prefix "${REPO_ROOT}" ci
+  printf '%s\n' "${lock_hash}" >"${LOCK_STAMP}"
+fi
 
 step "Build the workspace packages the app bundles"
 npm --prefix "${REPO_ROOT}" run build:app-deps
 
 step "Install fastlane"
-bundle install
+bundle check >/dev/null 2>&1 || bundle install
 
 if [ "${keep_version}" -eq 0 ]; then
   step "Resolve the release version and next build number"
@@ -140,7 +154,7 @@ build_number="$(node -p "require('${RELEASE_VERSION_FILE}').buildNumber")"
 export CLAWMUSE_IOS_BUILD_NUMBER="${build_number}"
 echo "releasing ${version} (${build_number})"
 
-if [ "${keep_native}" -eq 0 ]; then
+if [ "${keep_native}" -eq 0 ] || [ "${clean_build}" -eq 1 ]; then
   # ios/ is gitignored generated output; a stale one is the usual cause of a
   # local build diverging. --keep-native trades that for a faster loop.
   step "Expo prebuild (clean)"
@@ -150,10 +164,26 @@ else
   npx expo prebuild --platform ios --no-install
 fi
 
-step "Install CocoaPods"
-pod install --project-directory=ios
-[ -d ios/Pods/hermes-engine/destroot/Library/Frameworks/universal/hermesvm.xcframework ] \
-  || die "pod install left no Hermes framework (its tarball download failed); rerun the release."
+POD_STAMP="ios/Pods/.clawmuse-podlock.sha256"
+HERMES_XCFRAMEWORK="ios/Pods/hermes-engine/destroot/Library/Frameworks/universal/hermesvm.xcframework"
+pod_hash=""
+[ -f ios/Podfile.lock ] && pod_hash="$(shasum -a 256 ios/Podfile.lock | awk '{print $1}')"
+if [ "${keep_native}" -eq 1 ] \
+  && [ "${clean_build}" -eq 0 ] \
+  && [ -n "${pod_hash}" ] \
+  && [ -f "${POD_STAMP}" ] \
+  && [ "$(cat "${POD_STAMP}")" = "${pod_hash}" ] \
+  && [ -d "${HERMES_XCFRAMEWORK}" ]; then
+  step "Reuse installed CocoaPods (Podfile.lock unchanged)"
+else
+  step "Install CocoaPods"
+  pod install --project-directory=ios
+  [ -d "${HERMES_XCFRAMEWORK}" ] \
+    || die "pod install left no Hermes framework (its tarball download failed); rerun the release."
+  if [ -f ios/Podfile.lock ]; then
+    shasum -a 256 ios/Podfile.lock | awk '{print $1}' >"${POD_STAMP}"
+  fi
+fi
 
 step "Build, sign, and upload"
 bundle exec fastlane ios build_and_upload

@@ -5,6 +5,10 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { AlertCircle, RefreshCcw } from "@/components/icons/app-icons";
 import { Button } from "@/components/ui/button";
 import {
+  formatSavedHostConnectionMessage,
+  useSavedHostConnections,
+} from "@/components/saved-host-connection-notice";
+import {
   getHostRuntimeStore,
   useHostRuntimeConnectionStatuses,
   useVisibleHosts,
@@ -40,15 +44,20 @@ export function SidebarConnectivityBanner({
     return filtered.length > 0 ? filtered : hosts.map((host) => host.serverId);
   }, [hostFilters, hosts]);
 
+  const targetHosts = useMemo(
+    () => hosts.filter((host) => targetServerIds.includes(host.serverId)),
+    [hosts, targetServerIds],
+  );
   const statuses = useHostRuntimeConnectionStatuses(targetServerIds);
+  const failures = useSavedHostConnections(targetHosts);
   const isNetworkOffline = useNetworkOfflineForHosts(statuses);
-  const allTargetsOffline = useMemo(() => {
-    if (targetServerIds.length === 0) return false;
-    return targetServerIds.every((serverId) => {
-      const status = statuses.get(serverId);
-      return status === "offline" || status === "error";
-    });
-  }, [statuses, targetServerIds]);
+  const allTargetsUnavailable =
+    targetHosts.length > 0 &&
+    failures.length === targetHosts.length &&
+    failures.some(
+      (failure) =>
+        failure.status === "offline" || failure.status === "error" || Boolean(failure.reason),
+    );
 
   const handleRetry = useCallback(() => {
     const runtime = getHostRuntimeStore();
@@ -59,21 +68,19 @@ export function SidebarConnectivityBanner({
 
   // When no cached projects exist, SidebarProjectEmptyState already shows a full
   // offline/unreachable card with a retry button, so avoid duplicating the notice.
-  if (!hasProjects || (!isNetworkOffline && !allTargetsOffline)) {
+  if (!hasProjects || (!isNetworkOffline && !allTargetsUnavailable)) {
     return null;
   }
 
   const label = isNetworkOffline
     ? t("connectionResilience.list.offlineBanner")
-    : t("connectionResilience.list.hostsOfflineBanner");
+    : failures.map((failure) => formatSavedHostConnectionMessage(failure, t)).join("\n");
 
   return (
     <View style={styles.container} testID="sidebar-connectivity-banner">
       <View style={styles.row}>
         <ThemedAlertCircle size={14} uniProps={warningIconMapping} />
-        <Text style={styles.text} numberOfLines={2}>
-          {label}
-        </Text>
+        <Text style={styles.text}>{label}</Text>
       </View>
       <Button
         variant="ghost"

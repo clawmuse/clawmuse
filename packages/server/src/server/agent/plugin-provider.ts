@@ -51,6 +51,7 @@ import type {
   AgentPromptInput,
   AgentRunOptions,
   AgentRunResult,
+  AgentResumeSessionOptions,
   AgentSession,
   AgentSessionConfig,
   AgentSlashCommand,
@@ -106,6 +107,7 @@ interface PendingOpenDescendantState {
 }
 
 interface OpenProviderSessionInput {
+  activity?: AgentResumeSessionOptions["activity"];
   sessionId: string;
   config: ProviderSessionConfig;
   persistence?: ProviderPersistence;
@@ -356,10 +358,14 @@ class ProviderRuntime {
         `Provider '${this.registration.id}' cannot preapprove exact MCP tools: its connection does not offer permission.tool_policy`,
       );
     }
+    const activity = connection.capabilities.includes("session.activity")
+      ? input.activity
+      : undefined;
     requireProviderCapabilities(connection.capabilities, {
       type: "session.open",
       requestId: "capability-check",
       ...input,
+      activity,
     });
     const session = new ProviderRuntimeSession(
       this,
@@ -381,6 +387,7 @@ class ProviderRuntime {
         config: input.config,
         persistence: input.persistence,
         history: input.history,
+        ...(activity ? { activity } : {}),
       });
       await ready;
       return session;
@@ -1154,6 +1161,7 @@ class PluginAgentClient implements AgentClient {
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
     launchContext?: AgentLaunchContext,
+    options?: AgentResumeSessionOptions,
   ): Promise<AgentSession> {
     if (!overrides?.cwd) {
       throw new Error(`Plugin provider '${this.provider}' requires cwd to resume a session`);
@@ -1163,6 +1171,7 @@ class PluginAgentClient implements AgentClient {
       launchContext,
       persistence: decodePersistence(handle),
       history: "replay",
+      activity: options?.purpose === "history" ? options.activity : undefined,
       persist: true,
     });
   }
@@ -1263,6 +1272,7 @@ class PluginAgentClient implements AgentClient {
   }
 
   private async openSession(input: {
+    activity?: AgentResumeSessionOptions["activity"];
     config: AgentSessionConfig;
     launchContext?: AgentLaunchContext;
     persistence?: ProviderPersistence;
@@ -1275,6 +1285,7 @@ class PluginAgentClient implements AgentClient {
       config: mapSessionConfig(input.config, input.launchContext, input.persist),
       persistence: input.persistence,
       history: input.history,
+      activity: input.activity,
     });
     const forget = () => {
       for (const [id, owner] of this.rootsBySession) {

@@ -177,8 +177,11 @@ test.describe("Settings sidebar scroll position", () => {
       }
 
       const sidebar = page.getByTestId("settings-sidebar");
-      const appScrollTop = await revealSettingsSidebarSection(page, "about");
+      const appScrollTop = await revealSettingsSidebarSection(page, "about", "shortcuts");
       await expect(sidebar.getByRole("button", { name: "About", exact: true })).toBeInViewport();
+      await expect(
+        sidebar.getByRole("button", { name: "Shortcuts", exact: true }),
+      ).toBeInViewport();
 
       await openSettingsSection(page, "about");
       await expectAboutContent(page);

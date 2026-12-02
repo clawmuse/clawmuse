@@ -15,15 +15,17 @@ import type { HostProfile } from "@/types/host-connection";
 import { SidebarProjectEmptyState } from "./empty-states";
 import { SidebarConnectivityBanner } from "./sidebar-connectivity-banner";
 
-function makeHost(serverId: string, label: string): HostProfile {
+function makeHost(serverId: string, label: string, endpoint?: string): HostProfile {
   const now = "2026-11-21T00:00:00.000Z";
+  const connectionId = endpoint ? `direct:${endpoint}` : null;
   return {
     serverId,
     label,
     appearance: defaultHostAppearance(),
     lifecycle: {},
-    connections: [],
-    preferredConnectionId: null,
+    connections:
+      endpoint && connectionId ? [{ id: connectionId, type: "directTcp", endpoint }] : [],
+    preferredConnectionId: connectionId,
     createdAt: now,
     updatedAt: now,
   };
@@ -186,5 +188,61 @@ describe("sidebar offline and unreachable states", () => {
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain("Work Mac");
     expect(container?.querySelector('[data-testid="sidebar-host-away-retry"]')).not.toBeNull();
+  });
+
+  it("keeps the host name, address, and refusal visible across connecting and error states in banner and empty state", async () => {
+    await testI18n.changeLanguage("zh-CN");
+    const host = makeHost("srv-office", "Office Mac", "127.0.0.1:6769");
+    setHostProfiles([host]);
+
+    const runtime = getHostRuntimeStore();
+    const getSnapshot = runtime.getSnapshot.bind(runtime);
+    let status: "error" | "connecting" | "online" = "error";
+    vi.spyOn(runtime, "getSnapshot").mockImplementation((serverId) => {
+      const snapshot = getSnapshot(serverId);
+      if (!snapshot || serverId !== host.serverId) return snapshot;
+      return {
+        ...snapshot,
+        connectionStatus: status,
+        lastError: status === "error" ? "connect ECONNREFUSED 127.0.0.1:6769" : null,
+        client: {
+          ...snapshot.client,
+          lastError: status === "online" ? null : "connect ECONNREFUSED 127.0.0.1:6769",
+        } as typeof snapshot.client,
+      };
+    });
+
+    function renderBoth() {
+      renderElement(
+        <>
+          <SidebarConnectivityBanner hasProjects />
+          <SidebarProjectEmptyState />
+        </>,
+      );
+    }
+
+    renderBoth();
+    for (const testId of ["sidebar-connectivity-banner", "sidebar-host-away-empty-state"]) {
+      const node = container?.querySelector(`[data-testid="${testId}"]`);
+      expect(node?.textContent).toContain("Office Mac");
+      expect(node?.textContent).toContain("127.0.0.1:6769");
+      expect(node?.textContent).toContain("连接被拒绝");
+      expect(node?.textContent).toContain("connect ECONNREFUSED 127.0.0.1:6769");
+    }
+
+    status = "connecting";
+    renderBoth();
+    for (const testId of ["sidebar-connectivity-banner", "sidebar-host-away-empty-state"]) {
+      const node = container?.querySelector(`[data-testid="${testId}"]`);
+      expect(node?.textContent).toContain("Office Mac");
+      expect(node?.textContent).toContain("127.0.0.1:6769");
+      expect(node?.textContent).toContain("连接被拒绝");
+      expect(node?.textContent).toContain("connect ECONNREFUSED 127.0.0.1:6769");
+    }
+
+    status = "online";
+    renderBoth();
+    expect(container?.querySelector('[data-testid="sidebar-connectivity-banner"]')).toBeNull();
+    expect(container?.querySelector('[data-testid="sidebar-project-empty-state"]')).not.toBeNull();
   });
 });

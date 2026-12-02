@@ -50,12 +50,15 @@ export const en = {
     checkOne: "AI check",
     recheckOne: "Re-check",
     archiveOne: "Archive",
+    manualOne: "Archive manually",
     archiveEmptyWorkspaces: "Archive empty workspaces",
     workspaceOutcome: {
       archived: "Empty workspace also archived.",
-      keptDirtyWorktree: "Workspace kept: worktree has uncommitted or unpushed changes.",
+      keptDirtyWorktree:
+        "Workspace kept. Only clean, fully pushed worktrees can be archived automatically.",
       keptRunningScripts: "Workspace kept: running scripts are active.",
-      keptTerminals: "Workspace kept: open terminals are active.",
+      keptTerminals:
+        "Workspace kept. Automatic archiving requires confirmation that all terminals are closed.",
       failed: "Agent archived, but failed to archive its empty workspace.",
     },
     archivedManual: "Archived manually",
@@ -153,7 +156,7 @@ export const en = {
       children: "Review and archive child agents first.",
       background_work: "Agent still owns background work or pending operations.",
       missing_evidence: "The completion claim could not be verified against the latest reply.",
-      changed: "The conversation changed during review. Check again.",
+      changed: "The task changed. Check it again before archiving.",
       needs_user: "Waiting for your decision or acceptance.",
       unfinished: "The task has unfinished work.",
     },
@@ -471,7 +474,9 @@ export const en = {
     intro:
       "Sign in with the same account on your phone and computer to connect automatically. Signing in on a computer for the first time enables remote access.",
     email: "Email",
+    emailPlaceholder: "name@example.com",
     password: "Password",
+    passwordPlaceholder: "Your password",
     passwordHint: "At least 8 characters",
     forgotPassword: "Forgot password?",
     resetIntro: "Enter your account email to receive a password reset link.",
@@ -2364,6 +2369,11 @@ export const en = {
   },
   onboarding: {
     tagline: "Put your ideas into action.",
+    savedHost: {
+      failed: "Could not connect to {{hostName}}",
+      connecting: "Connecting to {{hostName}}",
+      reasonUnavailable: "The computer did not accept the connection.",
+    },
     setup: {
       title: "Paseo",
       stepCounter: "Step {{current}} of {{total}}",
@@ -2968,6 +2978,10 @@ export const en = {
     loginRejected: "Login rejected (HTTP {{status}}). {{remedy}}",
     loginExpired: "Login expired {{relativeTime}}. {{remedy}}",
     title: "Plan usage",
+    tabs: {
+      quota: "Quotas",
+      usage: "Token usage",
+    },
     refresh: "Refresh",
     reorderCard: "Reorder {{source}}",
     sources: "Sources",

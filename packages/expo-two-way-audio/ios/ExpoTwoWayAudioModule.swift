@@ -8,12 +8,49 @@ let ON_RECORDING_CHANGE_EVENT_NAME = "onRecordingChange"
 let ON_AUDIO_INTERRUPTION_EVENT_NAME = "onAudioInterruption"
 
 public class ExpoTwoWayAudioModule: Module {
+    private let engineLock = NSLock()
     private var audioEngine: AudioEngine?
     private var appleSpeechInput: AnyObject?
+
+    private func currentAudioEngine() -> AudioEngine? {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        return audioEngine
+    }
+
+    private func ensureAudioEngineInitialized() throws -> AudioEngine {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        if let existing = audioEngine {
+            return existing
+        }
+        let created = try AudioEngine()
+        audioEngine = created
+        setupMicrophoneCallback(for: created)
+        setupInputAudioLevelCallback(for: created)
+        setupOutputAudioLevelCallback(for: created)
+        setupAudioInterruptionCallback(for: created)
+        return created
+    }
+
+    private func tearDownAudioEngine() {
+        let existing: AudioEngine? = {
+            engineLock.lock()
+            defer { engineLock.unlock() }
+            let engine = audioEngine
+            audioEngine = nil
+            return engine
+        }()
+        existing?.tearDown()
+    }
+
     public func definition() -> ModuleDefinition {
         Name("ExpoTwoWayAudio")
 
-        OnDestroy { self.stopAppleSpeechInput() }
+        OnDestroy {
+            self.stopAppleSpeechInput()
+            self.tearDownAudioEngine()
+        }
 
         OnCreate {
             let permissionsManager = self.appContext?.permissions
@@ -28,14 +65,7 @@ public class ExpoTwoWayAudioModule: Module {
 
         AsyncFunction("initialize") { () -> Bool in
             do {
-                if self.audioEngine != nil {
-                    return true
-                }
-                self.audioEngine = try AudioEngine()
-                self.setupMicrophoneCallback()
-                self.setupInputAudioLevelCallback()
-                self.setupOutputAudioLevelCallback()
-                self.setupAudioInterruptionCallback()
+                _ = try self.ensureAudioEngineInitialized()
                 return true
             } catch {
                 print("Failed to initialize AudioEngine: \(error)")
@@ -47,16 +77,16 @@ public class ExpoTwoWayAudioModule: Module {
         // the non-mixing `.playAndRecord` session active while backgrounded, or iOS
         // re-asserts it on the next foreground and kills the user's music again.
         OnAppEntersBackground {
-            guard self.audioEngine?.isRecording == false else { return }
-            self.audioEngine?.releaseAudioSession()
+            guard let engine = self.currentAudioEngine(), engine.isRecording == false else { return }
+            engine.releaseAudioSession()
         }
 
         Function("releaseAudioSession") {
-            self.audioEngine?.releaseAudioSession()
+            self.currentAudioEngine()?.releaseAudioSession()
         }
 
         Function("isRecording") { () -> Bool in
-            guard let audioEngine = self.audioEngine else {
+            guard let audioEngine = self.currentAudioEngine() else {
                 print("AudioEngine not initialized")
                 return false
             }
@@ -64,13 +94,13 @@ public class ExpoTwoWayAudioModule: Module {
         }
 
         Function("startDictation") { () -> Bool in
-            let isRecording = self.audioEngine?.toggleRecording(true) ?? false
+            let isRecording = self.currentAudioEngine()?.toggleRecording(true) ?? false
             self.sendEvent(ON_RECORDING_CHANGE_EVENT_NAME, ["data": isRecording])
             return isRecording
         }
 
         Function("toggleRecording") { (val: Bool) -> Bool in
-            guard let audioEngine = self.audioEngine else {
+            guard let audioEngine = self.currentAudioEngine() else {
                 print("AudioEngine not initialized")
                 return false
             }
@@ -115,42 +145,42 @@ public class ExpoTwoWayAudioModule: Module {
 
         Function("tearDown") {
             self.stopAppleSpeechInput()
-            self.audioEngine?.tearDown()
-            self.audioEngine = nil
+            self.tearDownAudioEngine()
         }
 
         Function("restart") {
-            self.audioEngine?.resumeRecordingAndPlayer()
+            let engine = self.currentAudioEngine()
+            engine?.resumeRecordingAndPlayer()
             self.sendEvent(
                 ON_RECORDING_CHANGE_EVENT_NAME,
                 [
-                    "data": audioEngine?.isRecording
+                    "data": engine?.isRecording
                 ])
 
         }
 
         Function("playPCMData") { (pcmData: Data) in
-            self.audioEngine?.playPCMData(pcmData)
+            self.currentAudioEngine()?.playPCMData(pcmData)
         }
 
         Function("bypassVoiceProcessing") { (bypass: Bool) in
-            self.audioEngine?.bypassVoiceProcessing(bypass)
+            self.currentAudioEngine()?.bypassVoiceProcessing(bypass)
         }
 
         Function("isPlaying") { () -> Bool in
-            return self.audioEngine?.isPlaying ?? false
+            return self.currentAudioEngine()?.isPlaying ?? false
         }
 
         Function("stopPlayback") {
-            self.audioEngine?.stopPlayback()
+            self.currentAudioEngine()?.stopPlayback()
         }
 
         Function("pausePlayback") {
-            self.audioEngine?.pausePlayback()
+            self.currentAudioEngine()?.pausePlayback()
         }
 
         Function("resumePlayback") {
-            self.audioEngine?.resumePlayback()
+            self.currentAudioEngine()?.resumePlayback()
         }
 
         AsyncFunction("getMicrophonePermissionsAsync") { (promise: Promise) in
@@ -240,8 +270,8 @@ public class ExpoTwoWayAudioModule: Module {
         }
     }
 
-    private func setupMicrophoneCallback() {
-        audioEngine?.onMicDataCallback = { [weak self] data in
+    private func setupMicrophoneCallback(for engine: AudioEngine) {
+        engine.onMicDataCallback = { [weak self] data in
             self?.sendEvent(
                 ON_MIC_DATA_EVENT_NAME,
                 [
@@ -250,8 +280,8 @@ public class ExpoTwoWayAudioModule: Module {
         }
     }
 
-    private func setupInputAudioLevelCallback() {
-        audioEngine?.onInputVolumeCallback = { [weak self] level in
+    private func setupInputAudioLevelCallback(for engine: AudioEngine) {
+        engine.onInputVolumeCallback = { [weak self] level in
             self?.sendEvent(
                 ON_INPUT_VOLUME_LEVEL_EVENT_NAME,
                 [
@@ -260,8 +290,8 @@ public class ExpoTwoWayAudioModule: Module {
         }
     }
 
-    private func setupOutputAudioLevelCallback() {
-        audioEngine?.onOutputVolumeCallback = { [weak self] level in
+    private func setupOutputAudioLevelCallback(for engine: AudioEngine) {
+        engine.onOutputVolumeCallback = { [weak self] level in
             self?.sendEvent(
                 ON_OUTPUT_VOLUME_LEVEL_EVENT_NAME,
                 [
@@ -270,8 +300,8 @@ public class ExpoTwoWayAudioModule: Module {
         }
     }
 
-    private func setupAudioInterruptionCallback() {
-        audioEngine?.onAudioInterruptionCallback = { [weak self] data in
+    private func setupAudioInterruptionCallback(for engine: AudioEngine) {
+        engine.onAudioInterruptionCallback = { [weak self, weak engine] data in
             self?.sendEvent(
                 ON_AUDIO_INTERRUPTION_EVENT_NAME,
                 [
@@ -280,7 +310,7 @@ public class ExpoTwoWayAudioModule: Module {
             self?.sendEvent(
                 ON_RECORDING_CHANGE_EVENT_NAME,
                 [
-                    "data": self?.audioEngine?.isRecording
+                    "data": engine?.isRecording
                 ])
         }
     }

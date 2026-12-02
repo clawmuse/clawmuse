@@ -18,6 +18,9 @@ const PCM_CHANNELS = 1;
 const PCM_BITS_PER_SAMPLE = 16;
 const DEFAULT_DICTATION_FINAL_TIMEOUT_MS = 10000;
 const DEFAULT_DICTATION_AUTO_COMMIT_SECONDS = 3;
+// STEP starts returning SSE text only after receiving one complete PCM segment.
+// Prefer a pause after 750 ms and bound uninterrupted speech at four such windows.
+const STEP_DICTATION_AUTO_COMMIT_SECONDS = 0.75;
 const DICTATION_FINAL_TIMEOUT_MAX_MS = 5 * 60 * 1000;
 const DICTATION_FINAL_TIMEOUT_PER_PENDING_SEGMENT_MS = 15 * 1000;
 const DICTATION_FINAL_TIMEOUT_PER_PENDING_AUDIO_SECOND_MS = 1500;
@@ -146,7 +149,7 @@ export class DictationStreamManager {
   private readonly resolveStt: () => SpeechToTextProvider | null;
   private readonly resolveLanguage: () => string | undefined;
   private readonly finalTimeoutMs: number;
-  private readonly autoCommitSeconds: number;
+  private readonly autoCommitSeconds: number | null;
   private readonly onIdle: (() => void) | undefined;
   private readonly streams = new Map<string, DictationStreamState>();
 
@@ -169,8 +172,7 @@ export class DictationStreamManager {
     this.finalTimeoutMs = params.finalTimeoutMs ?? DEFAULT_DICTATION_FINAL_TIMEOUT_MS;
     this.autoCommitSeconds =
       params.autoCommitSeconds ??
-      parseNonNegativeNumber(process.env.PASEO_DICTATION_AUTO_COMMIT_SECONDS) ??
-      DEFAULT_DICTATION_AUTO_COMMIT_SECONDS;
+      parseNonNegativeNumber(process.env.PASEO_DICTATION_AUTO_COMMIT_SECONDS);
   }
 
   get hasDemand(): boolean {
@@ -240,11 +242,6 @@ export class DictationStreamManager {
     );
 
     const outputRate = stt.requiredSampleRate;
-    const autoCommitBytes =
-      this.autoCommitSeconds > 0
-        ? Math.max(1, Math.round(this.autoCommitSeconds * outputRate * 2))
-        : 0;
-
     this.streams.set(dictationId, {
       dictationId,
       sessionId: this.sessionId,
@@ -265,7 +262,7 @@ export class DictationStreamManager {
       receivedChunks: new Map(),
       nextSeqToForward: 0,
       ackSeq: -1,
-      autoCommitBytes,
+      autoCommitBytes: this.autoCommitBytes(sttProvider, outputRate),
       bytesSinceCommit: 0,
       peakSinceCommit: 0,
       silenceBytesSinceSpeech: 0,
@@ -653,6 +650,15 @@ export class DictationStreamManager {
       pendingAudioSeconds,
       missingSeqCount,
     };
+  }
+
+  private autoCommitBytes(provider: SpeechToTextProvider, outputRate: number): number {
+    const autoCommitSeconds =
+      this.autoCommitSeconds ??
+      (provider.id === "stepfun"
+        ? STEP_DICTATION_AUTO_COMMIT_SECONDS
+        : DEFAULT_DICTATION_AUTO_COMMIT_SECONDS);
+    return autoCommitSeconds > 0 ? Math.max(1, Math.round(autoCommitSeconds * outputRate * 2)) : 0;
   }
 
   private maybeAutoCommitDictationSegment(

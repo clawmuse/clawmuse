@@ -1,122 +1,98 @@
-import { View } from "react-native";
+import type { ReactNode } from "react";
+import { View, type PointerEvent } from "react-native";
+import { isWeb } from "@/constants/platform";
 import { StyleSheet } from "react-native-unistyles";
 import { ArrowUp, RefreshCcw, X } from "@/components/icons/app-icons";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { TOOLBAR_CONTROL_GAP, toolbarSlot, bySizing } from "@/components/ui/control-geometry";
 import type { DictationStatus } from "@/hooks/use-dictation";
 
 interface DictationControlsProps {
-  duration: number;
+  active: boolean;
+  children: ReactNode;
+  sendButton: ReactNode;
   isProcessing: boolean;
   status: DictationStatus;
   onCancel: () => void;
-  onAccept: () => void;
   onAcceptAndSend: () => void;
   onRetry: () => void;
   onDiscard: () => void;
 }
 
-function formatDuration(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${secs.toString().padStart(2, "0")}`;
+function keepSelection(event: PointerEvent) {
+  if (isWeb) event.preventDefault();
 }
 
-function RecordingDot() {
-  return <View style={styles.recordingDot} />;
-}
-
-/** Recording lives in the normal toolbar so the input and its transcript stay visible. */
 export function DictationControls({
-  duration,
+  active,
+  children,
+  sendButton,
   isProcessing,
   status,
   onCancel,
-  onAccept,
   onAcceptAndSend,
   onRetry,
   onDiscard,
 }: DictationControlsProps) {
   const { t } = useTranslation();
-  const isFailed = status === "failed";
-
+  const failed = status === "failed";
   return (
-    <View style={styles.controls} testID="dictation-controls">
-      <Button
-        variant="ghost"
-        size="sm"
-        leftIcon={X}
-        disabled={isProcessing}
-        onPress={isFailed ? onDiscard : onCancel}
-        accessibilityLabel={t("message.dictation.cancel")}
-        style={styles.cancelButton}
-      />
-      {isFailed ? (
+    <View
+      style={styles.controls}
+      testID={active ? "dictation-controls" : undefined}
+      onPointerDown={active ? keepSelection : undefined}
+    >
+      {active && (
         <Button
-          variant="outline"
+          variant="ghost"
+          size="sm"
+          leftIcon={X}
+          disabled={isProcessing}
+          onPress={failed ? onDiscard : onCancel}
+          accessibilityLabel={t("message.dictation.cancel")}
+          style={styles.iconButton}
+        />
+      )}
+      {failed ? (
+        <Button
+          variant="ghost"
           size="sm"
           leftIcon={RefreshCcw}
           onPress={onRetry}
           accessibilityLabel={t("message.dictation.retry")}
           testID="dictation-retry"
-          style={styles.timerButton}
-        >
-          {formatDuration(duration)}
-        </Button>
+          style={styles.iconButton}
+        />
       ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          onPress={onAccept}
-          loading={isProcessing}
-          leftIcon={RecordingDot}
-          accessibilityLabel={t("composer.voice.stopDictation")}
-          testID="dictation-stop"
-          style={styles.timerButton}
-          textStyle={styles.timerText}
-        >
-          {formatDuration(duration)}
-        </Button>
+        children
       )}
-      <Button
-        variant="default"
-        size="md"
-        leftIcon={ArrowUp}
-        onPress={onAcceptAndSend}
-        disabled={isProcessing || isFailed}
-        accessibilityLabel={t("message.dictation.insertAndSend")}
-        testID="dictation-send"
-        style={styles.sendButton}
-      />
+      <View style={styles.trailingDisc}>
+        {active ? (
+          <Button
+            variant="default"
+            size="sm"
+            leftIcon={ArrowUp}
+            onPress={onAcceptAndSend}
+            disabled={isProcessing || failed}
+            accessibilityLabel={t("message.dictation.insertAndSend")}
+            testID="dictation-send"
+            style={styles.iconButton}
+          />
+        ) : (
+          sendButton
+        )}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  controls: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  cancelButton: {
-    width: 32,
-    paddingHorizontal: 0,
-    borderRadius: theme.borderRadius.full,
-  },
-  timerButton: {
-    paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.full,
-    gap: theme.spacing[2],
-  },
-  timerText: { fontVariant: ["tabular-nums"] },
-  recordingDot: {
-    width: theme.spacing[2],
-    height: theme.spacing[2],
-    borderRadius: theme.borderRadius.full,
-    backgroundColor: theme.colors.destructive,
-  },
-  sendButton: {
-    width: 44,
+  controls: { flexDirection: "row", alignItems: "center", gap: TOOLBAR_CONTROL_GAP },
+  trailingDisc: { marginLeft: bySizing({ touch: theme.spacing[1.5], pointer: 0 }) },
+  iconButton: {
+    ...toolbarSlot(),
+    minWidth: 0,
     paddingHorizontal: 0,
     borderRadius: theme.borderRadius.full,
   },

@@ -172,7 +172,11 @@ import {
   canSyncVisibleAgents,
   usePostRestoreWorkspaceRouteState,
 } from "@/screens/workspace/use-post-restore-handoff";
-import { renderWorkspaceRouteGate } from "@/screens/workspace/workspace-route-state-views";
+import {
+  renderWorkspaceReconnectNotice,
+  renderWorkspaceRouteGate,
+} from "@/screens/workspace/workspace-route-state-views";
+import { useSavedHostConnections } from "@/components/saved-host-connection-notice";
 import { useWorkspaceRecovery } from "@/workspace-recovery/use-workspace-recovery";
 import type { WorkspaceRecoveryModel } from "@/workspace-recovery/model";
 import {
@@ -686,7 +690,9 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
     if (!normalizedServerId) {
       return;
     }
-    void getHostRuntimeStore().runProbeCycleNow(normalizedServerId);
+    const runtime = getHostRuntimeStore();
+    void runtime.reconnectHost(normalizedServerId).catch(() => undefined);
+    void runtime.runProbeCycleNow(normalizedServerId).catch(() => undefined);
   }, [normalizedServerId]);
   const handleManageHost = useCallback(() => {
     if (!normalizedServerId) {
@@ -724,25 +730,33 @@ function useResolvedWorkspaceRouteState(input: {
     () => hosts.find((entry) => entry.serverId === input.serverId) ?? null,
     [hosts, input.serverId],
   );
+  const hostList = useMemo(() => (host ? [host] : []), [host]);
+  const [savedFailure] = useSavedHostConnections(hostList);
   const hostSnapshot = useHostRuntimeSnapshot(input.serverId);
   const hostName = useMemo(() => getHostDisplayName(host, input.serverId), [host, input.serverId]);
+  const hostAddress = savedFailure?.address ?? hostSnapshot?.activeConnection?.endpoint ?? null;
+  const lastError =
+    savedFailure?.reason ?? hostSnapshot?.lastError ?? hostSnapshot?.client?.lastError ?? null;
   return useMemo(
     () =>
       resolveWorkspaceRouteState({
-        hostName,
+        hostName: savedFailure?.name ?? hostName,
+        hostAddress,
         connectionStatus: hostSnapshot?.connectionStatus ?? "connecting",
-        lastError: hostSnapshot?.lastError ?? null,
+        lastError,
         workspace: input.workspace,
         hasHydratedWorkspaces: input.hasHydratedWorkspaces,
         recovery: input.recovery,
       }),
     [
+      hostAddress,
       hostName,
       hostSnapshot?.connectionStatus,
-      hostSnapshot?.lastError,
       input.workspace,
       input.hasHydratedWorkspaces,
       input.recovery,
+      lastError,
+      savedFailure?.name,
     ],
   );
 }
@@ -1015,7 +1029,7 @@ function WorkspaceScreenContent({
   isRouteFocused,
 }: WorkspaceScreenContentProps) {
   const { t } = useTranslation();
-  const _insets = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
   const workspaceActionsInBar =
     resolveWorkspaceActionPlacement(useWindowLayout()) === "vertical-bar";
   const toast = useToast();
@@ -3200,6 +3214,12 @@ function WorkspaceScreenContent({
       onRetryRecoveryInspection: workspaceRecovery.retryInspection,
     },
   });
+  const workspaceReconnectNotice = renderWorkspaceReconnectNotice({
+    state: workspaceRouteState,
+    onRetryHost: handleRetryHost,
+    onManageHost: handleManageHost,
+    bottomInset: insets.bottom,
+  });
   const gatedWorkspaceScreen = renderWorkspaceScreenGateShell({
     gate: workspaceScreenGate,
     workspaceKey: persistenceKey,
@@ -3602,6 +3622,7 @@ function WorkspaceScreenContent({
           </StreamTopOverlayProvider>
         )}
       </FloatingHeaderLayout>
+      {workspaceReconnectNotice}
       <SheetTabs onCloseTab={handleCloseTabById} />
     </View>
   ) : (
@@ -3647,6 +3668,7 @@ function WorkspaceScreenContent({
       <View style={styles.centerContent}>
         <View style={styles.content}>{desktopContent}</View>
       </View>
+      {workspaceReconnectNotice}
     </DesktopCenterColumnChrome>
   );
 
