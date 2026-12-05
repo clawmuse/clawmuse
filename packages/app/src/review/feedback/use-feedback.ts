@@ -84,7 +84,6 @@ export function useReviewFeedback(input: {
             agentId: recipient.agentId,
             text: i18n.t("review.feedback.prompt"),
             attachments: [attachment],
-            encodeImages: async () => [],
             submission: createMessageSubmissionWriter(serverId),
             outbox: getHostRuntimeStore().createOutboxWriter(serverId),
             activeTurnBehavior,

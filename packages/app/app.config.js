@@ -3,8 +3,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const pkg = require("./package.json");
 const withAndroidAsyncStorageSize = require("./plugins/with-android-async-storage-size");
+const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
 const withAndroidOptionalCamera = require("./plugins/with-android-optional-camera");
 const withAndroidProfileable = require("./plugins/with-android-profileable");
+const withAndroidSplashWindowBackground = require("./plugins/with-android-splash-window-background");
 const withFdroidAutolinking = require("./plugins/with-fdroid-autolinking");
 const withPasteInput = require("./plugins/with-paste-input");
 const withClawMuseAgentLiveActivity = require("./plugins/clawmuse-agent-live-activity");
@@ -175,6 +177,7 @@ export default {
       adaptiveIcon: {
         backgroundColor: "#102827",
         foregroundImage: "./assets/images/android-icon-foreground.png",
+        monochromeImage: "./assets/images/android-icon-monochrome.png",
       },
       edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
@@ -209,6 +212,7 @@ export default {
       withAndroidScroll,
       withAndroidDisplayMetrics,
       withIosDeploymentFloor,
+      withAndroidIgnoreBoldText,
       [withAndroidAsyncStorageSize, 64],
       ...buildProfile.cameraPlugins,
       withAndroidOptionalCamera,
@@ -224,6 +228,7 @@ export default {
           },
         },
       ],
+      withAndroidSplashWindowBackground,
       ...buildProfile.notificationPlugins,
       ["expo-audio", { enableBackgroundPlayback: false, enableBackgroundRecording: false }],
       [

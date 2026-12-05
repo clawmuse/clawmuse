@@ -1,9 +1,10 @@
 import { useClawMuseAccountContextBridge } from "@/clawmuse/account-provider";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ScrollView } from "react-native";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { PairDeviceSection } from "@/devices/pair-device-section";
+import { DaemonPasswordFormContent } from "@/devices/daemon-password-sheet";
 
 export interface PairDeviceModalProps {
   serverId: string;
@@ -12,7 +13,7 @@ export interface PairDeviceModalProps {
   testID?: string;
 }
 
-const SNAP_POINTS: string[] = ["72%", "92%"];
+const SNAP_POINTS: string[] = ["80%", "92%"];
 
 export function PairDeviceModal({ serverId, visible, onClose, testID }: PairDeviceModalProps) {
   const { t } = useTranslation();
@@ -21,9 +22,24 @@ export function PairDeviceModal({ serverId, visible, onClose, testID }: PairDevi
   const scrollToTop = useCallback(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   }, []);
+  const [step, setStep] = useState<"relay" | "password">("relay");
+
+  const handleOpenPassword = useCallback(() => setStep("password"), []);
+  const handleBackToRelay = useCallback(() => setStep("relay"), []);
+  const handleDismiss = useCallback(() => setStep("relay"), []);
+
   const header = useMemo<SheetHeader>(
-    () => ({ title: t("settings.host.pairDevices.rowTitle") }),
-    [t],
+    () =>
+      step === "password"
+        ? {
+            title: t("devices.password.setTitle"),
+            back: {
+              onPress: handleBackToRelay,
+              label: t("common.actions.back"),
+            },
+          }
+        : { title: t("settings.host.pairDevices.rowTitle") },
+    [handleBackToRelay, step, t],
   );
 
   return (
@@ -32,12 +48,28 @@ export function PairDeviceModal({ serverId, visible, onClose, testID }: PairDevi
       header={header}
       visible={visible}
       onClose={onClose}
+      onDismiss={handleDismiss}
       snapPoints={SNAP_POINTS}
       desktopMaxWidth={480}
       scrollRef={scrollRef}
       testID={testID}
     >
-      <PairDeviceSection serverId={serverId} onClose={onClose} onPendingAppear={scrollToTop} />
+      {step === "password" ? (
+        <DaemonPasswordFormContent
+          key={`${serverId}:modal-password`}
+          serverId={serverId}
+          initialMode="set"
+          onCancel={handleBackToRelay}
+          onCompleted={handleBackToRelay}
+        />
+      ) : (
+        <PairDeviceSection
+          serverId={serverId}
+          onClose={onClose}
+          onOpenPassword={handleOpenPassword}
+          onPendingAppear={scrollToTop}
+        />
+      )}
     </AdaptiveModalSheet>
   );
 }

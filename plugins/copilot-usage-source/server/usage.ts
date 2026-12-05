@@ -8,11 +8,13 @@ import {
   toneFromUsedPct,
   windowFromUsedPct,
   type UsageAccount,
+  type UsageScope,
   type UsageReport,
   type UsageDetail,
   type UsageBalance,
   type UsageWindow,
 } from "@getpaseo/plugin/server/usage";
+import { extractGithubComOAuthAccount } from "./hosts-yml.js";
 
 const ApiOptionalStringSchema = z.preprocess(
   (value) => (value == null ? undefined : value),
@@ -27,8 +29,8 @@ const QuotaSchema = z.object({
 });
 const PremiumQuotaSchema = z.object({
   entitlement: z.number().nonnegative().nullish(),
-  remaining: z.number().nonnegative().nullish(),
-  percent_remaining: z.number().min(0).max(100).nullish(),
+  remaining: z.number().finite().nullish(),
+  percent_remaining: z.number().finite().nullish(),
   unlimited: z.boolean().optional(),
   has_quota: z.boolean().nullish(),
 });
@@ -39,11 +41,9 @@ const CopilotUsageResponseSchema = z.object({
   quota_snapshots: z.record(z.string(), z.unknown()).nullish(),
 });
 
-async function readStore(locator: string): Promise<string | undefined> {
+async function readFileAccount(locator: string) {
   try {
-    const raw = await fs.readFile(locator, "utf8");
-    // A GitHub Enterprise token must not be sent to github.com.
-    return raw.match(/^github\.com:\s*\n((?:[ \t]+[^\n]*\n?|\s*\n)*)/m)?.[1];
+    return extractGithubComOAuthAccount(await fs.readFile(locator, "utf8"));
   } catch {
     return undefined;
   }
@@ -51,32 +51,39 @@ async function readStore(locator: string): Promise<string | undefined> {
 
 async function readToken(input: UsageInput): Promise<string | undefined> {
   if (input.store === "env") return process.env[input.locator]?.trim() || undefined;
-  const store = await readStore(input.locator);
-  if (!store) return undefined;
-  const direct = storeValue(store, "oauth_token");
-  if (direct) return direct;
-  const user = storeValue(store, "user");
-  if (!user) return undefined;
-  const lines = store.split("\n");
-  const index = lines.findIndex((line) => line.trim() === `${user}:`);
-  if (index < 0) return undefined;
-  const indent = lines[index]!.search(/\S/);
-  const end = lines.findIndex(
-    (line, offset) => offset > index && line.trim() !== "" && line.search(/\S/) <= indent,
-  );
-  return storeValue(lines.slice(index + 1, end < 0 ? undefined : end).join("\n"), "oauth_token");
+  return (await readFileAccount(input.locator))?.token;
 }
 
-function storeValue(store: string, key: "user" | "oauth_token"): string | undefined {
-  const lines = store.split("\n").filter((line) => line.trim() !== "");
-  const indent = Math.min(...lines.map((line) => line.search(/\S/)));
-  const field = lines.find(
-    (line) => line.search(/\S/) === indent && line.trimStart().startsWith(`${key}:`),
-  );
-  return field
-    ?.slice(field.indexOf(":") + 1)
-    .trim()
-    .match(/^["']?([a-zA-Z0-9_-]+)["']?$/)?.[1];
+const OPENCODE_COPILOT_PROVIDERS = new Set(["github-copilot", "github-copilot-enterprise"]);
+
+async function discoverFromEnv(
+  env: NodeJS.ProcessEnv,
+  { matchHostEnv = false }: { matchHostEnv?: boolean } = {},
+): Promise<UsageAccount[]> {
+  for (const locator of ["COPILOT_TOKEN", "GITHUB_TOKEN", "GITHUB_PAT"]) {
+    const value = env[locator]?.trim();
+    if (!value || (matchHostEnv && value !== process.env[locator]?.trim())) continue;
+    const input = { store: "env", locator } as const;
+    return [
+      !matchHostEnv && locator !== "COPILOT_TOKEN"
+        ? { key: "default", harness: "GitHub", input }
+        : { key: "default", input },
+    ];
+  }
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const configDirectory =
+    env.GH_CONFIG_DIR ??
+    (env.APPDATA
+      ? join(env.APPDATA, "GitHub CLI")
+      : join(env.XDG_CONFIG_HOME ?? join(home, ".config"), "gh"));
+  const input = { store: "file", locator: join(configDirectory, "hosts.yml") } as const;
+  const account = await readFileAccount(input.locator);
+  if (!account) return [];
+  return [
+    matchHostEnv
+      ? { key: "default", input }
+      : { key: "default", label: account.user, harness: "GitHub CLI", input },
+  ];
 }
 
 async function hasCopilotCommand(): Promise<boolean> {
@@ -97,29 +104,20 @@ async function hasCopilotCommand(): Promise<boolean> {
 }
 
 export async function discover(monitoring: "auto" | "always" = "auto"): Promise<UsageAccount[]> {
-  const direct: UsageInput = { store: "env", locator: "COPILOT_TOKEN" };
-  if (await readToken(direct)) return [{ key: "default", input: direct }];
+  if (process.env.COPILOT_TOKEN?.trim()) return discoverFromEnv(process.env);
   if (monitoring !== "always" && !(await hasCopilotCommand())) return [];
+  return discoverFromEnv(process.env);
+}
 
-  const candidates: UsageInput[] = ["GITHUB_TOKEN", "GITHUB_PAT"].map((locator) => ({
-    store: "env",
-    locator,
-  }));
-  const configDirectory =
-    process.env.GH_CONFIG_DIR ??
-    (process.env.APPDATA
-      ? join(process.env.APPDATA, "GitHub CLI")
-      : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gh"));
-  candidates.push({ store: "file", locator: join(configDirectory, "hosts.yml") });
-  for (const input of candidates) {
-    if (!(await readToken(input))) continue;
-    const store = input.store === "file" ? await readStore(input.locator) : undefined;
-    const label = store ? storeValue(store, "user") : undefined;
-    return [
-      { key: "default", label, harness: input.store === "file" ? "GitHub CLI" : "GitHub", input },
-    ];
-  }
-  return [];
+export async function discoverSession(
+  scope: Extract<UsageScope, { kind: "session" }>,
+): Promise<UsageAccount[]> {
+  const modelProvider = scope.model?.includes("/") ? scope.model.split("/", 1)[0] : undefined;
+  const matches =
+    scope.provider === "copilot" ||
+    (scope.provider === "opencode" && OPENCODE_COPILOT_PROVIDERS.has(modelProvider ?? ""));
+  if (!matches) return [];
+  return discoverFromEnv(scope.env, { matchHostEnv: true });
 }
 
 const quotas = [
@@ -170,7 +168,7 @@ export async function fetchUsage(
         windowFromUsedPct({
           id: "premium_interactions",
           label: "Premium requests",
-          utilizationPct: 100 - premium.percent_remaining,
+          utilizationPct: Math.max(0, Math.min(100, 100 - premium.percent_remaining)),
           resetsAt: resp.quota_reset_date_utc || resp.quota_reset_date,
         }),
       );
@@ -179,7 +177,7 @@ export async function fetchUsage(
       details.push({
         id: "premium_remaining",
         label: "Premium requests remaining",
-        value: `${premium.remaining} / ${premium.entitlement}`,
+        value: `${Math.max(0, premium.remaining)} / ${premium.entitlement}`,
       });
     }
   }
@@ -216,12 +214,13 @@ function quotaBalances(
       details.push({ id, label, value: "Not included" });
       continue;
     }
-    const remaining = quota.remaining ?? quota.quota_remaining;
+    const reportedRemaining = quota.remaining ?? quota.quota_remaining;
     const limit = quota.entitlement;
-    if (remaining == null || remaining < 0 || limit == null || limit <= 0) {
+    if (reportedRemaining == null || limit == null || limit <= 0) {
       details.push({ id, label, value: "Not reported" });
       continue;
     }
+    const remaining = Math.max(0, reportedRemaining);
     const used = Math.max(0, limit - remaining);
     balances.push({
       id,

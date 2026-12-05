@@ -1,6 +1,6 @@
 {
   "name": "@getpaseo/cli",
-  "version": "1.6.2-beta.9",
+  "version": "1.6.2-beta.13",
   "description": "ClawMuse CLI - control your AI coding agents from the command line",
   "license": "Apache-2.0",
   "bin": {
@@ -19,7 +19,7 @@
   },
   "scripts": {
     "clean": "node ../../scripts/clean-package-dist.mjs",
-    "build": "tsc -p tsconfig.json --incremental false",
+    "build": "node scripts/build.mjs",
     "build:clean": "npm run clean && npm run build",
     "prepack": "npm run build:clean",
     "typecheck": "tsgo --noEmit",
@@ -31,9 +31,9 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.0.0",
-    "@getpaseo/client": "1.6.2-beta.9",
-    "@getpaseo/protocol": "1.6.2-beta.9",
-    "@getpaseo/server": "1.6.2-beta.9",
+    "@getpaseo/client": "1.6.2-beta.13",
+    "@getpaseo/protocol": "1.6.2-beta.13",
+    "@getpaseo/server": "1.6.2-beta.13",
     "chalk": "^5.3.0",
     "commander": "^12.0.0",
     "mime-types": "^2.1.35",
@@ -49,5 +49,8 @@
     "typescript": "^5.2.2",
     "vitest": "^4.1.6",
     "zx": "^8.8.5"
+  },
+  "engines": {
+    "node": ">=22.16.0"
   }
 }

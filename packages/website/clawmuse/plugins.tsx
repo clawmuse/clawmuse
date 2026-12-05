@@ -6,6 +6,7 @@ import {
   ChevronRight,
   FileCode2,
   Gauge,
+  HardDrive,
   Languages,
   Lightbulb,
   Mic,
@@ -22,6 +23,7 @@ import { CodeBlock, FAQ, PageLink, SectionHeading, type Localized } from "./ui";
 
 const icons = {
   "device-preview": Smartphone,
+  "host-backup": HardDrive,
   "conversation-translation": Languages,
   "capacity-retry": RotateCw,
   "usage-display": Gauge,
@@ -86,7 +88,7 @@ function indexBadgeLabel(
   defaultOn: string,
   chinese: boolean,
 ) {
-  if (id === "device-preview") return chinese ? "独立安装" : "Standalone";
+  if (id === "device-preview" || id === "host-backup") return chinese ? "独立安装" : "Standalone";
   if (enabledByDefault) return defaultOn;
   return chinese ? "按需开启" : "Opt-in";
 }
@@ -152,12 +154,19 @@ function PluginStoryCard({
         <p className="plugin-requirement">{story.requirement}</p>
         {id === "device-preview" && <DevicePreviewInstall language={language} />}
       </div>
-      <PluginIllustration id={id} language={language} />
+      {id === "host-backup" ? (
+        <HostBackupInstall language={language} />
+      ) : (
+        <PluginIllustration id={id} language={language} />
+      )}
     </section>
   );
 }
 
-function PluginIllustration({ id, language }: Localized & { id: OfficialPluginId }) {
+function PluginIllustration({
+  id,
+  language,
+}: Localized & { id: Exclude<OfficialPluginId, "host-backup"> }) {
   const copy = pluginsCopy(language);
   const chinese = language === "zh-CN";
   const surfaceLocation = {
@@ -573,5 +582,33 @@ function DevicePreviewInstall({ language }: Localized) {
         </a>
       </div>
     </details>
+  );
+}
+
+function HostBackupInstall({ language }: Localized) {
+  const chinese = language === "zh-CN";
+  const entry = release.plugins.find((item) => item.id === "clawmuse/host-backup");
+  if (!entry) throw new Error("Missing pinned host backup release");
+  return (
+    <div className="plugin-install-body">
+      <h3>{chinese ? "在选定的主机上安装" : "Install on the selected host"}</h3>
+      <p>
+        {chinese
+          ? "在「设置 → 主机 → 插件 → 插件市场」找到「主机备份与恢复」，选择安装。"
+          : "In Settings → Hosts → Plugins → Marketplace, find Host backup and restore and install it."}
+      </p>
+      <CodeBlock
+        language={language}
+        caption={chinese ? "也可以从命令行安装" : "Or install from the command line"}
+        code={`clawmuse plugin add ${entry.id}`}
+      />
+      <a
+        className="text-link"
+        href={`${entry.repository.url}/tree/${entry.artifact.commit}/host-backup`}
+      >
+        {chinese ? "查看当前版本的源码与说明" : "View source and instructions for this version"}
+        <ChevronRight size={15} aria-hidden="true" />
+      </a>
+    </div>
   );
 }

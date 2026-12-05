@@ -4,7 +4,11 @@ import {
   isRasterImagePath,
   resolveRasterImageMimeType,
 } from "@/attachments/file-types";
-import { readDesktopFileBytes, type SelectedFile } from "@/attachments/selected-file";
+import {
+  readDesktopFileBytes,
+  selectedFileFromWebFile,
+  type SelectedFile,
+} from "@/attachments/selected-file";
 import type { DroppedItem } from "@/components/file-drop/types";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 
@@ -38,12 +42,7 @@ export function droppedItemsToSelectedFiles(
       if (isRasterImageFile(item.file)) {
         continue;
       }
-      const file = item.file;
-      files.push({
-        fileName: file.name,
-        mimeType: file.type || getMimeTypeFromPath(file.name),
-        readBytes: async () => new Uint8Array(await file.arrayBuffer()),
-      });
+      files.push(selectedFileFromWebFile(item.file));
       continue;
     }
 

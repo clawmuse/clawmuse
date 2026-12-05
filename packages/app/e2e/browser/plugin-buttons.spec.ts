@@ -3,6 +3,11 @@ import { test } from "../support/fixtures";
 import { withButtonShowcase } from "../support/helpers/plugin-buttons";
 import { verifyUsageAutoResumeQueue } from "../support/helpers/usage-auto-resume";
 
+// Keep unrelated prompt predictions from changing the composer while it is being measured.
+test.use({
+  e2eDaemonConfig: { version: 1, agents: { metadataGeneration: { promptPredictions: false } } },
+});
+
 test("plugin header and composer buttons share actions, menus, content, and updates", async ({
   page,
 }, info) => {

@@ -79,6 +79,22 @@ Opening historical conversations only reuses cached suggestions; it does not sta
 
 The implementation reuses [Cindy’s open source prediction code](https://github.com/makecindy/cindy) under Apache-2.0; see the repository’s `NOTICE` for attribution.
 
+## Host-wide instructions
+
+To guide all metadata generated on a host, open **Settings → Host → Workspaces** and edit **Instructions** under **Metadata generation**, or set `agents.metadataGeneration.instructions` in `~/.paseo/config.json`.
+
+```json
+{
+  "agents": {
+    "metadataGeneration": {
+      "instructions": "Write in Simplified Chinese. Keep phrasing consistent across titles and commits. Do not use em dashes."
+    }
+  }
+}
+```
+
+Host instructions apply to workspace titles, branch names, commit messages, and pull request drafts alongside Paseo's default styles. Leave the field empty to use the defaults only. If a project sets its own `paseo.json` style instructions, both apply and the project style takes precedence when they conflict. Functional requirements (valid git branch names and JSON output format) always apply.
+
 ## Per-project instructions
 
 You can steer the wording of each kind of metadata per repository with a `paseo.json` file at your repo root. Paseo reads it from the committed version of the base branch, the same way it reads worktree config.

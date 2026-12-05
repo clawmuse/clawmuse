@@ -16,6 +16,7 @@ struct AgentLiveActivityUsageRecord: Record {
 }
 
 struct AgentLiveActivityPayloadRecord: Record {
+  @Field var createIfNeeded = true
   @Field var id = "clawmuse-agent-live-activity"
   @Field var phase = "working"
   @Field var title = "ClawMuse"

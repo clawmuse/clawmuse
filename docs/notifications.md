@@ -98,6 +98,8 @@ default, preserving notifications sent with stale presence information. Enabling
 `foregroundBanner` shows banners and plays sound while the app is open unless
 the target agent is already visible on screen.
 
+Native clients have no DOM events, so presence comes from `@/hooks/native-user-activity`: touches on the root `GestureHandlerRootView` and edits in the native `EditingTextInput` refresh `lastActivityAt`. Touches inside a native `Modal` open a separate window and do not reach the root.
+
 ## Startup and verification
 
 Wait for the root navigator, host registry, remembered selection, and startup

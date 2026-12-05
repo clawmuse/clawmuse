@@ -11,6 +11,7 @@ export function runDesktopBuild(args = process.argv.slice(2), run = spawnSync) {
       ["expo", "export", "--platform", "web", "--max-workers", "2"],
       { cwd: fileURLToPath(new URL("../packages/app", import.meta.url)) },
     ],
+    [process.execPath, ["scripts/precompress-assets.mjs", "packages/app/dist"]],
     ["npm", ["run", "build", "--workspace=@getpaseo/desktop", "--", ...args]],
   ];
 

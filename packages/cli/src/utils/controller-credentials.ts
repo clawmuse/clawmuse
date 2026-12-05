@@ -1,11 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { z } from "zod";
-import {
-  ControllerCredentialSchema,
-  type ControllerCredential,
-} from "@getpaseo/protocol/remote-access";
+import type { output } from "zod";
+import type { ControllerCredential } from "@getpaseo/protocol/remote-access";
 import type { ConnectionOffer } from "@getpaseo/protocol/connection-offer";
 
 export async function prepareControllerCredential(
@@ -13,6 +10,10 @@ export async function prepareControllerCredential(
   offer: ConnectionOffer | undefined,
 ) {
   if (!offer) return null;
+  const [{ z }, { ControllerCredentialSchema }] = await Promise.all([
+    import("zod"),
+    import("@getpaseo/protocol/remote-access"),
+  ]);
   // Pin credentials to both host identity and key; a directory cannot redirect an existing grant.
   const id = createHash("sha256")
     .update(JSON.stringify([offer.serverId, offer.daemonPublicKeyB64]))
@@ -23,7 +24,7 @@ export async function prepareControllerCredential(
     pending: ControllerCredentialSchema.optional(),
     invitationHash: z.string().optional(),
   });
-  let saved: z.infer<typeof savedSchema> = {};
+  let saved: output<typeof savedSchema> = {};
   try {
     saved = savedSchema.parse(JSON.parse(await readFile(file, "utf8")));
   } catch (error) {
@@ -76,6 +77,7 @@ export async function assertOutboundControlAllowed(home: string, isLocal: boolea
   if (isLocal) return;
   try {
     const value: unknown = JSON.parse(await readFile(join(home, "remote-access.json"), "utf8"));
+    const { z } = await import("zod");
     const policy = z.object({ controlledOnly: z.boolean() }).parse(value);
     if (policy.controlledOnly)
       throw new Error("This computer is controlled-only; outbound control is disabled");

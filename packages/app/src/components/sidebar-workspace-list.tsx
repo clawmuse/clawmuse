@@ -1,3 +1,4 @@
+import { SidebarWindowedRows } from "./sidebar/sidebar-windowed-rows";
 import { Button } from "@/components/ui/button";
 import { COMPACT_ACTION_BUTTON_SIZE } from "@/components/ui/control-geometry";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
@@ -65,7 +66,7 @@ import {
 } from "@/utils/host-routes";
 import {
   shouldShowSidebarHostLabels,
-  useSidebarProjectStatusBucket,
+  deriveProjectStatusBucket,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
   type SidebarWorkspacePlacement,
@@ -177,6 +178,7 @@ import { useSidebarRowItems } from "@/components/sidebar/display-preferences/mod
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { bySizing } from "@/components/ui/control-geometry";
 
+const projectKeyExtractor = (project: SidebarProjectEntry) => project.viewKey;
 const workspaceKeyExtractor = (workspace: SidebarWorkspacePlacement) => workspace.workspaceKey;
 
 const WORKSPACE_STATUS_DOT_WIDTH = 14;
@@ -294,6 +296,7 @@ interface WorkspaceRowInnerProps {
   drag?: () => void;
   isDragging: boolean;
   isArchiving: boolean;
+  showArchiveIndicator: boolean;
   isCreating?: boolean;
   dragHandleProps?: DraggableListDragHandleProps;
   menuController: ReturnType<typeof useContextMenu> | null;
@@ -576,6 +579,7 @@ function ProjectMenuItems({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const localDaemonServerId = useLocalDaemonServerId();
   const handleOpenProjectSettings = useCallback(() => {
     if (!settingsTarget) return;
     router.navigate(buildProjectSettingsRoute(settingsTarget.serverId, settingsTarget.projectId));
@@ -615,6 +619,7 @@ function ProjectMenuItems({
         </ProjectMenuItem>
       ) : null}
       <OpenInFileManagerMenuItem
+        serverId={localDaemonServerId}
         surface={surface}
         path={projectPath}
         testID={`sidebar-project-menu-open-folder-${projectViewKey}`}
@@ -639,6 +644,7 @@ function WorkspaceRowRightGroup({
   isHovered,
   isTouchPlatform,
   isCreating,
+  showArchiveIndicator,
   isSelectionMode,
   showShortcutBadge,
   shortcutNumber,
@@ -661,6 +667,7 @@ function WorkspaceRowRightGroup({
   isHovered: boolean;
   isTouchPlatform: boolean;
   isCreating: boolean;
+  showArchiveIndicator: boolean;
   isSelectionMode: boolean;
   showShortcutBadge: boolean;
   shortcutNumber: number | null;
@@ -686,6 +693,7 @@ function WorkspaceRowRightGroup({
     trailingPresentation,
     showKebab: showKebabInSlot,
     showArchiveButton,
+    showArchivingSpinner,
     showScrim,
     renderSlot,
     reserveSlotWidth,
@@ -697,6 +705,7 @@ function WorkspaceRowRightGroup({
     isTouchPlatform,
     showShortcut,
     isSelectionMode,
+    showArchiveIndicator,
   });
   const kebab = useOpenKebabMenuVisibility(showKebabInSlot);
 
@@ -719,6 +728,7 @@ function WorkspaceRowRightGroup({
             scrimBackdrop={showScrim ? backdrop : undefined}
             workspaceKey={workspace.workspaceKey}
             onArchiveButtonPress={showArchiveButton ? onArchive : undefined}
+            showArchiveIndicator={showArchivingSpinner}
           >
             {onArchive ? (
               <SidebarWorkspaceMenu
@@ -1088,6 +1098,7 @@ function WorkspaceRowInner({
   drag,
   isDragging,
   isArchiving,
+  showArchiveIndicator,
   isCreating = false,
   dragHandleProps,
   menuController,
@@ -1149,6 +1160,7 @@ function WorkspaceRowInner({
       isDragging={isDragging}
       isEditingTitle={isEditingTitle}
       isSelectionMode={isSelectionMode}
+      showArchiveIndicator={showArchiveIndicator}
     >
       {({ isHovered, contextMenuOpen, onContextMenuOpenChange, hoverHandlers }) => {
         const isDesktop = !isTouchPlatform;
@@ -1220,8 +1232,9 @@ function WorkspaceRowInner({
                   serviceSummary={serviceSummary}
                   backdrop={backdrop}
                   isHovered={isHovered}
-                  isLoading={isArchiving || isCreating}
+                  isLoading={isCreating}
                   isCreating={isCreating}
+                  showArchiveIndicator={showArchiveIndicator}
                   isSelectionMode={isSelectionMode}
                   isBulkSelected={isBulkSelected}
                   showShortcutBadge={showShortcutBadge}
@@ -1235,6 +1248,7 @@ function WorkspaceRowInner({
                     isHovered={isHovered}
                     isTouchPlatform={isTouchPlatform}
                     isCreating={isCreating}
+                    showArchiveIndicator={showArchiveIndicator}
                     isSelectionMode={isSelectionMode}
                     showShortcutBadge={showShortcutBadge}
                     shortcutNumber={shortcutNumber}
@@ -1302,7 +1316,6 @@ function WorkspaceRowWithMenu({
   const toast = useToast();
   const [isHidingWorkspace, setIsHidingWorkspace] = useState(false);
   const rename = useSidebarWorkspaceRename(workspace);
-  const isArchiving = workspace.archivingAt !== null || isHidingWorkspace;
   const redirectAfterArchive = useCallback(() => {
     redirectIfArchivingActiveWorkspace({
       serverId: workspace.serverId,
@@ -1321,6 +1334,10 @@ function WorkspaceRowWithMenu({
     onArchiveStarted: redirectAfterArchive,
     onSetHiding: setIsHidingWorkspace,
   });
+  const isArchiving =
+    workspace.archivingAt !== null || isHidingWorkspace || archiveController.isConfirming;
+  const showArchiveIndicator =
+    workspace.archivingAt !== null || archiveController.isShowingArchiveIndicator;
 
   const handleArchive = useCallback(() => {
     if (isArchiving) {
@@ -1379,11 +1396,12 @@ function WorkspaceRowWithMenu({
         drag={drag}
         isDragging={isDragging}
         isArchiving={isArchiving}
+        showArchiveIndicator={showArchiveIndicator}
         isCreating={isCreating}
         dragHandleProps={dragHandleProps}
         menuController={null}
         archiveLabel={t("sidebar.workspace.actions.archive")}
-        archiveStatus={isArchiving ? "pending" : "idle"}
+        archiveStatus={showArchiveIndicator ? "pending" : "idle"}
         archivePendingLabel={t("sidebar.workspace.actions.archiving")}
         onSelectWorkspace={handleSelectWorkspace}
         onArchive={handleArchive}
@@ -1665,10 +1683,9 @@ function ProjectBlock({
 
   // Collapsed rows hide their workspace rows, so the project row carries the most urgent
   // status among them; expanded rows leave the signal to the child rows themselves.
-  const aggregateStatusBucket = useSidebarProjectStatusBucket({
-    workspaces: project.workspaces,
-    enabled: collapsed,
-  });
+  const aggregateStatusBucket = collapsed
+    ? deriveProjectStatusBucket(project.workspaces, workspaceEntriesByKey)
+    : null;
 
   const active = isProjectSelectedByRoute({
     selection: activeWorkspaceSelection,
@@ -2348,7 +2365,7 @@ function ProjectModeList({
     () =>
       parentGestureRef
         ? ({
-            // NestableScrollContainer forwards props to RNGH ScrollView. Keep
+            // NestableScrollContainer forwards props to an RNGH FlatList. Keep
             // vertical scroll and sidebar close pan simultaneous: vertical
             // intent scrolls immediately, clear horizontal intent can still
             // activate close from inside the list.
@@ -2585,7 +2602,15 @@ function ProjectModeList({
       />
     ) : (
       <View testID="sidebar-project-list" style={styles.projectListContainer}>
-        {unpinnedProjects.map(renderProjectBlock)}
+        {manualSort ? (
+          unpinnedProjects.map(renderProjectBlock)
+        ) : (
+          <SidebarWindowedRows
+            items={unpinnedProjects}
+            keyExtractor={projectKeyExtractor}
+            renderRow={renderProjectBlock}
+          />
+        )}
       </View>
     );
 

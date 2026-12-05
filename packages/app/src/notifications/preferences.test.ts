@@ -170,6 +170,11 @@ describe("notification preferences store", () => {
       singleTaskChannelPriority: true,
     };
 
+    const muted = { ...custom, taskRunning: false };
+    expect(toDaemonPushPreferences(muted).running).toBe(false);
+    expect(toStatusPushPreferences(muted).runningAlert).toBe(false);
+    expect(toStatusPushPreferences({ ...custom, pushEnabled: false }).runningAlert).toBe(false);
+
     expect(toDaemonPushPreferences(custom)).toEqual({
       permission: true,
       finished: true,

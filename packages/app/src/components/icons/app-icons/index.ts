@@ -263,3 +263,5 @@ export const XCircle = CircleX;
 export const Zap = glyph("zap");
 export const ZoomIn = glyph("zoom-in");
 export const ZoomOut = glyph("zoom-out");
+
+export { ArrowRightLeft, Heart, Radio } from "lucide-react-native";

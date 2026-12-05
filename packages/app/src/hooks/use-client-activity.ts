@@ -10,6 +10,7 @@ import {
   DESKTOP_IDLE_POLL_INTERVAL_MS,
   HEARTBEAT_INTERVAL_MS,
 } from "./client-activity-tracker";
+import { subscribeNativeUserActivity } from "./native-user-activity";
 
 interface ClientActivityOptions {
   client: DaemonClient;
@@ -30,13 +31,22 @@ export function useClientActivity({
   focusedTerminalId,
   onAppResumed,
 }: ClientActivityOptions): void {
+  const clientRef = useRef(client);
+  clientRef.current = client;
   const onAppResumedRef = useRef(onAppResumed);
   onAppResumedRef.current = onAppResumed;
 
   const trackerRef = useRef<ClientActivityTracker | null>(null);
   if (!trackerRef.current) {
     trackerRef.current = createClientActivityTracker({
-      client,
+      client: {
+        get isConnected() {
+          return clientRef.current.isConnected;
+        },
+        sendHeartbeat(payload) {
+          clientRef.current.sendHeartbeat(payload);
+        },
+      },
       deviceType: isWeb ? "web" : "mobile",
       initialFocusedAgentId: focusedAgentId,
       initialFocusedTerminalId: focusedTerminalId,
@@ -54,6 +64,15 @@ export function useClientActivity({
       tracker.sendHeartbeat();
     });
     return () => subscription.remove();
+  }, [tracker]);
+
+  // Track touches and typing on native, where the DOM listeners below don't exist.
+  useEffect(() => {
+    if (!isNative) return;
+    return subscribeNativeUserActivity(() => {
+      tracker.recordUserActivity();
+      tracker.maybeSendImmediateHeartbeat();
+    });
   }, [tracker]);
 
   // Track user activity and visibility on web.

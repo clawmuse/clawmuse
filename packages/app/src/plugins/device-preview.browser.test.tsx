@@ -29,7 +29,7 @@ const props = {
   context: "workspace" as const,
   params: {},
   revision: 0,
-  tab: { state: undefined, setState() {}, setModified() {} },
+  tab: { id: "preview", state: undefined, setState() {}, setModified() {} },
 };
 let root: Root, container: HTMLDivElement, queries: QueryClient;
 beforeEach(() => {

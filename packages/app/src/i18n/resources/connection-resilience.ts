@@ -20,7 +20,6 @@ const english = {
     offlineBanner: "No internet connection",
     hostsOfflineTitle: "Hosts are offline",
     hostsOfflineDescription: "Unable to reach your hosts. Check their connection and try again.",
-    hostsOfflineBanner: "Hosts offline — showing cached list",
   },
   telemetry: {
     title: "Connection quality diagnostics",
@@ -53,7 +52,6 @@ const zhCN: ConnectionResilienceResources = {
     offlineBanner: "当前无网络连接",
     hostsOfflineTitle: "主机已离线",
     hostsOfflineDescription: "暂时无法连接到主机，请检查网络或主机状态后重试。",
-    hostsOfflineBanner: "主机离线，当前显示缓存内容",
   },
   telemetry: {
     title: "连接质量诊断数据",
@@ -84,7 +82,6 @@ const ja: ConnectionResilienceResources = {
     offlineBanner: "インターネット接続がありません",
     hostsOfflineTitle: "ホストはオフラインです",
     hostsOfflineDescription: "ホストに接続できません。接続を確認して再試行してください。",
-    hostsOfflineBanner: "ホストはオフライン（キャッシュを表示中）",
   },
   telemetry: {
     title: "接続品質の診断データ",
@@ -115,7 +112,6 @@ const ko: ConnectionResilienceResources = {
     offlineBanner: "인터넷 연결 없음",
     hostsOfflineTitle: "호스트가 오프라인입니다",
     hostsOfflineDescription: "호스트에 연결할 수 없습니다. 연결 상태를 확인하고 다시 시도하세요.",
-    hostsOfflineBanner: "호스트 오프라인 — 캐시된 목록 표시 중",
   },
   telemetry: {
     title: "연결 품질 진단 데이터",
@@ -148,7 +144,6 @@ const es: ConnectionResilienceResources = {
     hostsOfflineTitle: "Los hosts están desconectados",
     hostsOfflineDescription:
       "No se pudo conectar con tus hosts. Comprueba la conexión e inténtalo de nuevo.",
-    hostsOfflineBanner: "Hosts sin conexión — mostrando caché",
   },
   telemetry: {
     title: "Diagnóstico de calidad de conexión",
@@ -180,7 +175,6 @@ const fr: ConnectionResilienceResources = {
     hostsOfflineTitle: "Hôtes hors ligne",
     hostsOfflineDescription:
       "Impossible de joindre vos hôtes. Vérifiez leur connexion et réessayez.",
-    hostsOfflineBanner: "Hôtes hors ligne — liste en cache",
   },
   telemetry: {
     title: "Diagnostic de la qualité de connexion",
@@ -212,7 +206,6 @@ const ptBR: ConnectionResilienceResources = {
     hostsOfflineTitle: "Os hosts estão offline",
     hostsOfflineDescription:
       "Não foi possível conectar aos hosts. Verifique a conexão e tente novamente.",
-    hostsOfflineBanner: "Hosts offline — exibindo lista em cache",
   },
   telemetry: {
     title: "Diagnóstico de qualidade da conexão",
@@ -244,7 +237,6 @@ const ru: ConnectionResilienceResources = {
     hostsOfflineTitle: "Хосты не в сети",
     hostsOfflineDescription:
       "Не удалось связаться с хостами. Проверьте соединение и повторите попытку.",
-    hostsOfflineBanner: "Хосты не в сети — показан кэш",
   },
   telemetry: {
     title: "Диагностика качества соединения",
@@ -275,7 +267,6 @@ const ar: ConnectionResilienceResources = {
     offlineBanner: "لا يوجد اتصال بالإنترنت",
     hostsOfflineTitle: "المضيفون غير متصلين",
     hostsOfflineDescription: "تعذر الوصول إلى المضيفين. تحقق من الاتصال وحاول مرة أخرى.",
-    hostsOfflineBanner: "المضيفون غير متصلين — عرض القائمة المخزنة",
   },
   telemetry: {
     title: "بيانات تشخيص جودة الاتصال",

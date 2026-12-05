@@ -11,9 +11,10 @@ test("Chinese host settings translate long descriptions", async ({ page }, testI
   await gotoAppShell(page);
   await openSettings(page);
   await openSettingsHostSection(page, getServerId(), "tools");
+  await page.getByTestId("host-page-tools-row-toggle").click();
   const browserTools = page.getByTestId("host-page-browser-tools-card");
   await expect(browserTools).toContainText(
-    "允许代理访问和控制 ClawMuse 的浏览器标签页，包括已登录的账号状态。",
+    "控制 ClawMuse 浏览器标签页，包括已登录状态。仅对受信任的智能体启用。",
   );
   await expect(browserTools).not.toContainText("Allow agents");
   await page.screenshot({ path: testInfo.outputPath("host-agents-descriptions-zh.png") });

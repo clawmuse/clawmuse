@@ -887,7 +887,7 @@ test("disconnect cancels paging and reconnect restores membership before fresh c
   const stalePage = await world.nextFetch("agent-a");
 
   world.sync.setConnected(false);
-  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("reattaching");
   stalePage.respond({ hasNewer: true, seq: 8 });
   world.sync.setConnected(true);
   const restoredMembership = await world.nextMembership();
@@ -1354,6 +1354,33 @@ test("membership retry cannot run while disconnected", async () => {
   expect(restored.agentIds).toEqual(["agent-a"]);
 });
 
+test("reopening a cached chat while its previous subscription is pending rechecks freshness", async () => {
+  const world = new TimelineWorld(undefined, true);
+  const agentId = "agent-a";
+  world.cursors.set(agentId, { epoch: "cached", endSeq: 9 });
+  world.show("workspace", [agentId]);
+  world.sync.setConnected(true);
+
+  try {
+    const previous = await world.nextMembership();
+    world.show("workspace", []);
+    world.sync.replaceOpenTabAgentIds([]);
+    world.show("workspace", [agentId]);
+    previous.succeed({ [agentId]: "current" });
+
+    const reopened = await world.nextMembership();
+    expect(reopened.agentIds).toEqual([agentId]);
+    expect(reopened.cursors).toEqual({ [agentId]: { epoch: "cached", seq: 9 } });
+    reopened.succeed({ [agentId]: "current" });
+
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus(agentId)).toBe("ready"));
+    expect(world.appliedCurrent).toEqual([agentId]);
+    world.expectNoPendingFetch();
+  } finally {
+    world.sync.dispose();
+  }
+});
+
 test("returning to an open hidden agent stays live after inactivity", async () => {
   const world = new TimelineWorld();
   world.sync.setConnected(true);
@@ -1464,7 +1491,7 @@ test("a chat the daemon reports current finishes catching up without a fetch", a
   world.sync.dispose();
 });
 
-test("a chat the daemon reports behind fetches from its cursor and reports pending", async () => {
+test("a chat the daemon reports behind fetches from its cursor within the quiet window", async () => {
   const world = freshnessWorld();
   world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
   world.show("pane", ["agent-a"]);
@@ -1477,7 +1504,7 @@ test("a chat the daemon reports behind fetches from its cursor and reports pendi
     direction: "after",
     cursor: { epoch: "epoch-a", seq: 42 },
   });
-  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
   expect(world.appliedCurrent).toEqual([]);
   fetch.respond({ hasNewer: false });
   world.sync.dispose();
@@ -1490,7 +1517,7 @@ test("a chat with no cached cursor is not checked and fetches its tail", async (
 
   const membership = await world.nextMembership();
   expect(membership.cursors).toEqual({});
-  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
   membership.succeed();
 
   expect((await world.nextFetch("agent-a")).request.direction).toBe("tail");
@@ -1636,7 +1663,7 @@ test("a slow answer to the foreground check stays silent while the socket stayed
   }
 });
 
-test("a foreground check answered behind reports pending until the fetch lands", async () => {
+test("a foreground check answered behind stays quiet while the fetch runs", async () => {
   const world = freshnessWorld();
   world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
   world.show("pane", ["agent-a"]);
@@ -1650,7 +1677,7 @@ test("a foreground check answered behind reports pending until the fetch lands",
 
   const fetch = await world.nextFetch("agent-a");
   expect(fetch.request).toMatchObject({ direction: "after", cursor: { seq: 42 } });
-  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
   fetch.respond({ hasNewer: false });
   await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
   world.sync.dispose();
@@ -1793,6 +1820,37 @@ test("reconnecting reports reattaching instead of pending until the check answer
     await vi.advanceTimersByTimeAsync(0);
     expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
     world.expectNoPendingFetch();
+    world.sync.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an opened chat without a cursor stays quiet for FRESHNESS_CHECK_QUIET_MS across subscribe and tail catch-up", async () => {
+  vi.useFakeTimers();
+  try {
+    const world = freshnessWorld();
+    world.sync.setConnected(true);
+    world.show("pane", ["agent-a"]);
+
+    const membership = await world.nextMembership();
+    expect(membership.cursors).toEqual({});
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+
+    membership.succeed();
+    const fetch = await world.nextFetch("agent-a");
+    expect(fetch.request.direction).toBe("tail");
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS - 1);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+
+    fetch.respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
     world.sync.dispose();
   } finally {
     vi.useRealTimers();

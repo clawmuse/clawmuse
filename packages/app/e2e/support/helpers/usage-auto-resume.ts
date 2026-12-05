@@ -4,6 +4,7 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { gotoAppShell } from "./app";
 import { buildAgentRoute, seedMockAgentWorkspace } from "./mock-agent";
 import { connectNewWorkspaceDaemonClient } from "./new-workspace";
+import { approveClientPluginsInUi } from "./plugin-execution-approval";
 
 const PLUGIN_ID = "usage-auto-resume";
 const FIRST_MESSAGE = "先检查错误恢复，再补充回归测试。";
@@ -127,6 +128,7 @@ export async function verifyUsageAutoResumeQueue(page: Page, info: TestInfo) {
     expect(plugin.status).toBe("running");
     await page.setViewportSize({ width: 1440, height: 1000 });
     await gotoAppShell(page);
+    await approveClientPluginsInUi(page, [PLUGIN_ID]);
     await page.goto(buildAgentRoute(agent.workspaceId, agent.agentId));
     await verifyComposerIconButtons(page, info);
     await openQueue(page);

@@ -27,7 +27,8 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
-vi.mock("@/attachments/service", () => ({
+vi.mock("@/attachments/service", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/attachments/service")>()),
   garbageCollectAttachments: async () => undefined,
 }));
 

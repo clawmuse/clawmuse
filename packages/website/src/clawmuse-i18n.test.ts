@@ -77,6 +77,7 @@ describe("ClawMuse website languages", () => {
   it("publishes the official plugin stories with their defaults and setup requirements", () => {
     expect(officialPluginIds).toEqual([
       "device-preview",
+      "host-backup",
       "conversation-translation",
       "capacity-retry",
       "usage-display",

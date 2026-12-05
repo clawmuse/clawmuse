@@ -55,6 +55,7 @@ vi.mock("../icons", () => ({
   pluginIconComponent: () => () => null,
 }));
 
+import { pluginExecutionApprovals } from "../execution-approval";
 import { pluginRegistry } from "../registry";
 import { darkTheme } from "@/styles/theme";
 import { toPluginTheme } from "../theme";
@@ -138,11 +139,13 @@ const daemonClient = {} as DaemonClient;
 beforeEach(() => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  pluginExecutionApprovals.setDecision("host-1", "reports", "approved");
 });
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   for (const container of containers.splice(0)) container.remove();
   pluginRegistry.removeHost("host-1");
+  pluginExecutionApprovals.clearHost("host-1");
   selectedHost.client = null;
   translationAgent.status = "idle";
   translationAgent.listeners.clear();
@@ -208,6 +211,7 @@ async function renderTranslationRows(
       throw new Error(`Unexpected RPC: ${method}`);
     });
   vi.stubGlobal("AbortController", NativeAbortController);
+  pluginExecutionApprovals.setDecision("host-1", "conversation-translation", "approved");
   pluginRegistry.installCatalog(
     "host-1",
     [

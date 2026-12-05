@@ -51,9 +51,15 @@ import {
   resolveDesktopSidebarInsetLeft,
   resolveDesktopSidebarNavScale,
   resolveDesktopSidebarScale,
+  resolveDesktopSidebarInsetTop,
   resolveDesktopSidebarWidth,
 } from "@/components/desktop-sidebar-layout";
-import { useTopBand, useWindowLayout, resolveDesktopDivisionLayout } from "@/window-layout";
+import {
+  useTopBand,
+  useWindowLayout,
+  useWindowSafeAreaInsets,
+  resolveDesktopDivisionLayout,
+} from "@/window-layout";
 import {
   SIDEBAR_RESIZE_ACTIVATION_OFFSET,
   SIDEBAR_RESIZE_FAIL_OFFSET,
@@ -61,7 +67,6 @@ import {
 import { HostPicker } from "@/components/hosts/host-picker";
 import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/display-preferences/menu";
 import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
-import { SidebarConnectivityBanner } from "@/components/sidebar/sidebar-connectivity-banner";
 import { SidebarHostStrip } from "@/components/sidebar/host-strip";
 import { SidebarToastRegion } from "@/components/sidebar/sidebar-toast-region";
 import { SidebarSelectionHost } from "@/sidebar-selection";
@@ -186,6 +191,7 @@ export const LeftSidebar = memo(function LeftSidebar({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const windowInsets = useWindowSafeAreaInsets();
   const isCompactLayout = useIsCompactFormFactor();
   const activeWorkspace = useActiveWorkspaceSelection();
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
@@ -304,7 +310,11 @@ export const LeftSidebar = memo(function LeftSidebar({
           <DesktopSidebar
             {...sharedProps}
             {...handlers}
-            insetsTop={insets.top}
+            insetsTop={resolveDesktopSidebarInsetTop({
+              overlay: desktopOverlay,
+              safeAreaTop: insets.top,
+              windowSafeAreaTop: windowInsets.top,
+            })}
             active={active}
             overlay={desktopOverlay}
           />
@@ -712,8 +722,6 @@ function MobileSidebar({
           onBeforeNavigate={closeSidebar}
           panelGestureRef={closeGestureRef}
         />
-
-        <SidebarConnectivityBanner hasProjects={projects.length > 0} onRefresh={handleRefresh} />
 
         <View style={styles.mobileWorkspaceList}>
           <SidebarViewSlot dismiss={handleWorkspacePress}>

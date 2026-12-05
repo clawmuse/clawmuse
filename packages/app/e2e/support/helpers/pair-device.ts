@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { IsolatedHostDaemon } from "./isolated-host-daemon";
 import type { OutdatedDaemon } from "./daemon-update";
 import { openSettings, gotoAppShell } from "./app";
@@ -67,6 +67,61 @@ type PairingHost =
   | Pick<IsolatedHostDaemon, "serverId" | "port">
   | Pick<OutdatedDaemon, "serverId" | "endpoint">;
 
+export async function openDevicesPage(page: Page, daemon: PairingHost): Promise<void> {
+  await openAppOnPairingHost(page, daemon);
+  await openSettings(page);
+  await openSettingsHost(page, daemon.serverId);
+  await openSettingsHostSection(page, daemon.serverId, "devices");
+  await expect(page.getByTestId("devices-connected-clients-card")).toBeVisible();
+}
+
+export async function expectConnectedClientRow(
+  page: Page,
+  title: string,
+  scopeLabel: string,
+): Promise<void> {
+  const card = page.getByTestId("devices-connected-clients-card");
+  const row = card.getByRole("button", { name: title, exact: true });
+  await expect(row).toBeVisible();
+  await expect(card.getByText(scopeLabel, { exact: true }).first()).toBeVisible();
+}
+
+export async function expandConnectedClientRow(page: Page, title: string): Promise<void> {
+  const card = page.getByTestId("devices-connected-clients-card");
+  await card.getByRole("button", { name: title, exact: true }).click();
+  await expect(card.getByText("Permissions", { exact: true })).toBeVisible();
+}
+
+async function waysToConnectScope(page: Page): Promise<Page | Locator> {
+  const sheet = page.getByTestId("devices-pair-sheet");
+  return (await sheet.isVisible()) ? sheet : page;
+}
+
+export async function returnFromRelayToWaysToConnect(page: Page): Promise<void> {
+  await page
+    .getByTestId("devices-relay-pairing")
+    .getByRole("button", { name: "Back", exact: true })
+    .click();
+  const sheet = page.getByTestId("devices-pair-sheet");
+  await expect(sheet.getByTestId("devices-relay")).toBeVisible();
+  await expect(sheet.getByRole("switch", { name: "Tailscale", exact: true })).toBeVisible();
+}
+
+export async function openPairDeviceWaysSheet(page: Page): Promise<void> {
+  const button = page.getByTestId("devices-pair-button");
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect(page.getByTestId("devices-pair-sheet").getByTestId("devices-relay")).toBeVisible();
+}
+
+async function ensurePairDeviceWaysSheetOpen(page: Page): Promise<void> {
+  const sheet = page.getByTestId("devices-pair-sheet");
+  await sheet.or(page.getByTestId("devices-pair-button")).first().waitFor({ state: "visible" });
+  if (!(await sheet.isVisible())) {
+    await openPairDeviceWaysSheet(page);
+  }
+}
+
 export async function preparePairingHost(
   page: Page,
   daemon: PairingHost,
@@ -75,9 +130,9 @@ export async function preparePairingHost(
   await openAppOnPairingHost(page, daemon, additionalHosts);
   await openSettings(page);
   await openSettingsHost(page, daemon.serverId);
-  await expect(page.getByTestId("devices-relay")).toHaveCount(0);
+  await expect(page.getByTestId("devices-pair-button")).toHaveCount(0);
   await openSettingsHostSection(page, daemon.serverId, "devices");
-  await expect(page.getByTestId("devices-relay")).toBeVisible();
+  await openPairDeviceWaysSheet(page);
 }
 
 /** Loads the app afresh with `daemon` as its first host, then opens the setup's Mobile step. */
@@ -104,7 +159,8 @@ async function openAppOnPairingHost(
 }
 
 export async function enableTailscale(page: Page): Promise<void> {
-  const toggle = page.getByRole("switch", { name: "Tailscale", exact: true });
+  const scope = await waysToConnectScope(page);
+  const toggle = scope.getByRole("switch", { name: "Tailscale", exact: true });
   await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();
   await toggle.click();
@@ -113,7 +169,8 @@ export async function enableTailscale(page: Page): Promise<void> {
 }
 
 export async function expectTailscaleAddress(page: Page, address: string): Promise<void> {
-  const row = tailscaleAddressRow(page, address);
+  const scope = await waysToConnectScope(page);
+  const row = tailscaleAddressRow(scope, address);
   await expect(row).toBeVisible();
   await expect(
     row.getByText("On a phone with Tailscale, add a host at this address"),
@@ -135,17 +192,18 @@ async function expectHostUnreachableAt(address: string): Promise<void> {
     .toBe("unreachable");
 }
 
-function tailscaleAddressRow(page: Page, address: string) {
-  return page.getByTestId("devices-tailscale-address").filter({ hasText: address });
+function tailscaleAddressRow(scope: Page | Locator, address: string) {
+  return scope.getByTestId("devices-tailscale-address").filter({ hasText: address });
 }
 
 export async function disableTailscale(page: Page, address: string): Promise<void> {
-  const toggle = page.getByRole("switch", { name: "Tailscale", exact: true });
+  const scope = await waysToConnectScope(page);
+  const toggle = scope.getByRole("switch", { name: "Tailscale", exact: true });
   await expect(toggle).toBeEnabled();
   await toggle.click();
   await expect(toggle).not.toBeChecked();
   await expect(toggle).toBeEnabled();
-  await expect(tailscaleAddressRow(page, address)).toHaveCount(0);
+  await expect(tailscaleAddressRow(scope, address)).toHaveCount(0);
   await expectHostUnreachableAt(address);
 }
 
@@ -167,16 +225,17 @@ const TURN_OFF_QUESTION =
  * changes until the user confirms.
  */
 export async function cancelTailscaleTurnOff(page: Page, address: string): Promise<void> {
+  const scope = await waysToConnectScope(page);
   const row = await recordTailscaleRow(page);
   const question = answerNextDialog(page, "dismiss");
-  await page.getByRole("switch", { name: "Tailscale", exact: true }).click();
+  await scope.getByRole("switch", { name: "Tailscale", exact: true }).click();
   expect(await question).toBe(TURN_OFF_QUESTION);
   await page.waitForTimeout(500);
   expect(new Set((await row()).map((state) => `${state.value} ${state.address}`))).toEqual(
     new Set(["on true"]),
   );
-  await expect(page.getByRole("switch", { name: "Tailscale", exact: true })).toBeChecked();
-  await expect(tailscaleAddressRow(page, address)).toBeVisible();
+  await expect(scope.getByRole("switch", { name: "Tailscale", exact: true })).toBeChecked();
+  await expect(tailscaleAddressRow(scope, address)).toBeVisible();
   expect((await fetch(`http://${address}/api/health`)).ok).toBe(true);
 }
 
@@ -186,10 +245,11 @@ export async function cancelTailscaleTurnOff(page: Page, address: string): Promi
  */
 export async function confirmTailscaleTurnOff(page: Page, address: string): Promise<void> {
   const question = answerNextDialog(page, "accept");
-  await page.getByRole("switch", { name: "Tailscale", exact: true }).click();
+  const scope = await waysToConnectScope(page);
+  await scope.getByRole("switch", { name: "Tailscale", exact: true }).click();
   expect(await question).toBe(TURN_OFF_QUESTION);
-  await expect(page.getByText("Host is not connected", { exact: true })).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Tailscale", exact: true })).toHaveCount(0);
+  await expect(scope.getByText("Host is not connected", { exact: true })).toBeVisible();
+  await expect(scope.getByRole("switch", { name: "Tailscale", exact: true })).toHaveCount(0);
   await expectHostUnreachableAt(address);
 }
 
@@ -297,8 +357,9 @@ export async function expectTailscaleRowLoadsOn(
 ): Promise<void> {
   const row = await recordTailscaleRow(page);
   await open();
-  await expect(page.getByRole("switch", { name: "Tailscale", exact: true })).toBeChecked();
-  await expect(tailscaleAddressRow(page, address)).toBeVisible();
+  const scope = await waysToConnectScope(page);
+  await expect(scope.getByRole("switch", { name: "Tailscale", exact: true })).toBeChecked();
+  await expect(tailscaleAddressRow(scope, address)).toBeVisible();
   const states = await row();
   expect(states[0]?.value).toBe("none");
   expect(states.filter((state) => state.value === "off")).toEqual([]);
@@ -373,34 +434,39 @@ function deliverInOrderAfter(delay: () => number, deliver: (message: string | Bu
 }
 
 export async function expectTailscaleUpdateRequired(page: Page): Promise<void> {
-  await expect(page.getByRole("switch", { name: "Tailscale", exact: true })).toBeDisabled();
-  await expect(page.getByText("Update this host to use Tailscale", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "How to update", exact: true })).toBeVisible();
+  await ensurePairDeviceWaysSheetOpen(page);
+  const scope = await waysToConnectScope(page);
+  await expect(scope.getByRole("switch", { name: "Tailscale", exact: true })).toBeDisabled();
+  await expect(scope.getByText("Update this host to use Tailscale", { exact: true })).toBeVisible();
+  await expect(scope.getByRole("link", { name: "How to update", exact: true })).toBeVisible();
 }
 
 export async function expectTailscaleUnavailable(page: Page): Promise<void> {
-  await expect(page.getByRole("switch", { name: "Tailscale", exact: true })).toBeDisabled();
+  const scope = await waysToConnectScope(page);
+  await expect(scope.getByRole("switch", { name: "Tailscale", exact: true })).toBeDisabled();
   await expect(
-    page.getByText("Tailscale is not running on this host", { exact: true }),
+    scope.getByText("Tailscale is not running on this host", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Get Tailscale", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+  await expect(scope.getByRole("link", { name: "Get Tailscale", exact: true })).toBeVisible();
+  await expect(scope.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
 }
 
 export async function refreshTailscaleAvailability(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  const scope = await waysToConnectScope(page);
+  await scope.getByRole("button", { name: "Refresh", exact: true }).click();
 }
 
 export async function expectTailscaleAvailable(
   page: Page,
   options?: { timeout?: number },
 ): Promise<void> {
-  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0, options);
-  const toggle = page.getByRole("switch", { name: "Tailscale", exact: true });
+  const scope = await waysToConnectScope(page);
+  await expect(scope.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0, options);
+  const toggle = scope.getByRole("switch", { name: "Tailscale", exact: true });
   await expect(toggle).toBeEnabled(options);
   await expect(toggle).not.toBeChecked(options);
   await expect(
-    page.getByText("Direct over your tailnet, enter an address", { exact: true }),
+    scope.getByText("Direct over your tailnet, enter an address", { exact: true }),
   ).toBeVisible(options);
 }
 
@@ -460,8 +526,18 @@ export function observeDaemonStatusPolling(page: Page, port: number) {
   };
 }
 
+export async function openCompactPairDeviceModal(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Pair a device", exact: true }).click();
+  await page
+    .getByRole("slider", { name: "Bottom Sheet", exact: true })
+    .getByRole("button", { name: "Relay", exact: true })
+    .click();
+  await expect(page.getByTestId("devices-relay-pairing")).toBeVisible();
+}
+
 export async function openPairDeviceModal(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Relay", exact: true }).click();
+  await ensurePairDeviceWaysSheetOpen(page);
+  await page.getByTestId("devices-pair-sheet").getByTestId("devices-relay").click();
   await expect(page.getByTestId("devices-relay-pairing")).toBeVisible();
 }
 
@@ -580,9 +656,14 @@ export async function expectPairingDisconnected(page: Page): Promise<void> {
 }
 
 export async function switchPairDeviceToHost(page: Page, serverId: string): Promise<void> {
+  const sheet = page.getByTestId("devices-pair-sheet");
+  if (await sheet.isVisible()) {
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+  }
   await selectSettingsHost(page, serverId);
   await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "devices"));
-  await expect(page.getByTestId("devices-relay")).toBeVisible();
+  await openPairDeviceWaysSheet(page);
 }
 
 export async function openRelaySecurityDocs(page: Page): Promise<void> {

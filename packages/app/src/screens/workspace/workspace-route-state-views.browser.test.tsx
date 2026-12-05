@@ -55,7 +55,7 @@ describe("workspace route host failure surfaces", () => {
     act(() =>
       root.render(
         <>
-          {renderWorkspaceRouteGate({ state: reconnectingState, actions })}
+          {renderWorkspaceRouteGate({ serverId: "host-test", state: reconnectingState, actions })}
           {renderWorkspaceReconnectNotice({
             state: reconnectingState,
             onRetryHost,
@@ -93,6 +93,7 @@ describe("workspace route host failure surfaces", () => {
       root.render(
         <>
           {renderWorkspaceRouteGate({
+            serverId: "host-test",
             state: {
               kind: "unreachable",
               hostName: "Office Mac",

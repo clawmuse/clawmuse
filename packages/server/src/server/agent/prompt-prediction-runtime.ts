@@ -23,7 +23,7 @@ export function getPromptPredictions(options: PredictionRuntimeOptions): PromptP
   if (existing) return existing;
   const { agentManager, providerSnapshotManager, readConfig, logger } = options;
   const predictions = new PromptPredictions({
-    readSource(agentId): PredictionSource | null {
+    async readSource(agentId): Promise<PredictionSource | null> {
       const agent = agentManager.getAgent(agentId);
       const config = readConfig();
       const settings = config.metadataGeneration;
@@ -32,7 +32,7 @@ export function getPromptPredictions(options: PredictionRuntimeOptions): PromptP
       if (agent.lifecycle !== "idle" || agent.activeTurnId || agent.pendingPermissions.size > 0)
         return null;
       const messages: PredictionSource["messages"] = [];
-      for (const item of agentManager.getTimeline(agentId).slice(-40)) {
+      for (const item of (await agentManager.getTimeline(agentId)).slice(-40)) {
         if (item.type === "user_message") messages.push({ role: "user", text: item.text });
         if (item.type === "assistant_message")
           messages.push({ role: "assistant", text: item.text });
@@ -56,10 +56,10 @@ export function getPromptPredictions(options: PredictionRuntimeOptions): PromptP
       const { system, user } = buildPredictionPrompt(context, locale, source.cwd);
       for (const provider of providers) {
         signal.throwIfAborted();
-        if (!beforeDispatch()) return null;
+        if (!(await beforeDispatch())) return null;
         const availability = await agentManager.getProviderAvailability(provider.provider);
         if (!availability.available) continue;
-        if (!beforeDispatch()) return null;
+        if (!(await beforeDispatch())) return null;
         try {
           const text = await generateAgentTextResponse({
             manager: agentManager,
@@ -93,7 +93,7 @@ export function getPromptPredictions(options: PredictionRuntimeOptions): PromptP
   });
   agentManager.subscribe(
     (event) => {
-      if (event.type === "timeline_replacement") predictions.invalidate(event.agentId);
+      if (event.type === "timeline_retirement") predictions.invalidate(event.agentId);
       if (event.type === "agent_state" && event.agent.lifecycle !== "idle")
         predictions.invalidate(event.agent.id);
       if (event.type !== "agent_stream") return;

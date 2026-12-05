@@ -1,15 +1,25 @@
+import { settingsStyles } from "@/styles/settings";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { X } from "@/components/icons/app-icons";
-import type { MutableDaemonConfig } from "@getpaseo/protocol/messages";
+import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@getpaseo/protocol/messages";
+import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { FormTextInput } from "@/components/ui/form-field";
+import { useHostFeature } from "@/runtime/host-features";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { SettingsCard, SettingsRow, SettingsSwitch, SettingsSection } from "@/components/settings";
+import {
+  SettingsCard,
+  SettingsDetailRow,
+  SettingsRow,
+  SettingsSwitch,
+  SettingsSection,
+} from "@/components/settings";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useSessionStore } from "@/stores/session-store";
@@ -22,6 +32,145 @@ const ThemedX = withUnistyles(X, (theme: Theme) => ({ color: theme.colors.foregr
 const ThemedSpinner = withUnistyles(LoadingSpinner, (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 }));
+
+function MetadataInstructionsSheet({
+  initialInstructions,
+  patchConfig,
+  onClose,
+}: {
+  initialInstructions: string;
+  patchConfig: (patch: MutableDaemonConfigPatch) => Promise<unknown>;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(initialInstructions);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const header = useMemo<SheetHeader>(
+    () => ({
+      title: t("settings.metadataGeneration.instructions"),
+      subtitle: (
+        <Text style={styles.sheetSubtitle}>
+          {t("settings.metadataGeneration.instructionsHint")}
+        </Text>
+      ),
+    }),
+    [t],
+  );
+
+  const normalizedDraft = draft.trim();
+  const canSave = normalizedDraft !== initialInstructions && !isSaving;
+
+  const handleChangeText = useCallback((nextText: string) => {
+    setDraft(nextText);
+    setError(null);
+  }, []);
+
+  const handleClose = useCallback(() => {
+    if (isSaving) return;
+    onClose();
+  }, [isSaving, onClose]);
+
+  const handleSave = useCallback(async () => {
+    setIsSaving(true);
+    setError(null);
+    try {
+      const updated = await patchConfig({
+        metadataGeneration: { instructions: normalizedDraft },
+      });
+      if (!updated) {
+        throw new Error(t("workspace.terminal.hostDisconnected"));
+      }
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSaving(false);
+    }
+  }, [normalizedDraft, onClose, patchConfig, t]);
+
+  return (
+    <AdaptiveModalSheet
+      header={header}
+      visible
+      onClose={handleClose}
+      testID="metadata-generation-instructions-sheet"
+      desktopMaxWidth={560}
+    >
+      <FormTextInput
+        initialValue={initialInstructions}
+        onChangeText={handleChangeText}
+        placeholder={t("settings.metadataGeneration.instructionsPlaceholder")}
+        accessibilityLabel={t("settings.metadataGeneration.instructions")}
+        multiline
+        numberOfLines={4}
+        textAlignVertical="top"
+        autoFocus
+        editable={!isSaving}
+        invalid={error !== null}
+        style={styles.instructionsInput}
+        testID="metadata-generation-instructions-input"
+      />
+      {error ? (
+        <Text
+          accessibilityRole="alert"
+          style={settingsStyles.rowError}
+          testID="metadata-generation-instructions-error"
+        >
+          {error}
+        </Text>
+      ) : null}
+      <View style={styles.sheetActions}>
+        <Button variant="ghost" onPress={handleClose} disabled={isSaving}>
+          {t("common.actions.cancel")}
+        </Button>
+        <Button
+          variant="default"
+          onPress={handleSave}
+          disabled={!canSave}
+          loading={isSaving}
+          testID="metadata-generation-instructions-save"
+        >
+          {t("common.actions.save")}
+        </Button>
+      </View>
+    </AdaptiveModalSheet>
+  );
+}
+
+function MetadataInstructionsRow({
+  savedInstructions,
+  patchConfig,
+}: {
+  savedInstructions: string;
+  patchConfig: (patch: MutableDaemonConfigPatch) => Promise<unknown>;
+}) {
+  const { t } = useTranslation();
+  const [isEditing, setIsEditing] = useState(false);
+  const summary = savedInstructions ? savedInstructions.replace(/\s+/g, " ") : undefined;
+
+  const handleOpen = useCallback(() => setIsEditing(true), []);
+  const handleClose = useCallback(() => setIsEditing(false), []);
+
+  return (
+    <>
+      <SettingsDetailRow
+        label={t("settings.metadataGeneration.instructions")}
+        hint={t("settings.metadataGeneration.instructionsHint")}
+        summary={summary}
+        onPress={handleOpen}
+        testID="metadata-generation-instructions-row"
+      />
+      {isEditing ? (
+        <MetadataInstructionsSheet
+          initialInstructions={savedInstructions}
+          patchConfig={patchConfig}
+          onClose={handleClose}
+        />
+      ) : null}
+    </>
+  );
+}
 
 interface ModelRowProps {
   selected: AuxiliaryModelFormState["models"][number];
@@ -72,7 +221,6 @@ function AuxiliaryModelRow({
           disabled={saving}
           serverId={serverId}
           desktopPlacement="bottom-start"
-          desktopMinWidth={360}
         />
         {index > 0 ? (
           <ToolbarButton
@@ -123,6 +271,7 @@ function AuxiliaryModelSettings({ serverId, config, patchConfig }: SettingsProps
     openAuxiliaryModelForm({ initial: config.metadataGeneration, patch: patchConfig }),
   );
   const state = useSyncExternalStore(model.subscribe, model.getState, model.getState);
+  const supportsInstructions = useHostFeature(serverId, "metadataGenerationInstructions");
   const predictionsSupported = useSessionStore(
     (store) => store.sessions[serverId]?.serverInfo?.features?.promptPredictions === true,
   );
@@ -189,6 +338,13 @@ function AuxiliaryModelSettings({ serverId, config, patchConfig }: SettingsProps
               </Button>
             </SettingsRow>
           ) : null}
+          {supportsInstructions ? (
+            <MetadataInstructionsRow
+              key={serverId}
+              savedInstructions={config.metadataGeneration.instructions ?? ""}
+              patchConfig={patchConfig}
+            />
+          ) : null}
           {predictionsSupported ? (
             <SettingsSwitch
               label={t("settings.metadataGeneration.predictions")}
@@ -217,4 +373,16 @@ function AuxiliaryModelSettings({ serverId, config, patchConfig }: SettingsProps
 const styles = StyleSheet.create((theme) => ({
   loading: { alignItems: "center", justifyContent: "center", minHeight: 180 },
   model: { flexDirection: "row", alignItems: "center", gap: theme.spacing[1] },
+  sheetSubtitle: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  instructionsInput: {
+    minHeight: 112,
+  },
+  sheetActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: theme.spacing[2],
+  },
 }));

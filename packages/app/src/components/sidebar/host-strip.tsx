@@ -64,7 +64,6 @@ import { hostLabelColorStyle } from "@/hosts/host-badge";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
-import { workspaceEqualityFns } from "@/stores/session-store-hooks/selectors";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { densityText } from "@/styles/density";
 import { SPACING, type Theme } from "@/styles/theme";
@@ -732,21 +731,21 @@ function HostChipIcon({
 }
 
 function useSidebarHostActivity(serverId: string): SidebarHostActivity {
-  const pendingCreateAttempts = useStoreWithEqualityFn(
-    useCreateFlowStore,
-    (state) => state.pendingByDraftId,
-    workspaceEqualityFns.deep,
+  const pendingCreateAttempts = useCreateFlowStore((state) => state.pendingByDraftId);
+  const session = useStoreWithEqualityFn(
+    useSessionStore,
+    (state) => {
+      const host = state.sessions[serverId];
+      return (
+        host && { workspaces: host.workspaces, workspaceAgentActivity: host.workspaceAgentActivity }
+      );
+    },
+    shallow,
   );
-  const selector = useCallback(
-    (state: ReturnType<typeof useSessionStore.getState>) =>
-      deriveSidebarHostActivity({
-        serverId,
-        session: state.sessions[serverId],
-        pendingCreateAttempts,
-      }),
-    [pendingCreateAttempts, serverId],
+  return useMemo(
+    () => deriveSidebarHostActivity({ serverId, session, pendingCreateAttempts }),
+    [serverId, session, pendingCreateAttempts],
   );
-  return useStoreWithEqualityFn(useSessionStore, selector, shallow);
 }
 
 function MoreHostsButton({

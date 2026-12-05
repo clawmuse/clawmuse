@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { MessageReceipts, findCompletedReceiptAt, matchesTextDeliveryReceipt } from "./index.js";
+import { fingerprintRequest } from "./index.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -101,4 +102,32 @@ test("a send that fails before beforeDispatch can be retried with the same messa
   available = false;
   await requests.send(input);
   expect(sends).toBe(1);
+});
+
+test("a send that defers to the queue does not write a completed receipt until complete is called", async () => {
+  const { requests, directory } = await fixture();
+  let attempts = 0;
+  const request = { prompt: "edit" };
+  const input = {
+    agentId: "agent",
+    messageId: "deferred",
+    request,
+    send: async () => {
+      attempts++;
+      return "queued" as const;
+    },
+  };
+  await requests.send(input);
+  // Retrying before delivery completes is not suppressed by a premature completed receipt.
+  await new MessageReceipts(directory).send(input);
+  expect(attempts).toBe(2);
+
+  // Once the queue completes delivery, retries observe the completed receipt.
+  await requests.complete({
+    agentId: "agent",
+    messageId: "deferred",
+    fingerprint: fingerprintRequest(request),
+  });
+  await new MessageReceipts(directory).send(input);
+  expect(attempts).toBe(2);
 });

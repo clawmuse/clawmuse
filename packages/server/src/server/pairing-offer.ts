@@ -21,7 +21,7 @@ export async function generateLocalPairingOffer(args: {
   relayPublicEndpoint?: string;
   relayUseTls?: boolean;
   relayPublicUseTls?: boolean;
-  /** Stamp the offer so new clients require protected endpoint security from their first handshake. */
+  /** Stamp the offer so new clients require protected endpoint security from their first handshake. Defaults to true. */
   relayRequireProtectedSecurity?: boolean;
   appBaseUrl?: string;
   includeQr?: boolean;
@@ -50,7 +50,7 @@ export async function generateLocalPairingOffer(args: {
     serverId,
     daemonPublicKeyB64: daemonKeyPair.publicKeyB64,
     relay: { endpoint: relayPublicEndpoint, useTls: relayPublicUseTls },
-    ...(args.relayRequireProtectedSecurity === true || access.enabled
+    ...(args.relayRequireProtectedSecurity !== false
       ? { minimumSecurityMode: "protected" as const }
       : {}),
   });

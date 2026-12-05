@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { PASEO_BROWSER_PROFILE_PARTITION } from "./features/browser-profile.js";
+import { PASEO_BROWSER_PROFILE_PARTITION } from "./features/browser-partition.js";
 
 // The preload runs inside Electron's sandbox and is tsc-compiled (not bundled), so at
 // runtime it may only load Electron's sandbox allowlist. Any other module (local or

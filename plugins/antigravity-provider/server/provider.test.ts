@@ -118,18 +118,20 @@ it("reviews a closed conversation from its transcript without starting the drive
   await expect(stat(path.join(h.cwd, "argv.ndjson"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("registers the ACP provider without registering an account usage source", () => {
+it("registers the ACP provider and a manual account usage source", () => {
   const registrations: string[] = [];
+  const usageSources: Array<{ id: string; refresh?: string }> = [];
   const server = {
     registerProvider: ({ id }: { id: string }) => {
       registrations.push(id);
     },
-    registerUsageSource: () => {
-      registrations.push("usage");
+    registerUsageSource: (source: { id: string; refresh?: string }) => {
+      usageSources.push(source);
     },
   };
   contribute(server);
   expect(registrations).toEqual(["antigravity"]);
+  expect(usageSources).toMatchObject([{ id: "antigravity", refresh: "manual" }]);
 });
 
 it("publishes a monochrome, theme-aware provider icon", async () => {

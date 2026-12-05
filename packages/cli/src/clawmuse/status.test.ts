@@ -14,7 +14,7 @@ import {
   readClawMuseStatusToken,
   showClawMuseStatus,
 } from "./status.js";
-import { createCli } from "../cli.js";
+import { createCliForArgv } from "../cli.js";
 
 const TOKEN = "clawmuse-status-host-token-0123456789";
 let paseoHome: string;
@@ -60,8 +60,9 @@ describe("clawmuse status command surface", () => {
     ]);
   });
 
-  it("keeps the documented commands reachable under the daemon status alias", () => {
-    const status = createCli().commands.find((command) => command.name() === "status");
+  it("keeps the documented commands reachable under the daemon status alias", async () => {
+    const program = await createCliForArgv(["status"]);
+    const status = program.commands.find((command) => command.name() === "status");
 
     expect(status?.commands.map((command) => command.name())).toEqual([
       "connect",

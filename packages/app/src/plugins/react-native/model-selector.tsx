@@ -82,7 +82,6 @@ function HostModelSelector({
         onRetryProvider={retry}
         isRetryingProvider={snapshot.isRefreshing}
         renderTrigger={renderTrigger}
-        desktopMinWidth={320}
         triggerFill
       />
       {snapshot.error ? (

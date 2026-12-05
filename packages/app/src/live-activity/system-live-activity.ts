@@ -40,7 +40,7 @@ export interface ClawMuseLiveActivityCoordinationState {
 
 export type ClawMuseLiveActivityAction =
   | { type: "none" }
-  | { type: "sync"; payload: ClawMuseLiveActivityPayload };
+  | { type: "sync"; payload: ClawMuseLiveActivityPayload & { createIfNeeded: boolean } };
 
 export const INITIAL_CLAWMUSE_LIVE_ACTIVITY_STATE: ClawMuseLiveActivityCoordinationState = {
   hadRuntimeActivity: false,
@@ -91,7 +91,10 @@ export function planClawMuseLiveActivityAction(
   summary: AgentLiveActivitySummary,
   copy: ClawMuseLiveActivityCopy,
   usages: readonly AgentLiveActivityUsage[] = [],
-  now = Date.now(),
+  {
+    now = Date.now(),
+    allowRunningStart = false,
+  }: { now?: number; allowRunningStart?: boolean } = {},
 ): ClawMuseLiveActivityPlan {
   const payload: ClawMuseLiveActivityPayload | null =
     buildClawMuseLiveActivityPayload(summary, copy, usages) ??
@@ -117,7 +120,16 @@ export function planClawMuseLiveActivityAction(
   if (!payload) {
     return { state, action: { type: "none" } };
   }
-  const fingerprint = JSON.stringify(payload);
+  const nativePayload = {
+    ...payload,
+    createIfNeeded:
+      payload.activeCount > 0 &&
+      (allowRunningStart ||
+        payload.runningCount === 0 ||
+        payload.needsActionCount > 0 ||
+        payload.completedUnreadCount > 0),
+  };
+  const fingerprint = JSON.stringify(nativePayload);
   const refreshDue =
     state.lastSyncedAt === null || now - state.lastSyncedAt >= CLAWMUSE_LIVE_ACTIVITY_REFRESH_MS;
   if (state.lastPayloadFingerprint === fingerprint && !refreshDue) {
@@ -129,6 +141,6 @@ export function planClawMuseLiveActivityAction(
       lastPayloadFingerprint: fingerprint,
       lastSyncedAt: now,
     },
-    action: { type: "sync", payload: { ...payload, updatedAt: now } },
+    action: { type: "sync", payload: { ...nativePayload, updatedAt: now } },
   };
 }

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
-import { render, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import { FileHtmlPreview } from "./html-preview/index.web";
 
 describe("FileHtmlPreview on web", () => {
+  afterEach(cleanup);
+
   it("loads a changed document in a new frame", async () => {
     const view = render(
       <FileHtmlPreview
@@ -31,5 +33,20 @@ describe("FileHtmlPreview on web", () => {
       expect(changedFrame).not.toBe(firstFrame);
       expect(decodeURIComponent(changedFrame.getAttribute("src") ?? "")).toContain("Changed plan");
     });
+  });
+
+  it("uses a sandboxed blob URL when the encoded preview exceeds the data URL limit", () => {
+    // Percent encoding puts this document over the limit even though its source is smaller.
+    const html = `<h1>Slides</h1><!--${" ".repeat(750_000)}-->`;
+    const view = render(<FileHtmlPreview html={html} testID="preview" />);
+
+    const blobFrame = view.getByTestId("preview");
+    expect(blobFrame.getAttribute("src")).toMatch(/^blob:/);
+    expect(blobFrame.getAttribute("sandbox")).toBe("allow-scripts");
+
+    view.rerender(<FileHtmlPreview html="<h1>Slides</h1>" testID="preview" />);
+    const dataFrame = view.getByTestId("preview");
+    expect(dataFrame.getAttribute("src")).toMatch(/^data:text\/html/);
+    expect(dataFrame.getAttribute("sandbox")).toBe("allow-scripts");
   });
 });

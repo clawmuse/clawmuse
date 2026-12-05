@@ -105,9 +105,9 @@ describe("prompt predictions", () => {
   it("rechecks authoritative material immediately before model dispatch", async () => {
     const { predictions, generate, setSource } = setup();
     generate.mockImplementation(async (input) => {
-      expect(input.beforeDispatch()).toBe(true);
+      expect(await input.beforeDispatch()).toBe(true);
       setSource(null);
-      expect(input.beforeDispatch()).toBe(false);
+      expect(await input.beforeDispatch()).toBe(false);
       return null;
     });
     predictions.completed("a", "turn-1");

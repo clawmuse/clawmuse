@@ -35,6 +35,26 @@ export interface StructuredGenerationAttempt {
   model: string | null;
   available: boolean;
   error: string | null;
+  // Never run because an earlier candidate spent the shared deadline. Distinct
+  // from `available: false`, which means the provider itself is unusable.
+  skipped?: boolean;
+}
+
+// Metadata generation runs headless on an internal agent with no UI, so a
+// stalled turn (for example an unanswerable permission prompt) never reaches
+// the `finally` cleanup block and pins the provider CLI child (~250MB for
+// `claude`) forever. Generous default so large prompts (e.g. 200k-char PR
+// patches) still complete while bounding any hang.
+export const DEFAULT_STRUCTURED_GENERATION_TIMEOUT_MS = 300_000;
+
+export class StructuredAgentTimeoutError extends Error {
+  readonly timeoutMs: number;
+
+  constructor(timeoutMs: number) {
+    super(`Structured generation timed out after ${timeoutMs}ms`);
+    this.name = "StructuredAgentTimeoutError";
+    this.timeoutMs = timeoutMs;
+  }
 }
 
 export class StructuredAgentFallbackError extends Error {
@@ -44,6 +64,9 @@ export class StructuredAgentFallbackError extends Error {
     const summary = attempts
       .map((attempt) => {
         const modelSuffix = attempt.model ? ` (${attempt.model})` : "";
+        if (attempt.skipped) {
+          return `${attempt.provider}${modelSuffix}: skipped${attempt.error ? ` (${attempt.error})` : ""}`;
+        }
         if (!attempt.available) {
           return `${attempt.provider}${modelSuffix}: unavailable${attempt.error ? ` (${attempt.error})` : ""}`;
         }
@@ -71,7 +94,7 @@ export interface StructuredAgentResponseOptions<T> {
 
 export interface AgentResponseOptions {
   signal?: AbortSignal;
-  beforeDispatch?: () => boolean;
+  beforeDispatch?: () => boolean | Promise<boolean>;
   manager: AgentManager;
   agentConfig: AgentSessionConfig;
   agentId?: string;
@@ -83,6 +106,7 @@ export interface StructuredAgentGenerationOptions<T> extends AgentResponseOption
   schema: z.ZodType<T> | JsonSchema;
   maxRetries?: number;
   schemaName?: string;
+  timeoutMs?: number;
 }
 
 export interface StructuredAgentGenerationWithFallbackOptions<T> {
@@ -99,6 +123,7 @@ export interface StructuredAgentGenerationWithFallbackOptions<T> {
   persistSession?: boolean;
   maxRetries?: number;
   schemaName?: string;
+  timeoutMs?: number;
   logger?: StructuredGenerationLogger;
   runner?: <TResult>(options: StructuredAgentGenerationOptions<TResult>) => Promise<TResult>;
 }
@@ -360,6 +385,7 @@ export async function getStructuredAgentResponse<T>(
 async function withAgentResponse<T>(
   options: AgentResponseOptions,
   generate: (caller: AgentCaller) => Promise<T>,
+  timeoutMs?: number,
 ): Promise<T> {
   const { manager, agentConfig, agentId, persistSession } = options;
   options.signal?.throwIfAborted();
@@ -371,13 +397,17 @@ async function withAgentResponse<T>(
     void manager.cancelAgentRun(agent.id).catch(() => undefined);
   };
   options.signal?.addEventListener("abort", abort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timeoutError: StructuredAgentTimeoutError | undefined;
   try {
     options.signal?.throwIfAborted();
     const caller: AgentCaller = async (nextPrompt) => {
       options.signal?.throwIfAborted();
-      if (options.beforeDispatch && !options.beforeDispatch()) {
+      if (options.beforeDispatch && !(await options.beforeDispatch())) {
         throw new Error("Agent response source changed before dispatch");
       }
+      if (timeoutError) throw timeoutError;
+      options.signal?.throwIfAborted();
       const result = await manager.runAgent(agent.id, nextPrompt);
       options.signal?.throwIfAborted();
       if (typeof result.finalText === "string" && result.finalText.length > 0) {
@@ -387,8 +417,17 @@ async function withAgentResponse<T>(
       const lastAssistant = result.timeline.findLast((item) => item.type === "assistant_message");
       return lastAssistant?.text ?? "";
     };
-    return await generate(caller);
+    if (timeoutMs === undefined) return await generate(caller);
+    // Share one deadline across the structured response and every retry.
+    const expiry = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timeoutError = new StructuredAgentTimeoutError(timeoutMs);
+        reject(timeoutError);
+      }, timeoutMs);
+    });
+    return await Promise.race([generate(caller), expiry]);
   } finally {
+    clearTimeout(timer);
     options.signal?.removeEventListener("abort", abort);
     try {
       await manager.closeAgent(agent.id);
@@ -409,14 +448,17 @@ export async function generateAgentTextResponse(
 export async function generateStructuredAgentResponse<T>(
   options: StructuredAgentGenerationOptions<T>,
 ): Promise<T> {
-  return withAgentResponse(options, (caller) =>
-    getStructuredAgentResponse({
-      caller,
-      prompt: options.prompt,
-      schema: options.schema,
-      maxRetries: options.maxRetries,
-      schemaName: options.schemaName,
-    }),
+  return withAgentResponse(
+    options,
+    (caller) =>
+      getStructuredAgentResponse({
+        caller,
+        prompt: options.prompt,
+        schema: options.schema,
+        maxRetries: options.maxRetries,
+        schemaName: options.schemaName,
+      }),
+    options.timeoutMs ?? DEFAULT_STRUCTURED_GENERATION_TIMEOUT_MS,
   );
 }
 
@@ -440,21 +482,40 @@ export async function generateStructuredAgentResponseWithFallback<T>(
     persistSession,
     maxRetries,
     schemaName,
+    timeoutMs,
     logger,
     runner,
   } = options;
 
-  if (providers.length === 0) {
-    throw new StructuredAgentFallbackError([]);
-  }
+  // One shared deadline across the whole waterfall so an outage or hang does
+  // not multiply the wait across every fallback candidate.
+  const deadline = Date.now() + (timeoutMs ?? DEFAULT_STRUCTURED_GENERATION_TIMEOUT_MS);
 
   const runStructured =
     runner ??
     ((input: StructuredAgentGenerationOptions<T>) => generateStructuredAgentResponse<T>(input));
   const attempts: StructuredGenerationAttempt[] = [];
 
+  const recordDeadlineSkip = (candidate: StructuredGenerationProvider, available: boolean) => {
+    attempts.push({
+      provider: candidate.provider,
+      model: candidate.model ?? null,
+      available,
+      error: "structured generation deadline exceeded",
+      skipped: true,
+    });
+    logger?.warn(
+      { provider: candidate.provider, model: candidate.model, schemaName },
+      "Structured generation: deadline spent, skipping remaining provider",
+    );
+  };
+
   for (const candidate of providers) {
     options.signal?.throwIfAborted();
+    if (deadline <= Date.now()) {
+      recordDeadlineSkip(candidate, false);
+      continue;
+    }
     const availabilityEntry = await manager.getProviderAvailability(candidate.provider);
     if (!availabilityEntry.available) {
       const reason = availabilityEntry.error ?? "unavailable";
@@ -471,6 +532,12 @@ export async function generateStructuredAgentResponseWithFallback<T>(
       continue;
     }
 
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      recordDeadlineSkip(candidate, true);
+      continue;
+    }
+
     try {
       const result = await runStructured({
         signal: options.signal,
@@ -480,6 +547,7 @@ export async function generateStructuredAgentResponseWithFallback<T>(
         maxRetries,
         schemaName,
         persistSession,
+        timeoutMs: remainingMs,
         agentConfig: {
           ...agentConfigOverrides,
           provider: candidate.provider,

@@ -37,6 +37,7 @@ function PluginPanelBody({ theme }: { theme: PluginTheme }) {
   const {
     serverId,
     workspaceId,
+    tabId,
     target,
     state: tabState,
     setCurrentTabState,
@@ -45,8 +46,8 @@ function PluginPanelBody({ theme }: { theme: PluginTheme }) {
   const [modified, setModified] = useState(false);
   usePublishPanelInstanceAttributes({ modified });
   const tab = useMemo<PluginTab>(
-    () => ({ state: tabState, setState: setCurrentTabState, setModified }),
-    [tabState, setCurrentTabState],
+    () => ({ id: tabId, state: tabState, setState: setCurrentTabState, setModified }),
+    [tabId, tabState, setCurrentTabState],
   );
   invariant(target.kind === "plugin", "PluginPanel requires plugin target");
   const plugin = useInstalledPlugin(serverId, target.pluginId);

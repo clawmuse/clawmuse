@@ -15,7 +15,12 @@ export function createNotificationOpenSource(): NotificationOpenSource {
   Notifications.setNotificationHandler({
     handleNotification: async (notification) => {
       const { preferences } = getNotificationPreferencesSnapshot();
-      if (!preferences.pushEnabled) {
+      const data = notification.request.content.data;
+      const target = parseNotificationOpenTarget(data);
+      if (
+        !preferences.pushEnabled ||
+        (target?.kind === "agent" && data?.reason === "running" && !preferences.taskRunning)
+      ) {
         return {
           shouldShowAlert: false,
           shouldShowBanner: false,
@@ -33,7 +38,6 @@ export function createNotificationOpenSource(): NotificationOpenSource {
           shouldSetBadge: false,
         };
       }
-      const target = parseNotificationOpenTarget(notification.request.content.data);
       const isViewingTargetAgent =
         target?.kind === "agent" &&
         useSessionStore.getState().sessions[target.serverId]?.focusedAgentId === target.agentId;

@@ -95,6 +95,23 @@ describe("buildClawMuseLiveActivityPayload", () => {
 });
 
 describe("planClawMuseLiveActivityAction", () => {
+  it("updates without creating a running capsule until start reminders are enabled", () => {
+    const summary = buildAgentLiveActivitySummary([activity("a", "working")], NOW);
+    const quiet = planClawMuseLiveActivityAction(
+      INITIAL_CLAWMUSE_LIVE_ACTIVITY_STATE,
+      summary,
+      COPY,
+    );
+    expect(quiet.action).toMatchObject({
+      type: "sync",
+      payload: { createIfNeeded: false, runningCount: 1 },
+    });
+    const enabled = planClawMuseLiveActivityAction(quiet.state, summary, COPY, [], {
+      allowRunningStart: true,
+    });
+    expect(enabled.action).toMatchObject({ type: "sync", payload: { createIfNeeded: true } });
+  });
+
   it("syncs once and then goes quiet for an unchanged payload", () => {
     const summary = buildAgentLiveActivitySummary([activity("working", "working")], NOW);
     const first = planClawMuseLiveActivityAction(
@@ -113,12 +130,15 @@ describe("planClawMuseLiveActivityAction", () => {
       summary,
       COPY,
       [],
-      NOW,
+      { now: NOW },
     );
     expect(
-      planClawMuseLiveActivityAction(first.state, summary, COPY, [], NOW + 59_999).action.type,
+      planClawMuseLiveActivityAction(first.state, summary, COPY, [], { now: NOW + 59_999 }).action
+        .type,
     ).toBe("none");
-    const refreshed = planClawMuseLiveActivityAction(first.state, summary, COPY, [], NOW + 60_000);
+    const refreshed = planClawMuseLiveActivityAction(first.state, summary, COPY, [], {
+      now: NOW + 60_000,
+    });
     expect(refreshed.action).toMatchObject({
       type: "sync",
       payload: { runningCount: 1, updatedAt: NOW + 60_000 },
@@ -144,14 +164,14 @@ describe("planClawMuseLiveActivityAction", () => {
       buildAgentLiveActivitySummary([activity("working", "working")], NOW),
       COPY,
       [],
-      NOW,
+      { now: NOW },
     );
     const idle = planClawMuseLiveActivityAction(
       first.state,
       buildAgentLiveActivitySummary([], NOW + 1),
       COPY,
       [],
-      NOW + 1,
+      { now: NOW + 1 },
     );
     expect(idle.action).toMatchObject({
       type: "sync",

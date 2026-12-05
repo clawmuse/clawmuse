@@ -103,7 +103,7 @@ export FASTLANE_HIDE_CHANGELOG=1
 # with a shared runner keychain that also carries the same Apple Distribution cert but a
 # key codesign cannot reach, and resolving the identity through that list lands on the
 # unreachable copy (errSecInternalComponent). --keychain picks the login copy directly.
-CLAWMUSE_IOS_KEYCHAIN_PATH="${CLAWMUSE_IOS_KEYCHAIN_PATH:-${HOME}/Library/Keychains/login.keychain-db}"
+CLAWMUSE_IOS_KEYCHAIN_PATH="$(/bin/bash "${APP_ROOT}/scripts/resolve-ios-release-keychain.sh")"
 export CLAWMUSE_IOS_KEYCHAIN_PATH
 unset CLAWMUSE_IOS_KEYCHAIN_PASSWORD
 

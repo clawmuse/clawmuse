@@ -161,9 +161,20 @@ test("keeps the reader on the turn that folds when an older item page completes 
       await agent.client.sendAgentMessage(agent.agentId, prompt);
       await agent.client.waitForFinish(agent.agentId, 30_000);
     }
+    const { entries } = await agent.client.fetchAgentTimeline(agent.agentId, {
+      direction: "tail",
+      limit: 0,
+    });
+    const boundary = entries.findIndex(
+      ({ item }) => item.type === "user_message" && item.text === prompts[2],
+    );
+    expect(boundary).toBeGreaterThan(0);
+    expect(entries[boundary + 1]?.item.type).not.toBe("user_message");
+
     await published.seedBrowser(page, { chatDisplay: "collapseTurns" });
     const history = await holdOlderHistoryPages(page, agent, {
       daemonPort: published.daemon.port,
+      tailLimit: entries.length - boundary - 1,
     });
     await openAgentTimeline(page, agent, serverId);
     await expectTimelinePromptVisible(page, prompts.at(-1)!);

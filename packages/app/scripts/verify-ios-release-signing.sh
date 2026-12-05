@@ -3,9 +3,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-/bin/bash "${SCRIPT_DIR}/unlock-ios-release-keychain.sh"
-
-keychain_path="${CLAWMUSE_IOS_KEYCHAIN_PATH:-}"
+keychain_path="$(/bin/bash "${SCRIPT_DIR}/resolve-ios-release-keychain.sh")"
+if [ "${keychain_path}" != "${HOME}/Library/Keychains/login.keychain-db" ]; then
+  CLAWMUSE_IOS_KEYCHAIN_PATH="${keychain_path}" /bin/bash "${SCRIPT_DIR}/unlock-ios-release-keychain.sh"
+fi
 [ -n "${APPLE_TEAM_ID:-}" ] || {
   echo "error: APPLE_TEAM_ID is required to select the distribution identity." >&2
   exit 1

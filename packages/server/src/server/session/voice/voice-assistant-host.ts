@@ -161,7 +161,7 @@ export function createVoiceAssistantTaskHost(
           event.type === "agent_state" ||
           event.type === "agent_removed" ||
           event.type === "provider_subagent" ||
-          event.type === "timeline_replacement"
+          event.type === "timeline_retirement"
         )
           listener();
       }),

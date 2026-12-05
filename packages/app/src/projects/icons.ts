@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ProjectIcon } from "@getpaseo/protocol/messages";
@@ -35,12 +35,8 @@ export function projectIconDataUri(icon: ProjectIcon | null): string | null {
   return `data:${icon.mimeType};base64,${icon.data}`;
 }
 
-function useStableIconData(data: (string | null)[], signature: string): readonly (string | null)[] {
-  const stableRef = useRef<{ signature: string; data: (string | null)[] } | null>(null);
-  if (stableRef.current?.signature !== signature) {
-    stableRef.current = { signature, data };
-  }
-  return stableRef.current.data;
+function selectIconData(queries: readonly { data?: string | null }[]) {
+  return queries.map((query) => query.data ?? null);
 }
 
 export function useProjectIcon({ serverId, cwd }: { serverId: string; cwd: string }) {
@@ -89,7 +85,8 @@ export function useProjectIcons(input: {
     return Array.from(unique.values());
   }, [input.projects]);
 
-  const queries = useQueries({
+  const data = useQueries({
+    combine: selectIconData,
     queries: requests.map((request) => {
       return {
         ...projectIconCache.query(
@@ -102,12 +99,6 @@ export function useProjectIcons(input: {
       };
     }),
   });
-
-  const signature = queries.map((query) => query.data ?? "").join("\u0000");
-  const data = useStableIconData(
-    queries.map((query) => query.data ?? null),
-    signature,
-  );
 
   return useMemo(() => {
     const byTarget = new Map<string, string | null>();

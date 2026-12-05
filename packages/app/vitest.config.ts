@@ -35,30 +35,37 @@ const resolvePackageEntry = (packageName: string) => {
 export default defineConfig({
   plugins: [
     {
-      name: "bundle-markdown-wasm-loader",
-      enforce: "pre",
-      async transform(source, id) {
-        if (!/\/react-native-enriched-markdown\/.*\/web\/wasm\/md4c\.js$/.test(id.split("?")[0]))
-          return;
-        // The package puts this CommonJS loader inside a type:module directory.
-        // Keep its real WASM implementation and convert its export for Vite.
+      name: "bundle-expo-runtime",
+      // Expo initializes import.meta through a literal require of TypeScript.
+      // Bundle that boundary so Vite can load it as ESM in Node and Chromium.
+      async transform(_source, id) {
+        const filename = id.split("?")[0];
+        if (!filename.endsWith("/expo/src/winter/runtime.ts")) return;
         const result = await build({
-          stdin: { contents: source, sourcefile: "md4c.cjs" },
+          entryPoints: [filename],
           bundle: true,
           format: "esm",
-          platform: "browser",
+          platform: "neutral",
+          define: { __DEV__: "false" },
           write: false,
         });
         return { code: result.outputFiles[0].text, map: null };
       },
     },
     {
-      name: "exclude-metro-bootstrap",
-      enforce: "pre",
-      transform(_source, id) {
-        // Vite owns module loading in tests. Expo's entry also installs Metro's
-        // require/import.meta runtime, which cannot execute in a Node worker.
-        if (/\/expo\/src\/Expo\.fx(?:\.web)?\.tsx$/.test(id)) return "export {};";
+      name: "markdown-wasm-commonjs-export",
+      transform(source, id) {
+        // The ESM package contains a CommonJS WASM factory. Metro handles the
+        // interop; Vite needs an ESM export instead of the CommonJS trailer.
+        // Vite can request the file with a version query (`md4c.js?v=<hash>`), so match the
+        // path without it.
+        if (!id.split("?")[0].endsWith("/lib/module/web/wasm/md4c.js")) return;
+        const trailer = source.lastIndexOf("\nif (typeof exports === 'object'");
+        if (trailer < 0) throw new Error("Markdown WASM CommonJS trailer was not found");
+        return {
+          code: `${source.slice(0, trailer)}\nexport default createMd4cModule;`,
+          map: null,
+        };
       },
     },
     {

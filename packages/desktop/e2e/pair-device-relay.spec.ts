@@ -21,12 +21,13 @@ import {
   expectPairingDisconnected,
   expectRelayUpdateRequired,
   expectRelayConsent,
+  openCompactPairDeviceModal,
+  openDevicesPage,
   openPairDeviceModal,
   openAccountFromHome,
   openRelaySecurityDocs,
   observePairingOfferRequests,
   prepareLocalPairingHost,
-  preparePairingHost,
   reloadAndOpenPairDevice,
   retryRelayAndExpectFailure,
   switchPairDeviceToHost,
@@ -249,9 +250,9 @@ test("initializes controlled-only relay pairing, shows save errors, and approves
         opener: { openUrl: async () => undefined },
       };
     });
-    await preparePairingHost(page, daemon);
+    await openDevicesPage(page, daemon);
     await page.setViewportSize({ width: 320, height: 568 });
-    await openPairDeviceModal(page);
+    await openCompactPairDeviceModal(page);
     const section = page.getByTestId("remote-access-section");
     const initialize = section.getByRole("button", {
       name: "Enable controlled-only mode and pair a manager",

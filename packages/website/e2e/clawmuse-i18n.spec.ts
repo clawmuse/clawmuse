@@ -1089,6 +1089,9 @@ for (const language of ["en", "zh-CN"] as const) {
       for (const id of officialPluginIds) {
         await expect(page.locator(`#${id} h2`)).toHaveText(copy.plugins[id].name);
       }
+      await expect(page.locator("#host-backup")).toContainText(
+        "clawmuse plugin add clawmuse/host-backup",
+      );
       await page.screenshot({
         path: testInfo.outputPath("official-plugins-dark.png"),
         fullPage: true,

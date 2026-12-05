@@ -94,7 +94,11 @@ vi.mock("@/stores/session-store", () => {
   useSessionStore.getState = () => ({ sessions: fixture.sessions });
   useSessionStore.getInitialState = () => ({ sessions: fixture.sessions });
   useSessionStore.subscribe = () => () => {};
-  return { useSessionStore };
+  return {
+    useSessionStore,
+    getSessionAgentBase: (serverId: string, agentId: string) =>
+      fixture.sessions[serverId]?.agents.get(agentId) ?? null,
+  };
 });
 
 vi.mock("@/stores/navigation-active-workspace-store", () => ({

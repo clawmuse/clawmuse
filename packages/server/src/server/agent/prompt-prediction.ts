@@ -30,11 +30,11 @@ export interface PredictionGeneration {
   context: string;
   signal: AbortSignal;
   locale: string;
-  beforeDispatch: () => boolean;
+  beforeDispatch: () => Promise<boolean>;
 }
 
 interface PredictionOptions {
-  readSource: (agentId: string) => PredictionSource | null;
+  readSource: (agentId: string) => PredictionSource | null | Promise<PredictionSource | null>;
   generate: (input: PredictionGeneration) => Promise<string | null>;
   onError?: (error: unknown) => void;
 }
@@ -88,7 +88,7 @@ export class PromptPredictions {
       this.invalidate(input.agentId);
       return empty;
     }
-    const source = this.options.readSource(input.agentId);
+    const source = await this.options.readSource(input.agentId);
     if (!source) return empty;
     if (completion.promise) {
       if (completion.sourceKey !== JSON.stringify(source)) return empty;
@@ -102,16 +102,16 @@ export class PromptPredictions {
     completion.sourceKey = sourceKey;
     this.activeRequests += 1;
     const signal = AbortSignal.any([completion.controller.signal, AbortSignal.timeout(12_000)]);
-    const beforeDispatch = () =>
+    const beforeDispatch = async () =>
       !signal.aborted &&
       this.completions.get(input.agentId) === completion &&
-      JSON.stringify(this.options.readSource(input.agentId)) === sourceKey;
+      JSON.stringify(await this.options.readSource(input.agentId)) === sourceKey;
     completion.promise = this.generate(
       { source, context, signal, locale: input.locale ?? "auto", beforeDispatch },
       signal,
     )
-      .then((prompt) => {
-        const latest = this.options.readSource(input.agentId);
+      .then(async (prompt) => {
+        const latest = await this.options.readSource(input.agentId);
         const current = this.completions.get(input.agentId) === completion;
         if (!current || signal.aborted || JSON.stringify(latest) !== sourceKey) return empty;
         const normalized = prompt?.replace(/\s+/gu, " ").trim() ?? "";

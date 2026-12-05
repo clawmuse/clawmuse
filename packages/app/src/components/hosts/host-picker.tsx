@@ -57,14 +57,6 @@ export interface HostPickerHost {
   label: string;
 }
 
-export function HostStatusDotSlot({ serverId }: { serverId: string }): ReactElement {
-  return (
-    <View style={styles.statusDotSlot}>
-      <HostStatusDot serverId={serverId} />
-    </View>
-  );
-}
-
 export interface HostPickerOptionProps {
   serverId: string;
   label: string;
@@ -600,12 +592,6 @@ export function HostPicker({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  statusDotSlot: {
-    width: theme.iconSize.sm,
-    height: theme.iconSize.sm,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   rowActions: {
     flexDirection: "row",
     gap: theme.spacing[1],

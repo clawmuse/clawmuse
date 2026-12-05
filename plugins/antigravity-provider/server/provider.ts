@@ -509,6 +509,7 @@ async function listAntigravitySessions(
       onExit: () => {},
     },
   );
+  const startedAt = performance.now();
   try {
     await driver.requestInit(
       "initialize",
@@ -519,25 +520,8 @@ async function listAntigravitySessions(
       },
       acpInitializeResultSchema,
     );
-    const result = await driver.requestInit(
-      "session/list",
-      input.cwd ? { cwd: input.cwd } : {},
-      acpSessionListResultSchema,
-    );
-    const query = input.query?.trim().toLowerCase();
-    const filtered = result.sessions.filter((entry) => {
-      if (entry.title?.trim() === "<chat-history-summary>") return false;
-      if (input.cwd && entry.cwd && entry.cwd !== input.cwd) return false;
-      if (!query) return true;
-      return (
-        entry.sessionId.toLowerCase().includes(query) ||
-        entry.cwd.toLowerCase().includes(query) ||
-        Boolean(entry.title?.toLowerCase().includes(query))
-      );
-    });
-    const limited =
-      input.limit !== undefined && input.limit >= 0 ? filtered.slice(0, input.limit) : filtered;
-    return limited.map((entry) => {
+    const sessions = await scanAntigravitySessionPages(driver, input, startedAt);
+    return sessions.map((entry) => {
       const summary: ProviderSessionSummary = {
         persistence: { version: 1, data: { conversationId: entry.sessionId } },
         cwd: entry.cwd || cwd,
@@ -552,4 +536,64 @@ async function listAntigravitySessions(
   } finally {
     await driver.stop();
   }
+}
+
+const SESSION_SCAN_LIMIT = 500;
+const SESSION_LIST_TIMEOUT_MS = 60_000;
+const EXTRA_SESSION_SCAN_BUDGET_MS = 2_000;
+type AntigravitySession = ReturnType<typeof acpSessionListResultSchema.parse>["sessions"][number];
+
+function matchesAntigravitySession(
+  session: AntigravitySession,
+  cwd: string | undefined,
+  query: string | undefined,
+): boolean {
+  if (session.title?.trim() === "<chat-history-summary>") return false;
+  if (cwd && session.cwd && session.cwd !== cwd) return false;
+  return (
+    !query ||
+    session.sessionId.toLowerCase().includes(query) ||
+    session.cwd.toLowerCase().includes(query) ||
+    session.title?.toLowerCase().includes(query) === true
+  );
+}
+
+async function scanAntigravitySessionPages(
+  driver: DriverProcess,
+  input: Extract<ProviderInput, { type: "sessions" }>,
+  startedAt: number,
+): Promise<AntigravitySession[]> {
+  const query = input.query?.trim().toLowerCase();
+  const wanted = Math.min(input.limit ?? SESSION_SCAN_LIMIT, SESSION_SCAN_LIMIT);
+  const selected = new Map<string, AntigravitySession>();
+  const requestedCursors = new Set<string | undefined>();
+  let scanned = 0;
+  let cursor: string | undefined;
+  while (scanned < SESSION_SCAN_LIMIT && !requestedCursors.has(cursor)) {
+    requestedCursors.add(cursor);
+    const optionalPage = cursor !== undefined && selected.size >= wanted;
+    const elapsedMs = performance.now() - startedAt;
+    const budgetMs = optionalPage ? EXTRA_SESSION_SCAN_BUDGET_MS : SESSION_LIST_TIMEOUT_MS;
+    const remainingMs = budgetMs - elapsedMs;
+    if (remainingMs <= 0) break;
+
+    const params = { ...(input.cwd ? { cwd: input.cwd } : {}), ...(cursor ? { cursor } : {}) };
+    const result = await driver
+      .request("session/list", params, acpSessionListResultSchema, remainingMs)
+      .catch((error: unknown) => {
+        if (optionalPage) return null;
+        throw error;
+      });
+    if (!result) break;
+    for (const session of result.sessions.slice(0, SESSION_SCAN_LIMIT - scanned)) {
+      if (matchesAntigravitySession(session, input.cwd, query)) {
+        selected.set(session.sessionId, session);
+      }
+    }
+    scanned += result.sessions.length;
+    cursor = result.nextCursor ?? undefined;
+    if (!cursor) break;
+  }
+  const timestamp = (session: AntigravitySession) => Date.parse(session.updatedAt ?? "") || 0;
+  return [...selected.values()].sort((a, b) => timestamp(b) - timestamp(a)).slice(0, wanted);
 }

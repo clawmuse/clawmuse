@@ -123,7 +123,6 @@ function ArchiveModelRow({
           disabled={saving}
           serverId={serverId}
           desktopPlacement="bottom-start"
-          desktopMinWidth={360}
         />
         {index > 0 ? (
           <ToolbarButton

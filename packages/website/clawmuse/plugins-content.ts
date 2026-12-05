@@ -3,6 +3,7 @@ import type { Language } from "./i18n/locales";
 export const pluginLanguages = ["en", "zh-CN"] as const;
 export const officialPluginIds = [
   "device-preview",
+  "host-backup",
   "conversation-translation",
   "capacity-retry",
   "usage-display",
@@ -57,7 +58,7 @@ interface PluginsCopy {
 const zh: PluginsCopy = {
   title: "官方插件：让每一轮 AI 协作更顺手",
   description:
-    "认识 ClawMuse 的官方插件：设备预览、会话翻译、模型满载自动重试、额度展示和自动下一步提示。支持独立安装和更新，按需开启。",
+    "认识 ClawMuse 的官方插件：设备预览、主机备份与恢复、会话翻译、模型满载自动重试、额度展示和自动下一步提示。支持独立安装和更新，按需开启。",
   eyebrow: "ClawMuse 官方插件",
   headline: "让每一轮 AI 协作，\n更顺手一点。",
   intro:
@@ -70,7 +71,7 @@ const zh: PluginsCopy = {
   example: "功能示意 · 示例内容",
   setupTitle: "按需安装，独立更新。",
   setupIntro:
-    "设备预览支持独立安装，无需重新安装 ClawMuse；其他插件随软件提供。每台主机独立管理；插件总开关也会影响它们。",
+    "设备预览和主机备份与恢复支持独立安装，其他插件随软件提供。每台主机独立管理；插件总开关也会影响它们。",
   steps: [
     ["打开插件设置", "连接主机后，进入「设置 → 主机 → 插件」，在官方插件中找到它们。"],
     [
@@ -94,7 +95,7 @@ const zh: PluginsCopy = {
     ],
     [
       "插件会出现在每台主机上吗？",
-      "这些功能随 ClawMuse 安装包提供。设备预览可在支持插件来源安装的版本中独立安装；其他插件按安装包提供，并在对应主机的插件设置中管理。翻译还需要该主机上已登录的 Claude Code 或 Codex。",
+      "设备预览和主机备份与恢复可在兼容主机上独立安装。各主机分别管理启用状态。会话翻译需要该主机上已登录的 Claude Code 或 Codex。",
     ],
     [
       "这是所有社区插件的展示吗？",
@@ -132,6 +133,21 @@ const zh: PluginsCopy = {
       ],
       requirement:
         "iOS 需要 Apple Silicon、macOS 15+ 和 Xcode；Android 需要已有 SDK、AVD 和带认证的 Emulator gRPC。首次 iOS 预览会下载校验过的 Baguette 原生组件。真实模拟器采集、触控及远程帧率尚待手动验证；当前使用图片流，非 H.264。",
+      enabledByDefault: false,
+    },
+
+    "host-backup": {
+      name: "主机备份与恢复",
+      tagline: "把会话、配置和项目一起备份。",
+      description:
+        "在选定主机上生成本地快照，保留 ClawMuse 会话、配置、工作区文件、Git 记录和未提交改动。",
+      benefits: [
+        "每台兼容主机都可单独安装、启用或停用。",
+        "可将备份存到主机连接的加密外置盘。",
+        "恢复时会校验快照，并保留替换前的文件。",
+      ],
+      requirement:
+        "需要 ClawMuse 1.6.1-beta.5 或更高版本。确认恢复后正常停止主机服务，完成后重启。恢复使用原版本、原操作系统和原绝对路径。",
       enabledByDefault: false,
     },
 
@@ -194,7 +210,7 @@ const zh: PluginsCopy = {
 const en: PluginsCopy = {
   title: "Official plugins for everyday AI work",
   description:
-    "Meet ClawMuse official plugins: device preview, conversation translation, model capacity retries, usage display and next-step suggestions. Install and update device preview independently.",
+    "Meet ClawMuse official plugins: device preview, host backup and restore, conversation translation, model capacity retries, usage display and next-step suggestions. Install device preview and host backup independently.",
   eyebrow: "ClawMuse official plugins",
   headline: "A little less friction.\nA little more progress.",
   intro:
@@ -207,7 +223,7 @@ const en: PluginsCopy = {
   example: "Illustration · Sample content",
   setupTitle: "Install what you need. Update independently.",
   setupIntro:
-    "Device preview can be installed independently without reinstalling ClawMuse. Other plugins ship with the app. Settings belong to each host, and the global plugin switch applies to these plugins.",
+    "Device preview and host backup can be installed independently. Other plugins ship with the app. Settings belong to each host, and the global plugin switch applies to these plugins.",
   steps: [
     [
       "Open plugin settings",
@@ -234,7 +250,7 @@ const en: PluginsCopy = {
     ],
     [
       "Are they available on every host?",
-      "They ship with ClawMuse. Update the host and client you want to use, then manage the plugins for that host. Translation also needs Claude Code or Codex signed in on that machine.",
+      "Manage plugins on each connected host. Device preview and host backup can be installed independently on compatible versions. Translation needs Claude Code or Codex signed in on the host.",
     ],
     [
       "Is this a list of all community plugins?",
@@ -272,6 +288,21 @@ const en: PluginsCopy = {
       ],
       requirement:
         "iOS requires Apple Silicon, macOS 15+ and Xcode. Android requires an existing SDK, AVD and authenticated Emulator gRPC. Starting iOS preview downloads a checksum-verified Baguette native component. Native capture, input and remote frame rates still need manual verification. The transport uses image frames, not H.264.",
+      enabledByDefault: false,
+    },
+
+    "host-backup": {
+      name: "Host backup and restore",
+      tagline: "Back up sessions, settings, and projects together.",
+      description:
+        "Save a local snapshot on the selected host with ClawMuse sessions, configuration, workspace files, Git history, and uncommitted edits.",
+      benefits: [
+        "Install, enable, or disable on each compatible host.",
+        "Save snapshots to an encrypted external disk attached to the host.",
+        "Verify the snapshot and keep a copy of the files it replaces.",
+      ],
+      requirement:
+        "Requires ClawMuse 1.6.1-beta.5 or later. Confirm the restore, then stop the host service. Restart it after the restore completes. Use the original ClawMuse version, operating system, and absolute paths.",
       enabledByDefault: false,
     },
 

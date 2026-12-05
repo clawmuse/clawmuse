@@ -1,3 +1,4 @@
+import { compareText } from "@/utils/collation";
 import type { TFunction } from "i18next";
 import { STATUS_BUCKET_ORDER } from "@/utils/sidebar-agent-state";
 import type { SidebarWorkspaceEntry } from "@/hooks/sidebar-workspaces-view-model";
@@ -76,13 +77,13 @@ function compareStatusRows(
 
   const aProject = projectNamesByViewKey.get(a.projectViewKey) ?? "";
   const bProject = projectNamesByViewKey.get(b.projectViewKey) ?? "";
-  const projectCmp = aProject.localeCompare(bProject);
+  const projectCmp = compareText(aProject, bProject);
   if (projectCmp !== 0) return projectCmp;
 
-  const nameCmp = a.name.localeCompare(b.name);
+  const nameCmp = compareText(a.name, b.name);
   if (nameCmp !== 0) return nameCmp;
 
-  return a.workspaceKey.localeCompare(b.workspaceKey);
+  return compareText(a.workspaceKey, b.workspaceKey);
 }
 
 export function buildStatusShortcutIndex(groups: StatusGroup[]): Map<string, number> {

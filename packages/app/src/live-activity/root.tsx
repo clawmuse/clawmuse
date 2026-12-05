@@ -71,7 +71,8 @@ export function ClawMuseLiveActivityRoot() {
 
 function EnabledLiveActivityRoot({ remoteDriven }: { remoteDriven: boolean }) {
   const { t } = useTranslation();
-  const { preferences } = useNotificationPreferences();
+  const { hydrated, preferences } = useNotificationPreferences();
+  const allowRunningStart = preferences.pushEnabled && preferences.taskRunning;
   const capsuleEnabled = preferences.liveActivityEnabled;
   const { summary } = useClawMuseLiveActivityFeed();
   const status = useClawMuseStatusSummary();
@@ -120,7 +121,7 @@ function EnabledLiveActivityRoot({ remoteDriven }: { remoteDriven: boolean }) {
     if (!capsuleEnabled) {
       coordinationRef.current = INITIAL_CLAWMUSE_LIVE_ACTIVITY_STATE;
       void endLegacyAgentLiveActivities().catch(() => undefined);
-      void resetAgentLiveActivityRemoteStatusSession(!remoteDriven).catch(() => undefined);
+      void resetAgentLiveActivityRemoteStatusSession(false).catch(() => undefined);
     } else if (remoteDriven) {
       // A capsule this device started locally would fight the pushed one.
       void endLegacyAgentLiveActivities().catch(() => undefined);
@@ -141,6 +142,7 @@ function EnabledLiveActivityRoot({ remoteDriven }: { remoteDriven: boolean }) {
       clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
+    if (!hydrated) return;
     const copy: ClawMuseLiveActivityCopy = {
       phase: {
         attention: t(PHASE_LABEL_KEYS.attention),
@@ -154,7 +156,9 @@ function EnabledLiveActivityRoot({ remoteDriven }: { remoteDriven: boolean }) {
         t("clawmuseStatus.liveActivity.compactCount", { status: status_, total }),
     };
     const previousState = coordinationRef.current;
-    const plan = planClawMuseLiveActivityAction(previousState, summary, copy, usages);
+    const plan = planClawMuseLiveActivityAction(previousState, summary, copy, usages, {
+      allowRunningStart,
+    });
     coordinationRef.current = plan.state;
     if (plan.action.type === "none") {
       return;
@@ -162,7 +166,9 @@ function EnabledLiveActivityRoot({ remoteDriven }: { remoteDriven: boolean }) {
     const payload = plan.action.payload;
     operationChainRef.current = operationChainRef.current
       .then(async () => {
-        await syncAgentLiveActivity(payload);
+        if (mountedRef.current && coordinationRef.current === plan.state) {
+          await syncAgentLiveActivity(payload);
+        }
         return;
       })
       .catch(() => {
@@ -175,7 +181,16 @@ function EnabledLiveActivityRoot({ remoteDriven }: { remoteDriven: boolean }) {
           requestRetry();
         }, NATIVE_RETRY_DELAY_MS);
       });
-  }, [capsuleEnabled, remoteDriven, retryRevision, summary, t, usages]);
+  }, [
+    allowRunningStart,
+    capsuleEnabled,
+    hydrated,
+    remoteDriven,
+    retryRevision,
+    summary,
+    t,
+    usages,
+  ]);
 
   return (
     <>

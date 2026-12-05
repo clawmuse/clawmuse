@@ -56,7 +56,7 @@ import {
 } from "@/stores/session-store";
 import { sendOsNotification } from "@/utils/os-notifications";
 import type { StreamItem } from "@/types/stream";
-import { getIsAppActivelyVisible, getIsAppVisible } from "@/utils/app-visibility";
+import { getIsAppActivelyVisible } from "@/utils/app-visibility";
 import {
   getInitKey,
   getInitDeferred,
@@ -310,6 +310,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const audioOutputBuffersRef = useRef<Map<string, BufferedAudioChunk[]>>(new Map());
   const activeAudioGroupsRef = useRef<Set<string>>(new Set());
   const isAppVisible = useAppVisible();
+  const isAppVisibleRef = useRef(isAppVisible);
+  isAppVisibleRef.current = isAppVisible;
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -548,6 +550,16 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         console.warn("[Session] timeline replacement refresh failed", { serverId, error });
       });
     };
+    const onRewind = (message: SessionOutboundMessage) => {
+      if (message.type !== "agent.timeline.rewind") return;
+      const { agentId, epoch, seq, retireFromSeq } = message.payload;
+      sync.applyStreamEvent(agentId, {
+        event: { type: "rewind", retireFromSeq },
+        seq,
+        epoch,
+        timestamp: new Date(),
+      });
+    };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
@@ -558,6 +570,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           update: (message) => {
             if (message.type === "agent_stream") onStream(message);
             else if (message.type === "agent.timeline.replacement") onReplacement(message);
+            else if (message.type === "agent.timeline.rewind") onRewind(message);
           },
         });
         return observation;
@@ -613,10 +626,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         console.warn("[Session] viewed timeline synchronization failed", { serverId, error });
       },
     });
+    const initiallyVisible = isAppVisibleRef.current;
+    sync.setActive(initiallyVisible);
+    sync.setConnected(client.getConnectionState().status === "connected");
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
-    const initiallyVisible = getIsAppVisible(appStateRef.current);
-    sync.setActive(initiallyVisible);
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
       sync.replaceOpenTabAgentIds(agentIds),
     );
@@ -686,7 +700,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       setViewedTimelineSync(serverId, null);
       sync.dispose();
     };
-  }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
+  }, [client, serverId, setInitializingAgents, setViewedTimelineSync]);
 
   useEffect(() => {
     viewedTimelineSyncRef.current?.setConnected(isConnected);

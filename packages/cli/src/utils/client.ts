@@ -2,13 +2,17 @@ import {
   prepareControllerCredential,
   assertOutboundControlAllowed,
 } from "./controller-credentials.js";
-import { createHostClient, parseHostTarget } from "@getpaseo/client/node";
+import {
+  createLeanHostClient,
+  parseHostTarget,
+  type DaemonClientCore,
+} from "@getpaseo/client/node/lean";
 import {
   waitForDaemonReady,
   resolvePaseoHome,
   type DaemonInstance,
   readLocalCredentialForTarget,
-} from "@getpaseo/server/daemon-control";
+} from "@getpaseo/server/daemon-files";
 import { describeDaemonTarget, type DaemonTarget } from "./daemon-target.js";
 export type { DaemonTarget } from "./daemon-target.js";
 import {
@@ -16,9 +20,11 @@ import {
   normalizeHostPort,
   parseConnectionUri,
 } from "@getpaseo/protocol/daemon-endpoints";
-import { DaemonClient, getDaemonAuthFailureReason } from "@getpaseo/client/internal/daemon-client";
+import { getDaemonHelloRejection } from "@getpaseo/client/internal/daemon-client-core";
 import { getOrCreateCliClientId } from "./client-id.js";
 import { resolveCliVersion } from "../version.js";
+
+type DaemonClient = DaemonClientCore;
 
 export interface ConnectOptions {
   target: DaemonTarget;
@@ -48,7 +54,7 @@ export function buildDaemonConnectionCommandError(options: ConnectOptions & { er
   if (options.target.kind === "endpoint")
     message = message.replaceAll(options.target.host, describeDaemonTarget(options.target));
   let code = "DAEMON_UNREACHABLE";
-  const authFailure = getDaemonAuthFailureReason(error);
+  const authFailure = getDaemonHelloRejection(error)?.reason;
   if (typeof error === "object" && error !== null && "code" in error) code = String(error.code);
   else if (authFailure === "device_authorization_required") code = "DEVICE_AUTH_REQUIRED";
   else if (authFailure === "pairing_rejected") code = "PAIRING_REJECTED";
@@ -59,20 +65,37 @@ export function buildDaemonConnectionCommandError(options: ConnectOptions & { er
     message: message.startsWith("Cannot connect to daemon at ")
       ? message
       : `Cannot connect to daemon at ${describeDaemonTarget(options.target)}: ${message}`,
-    details: describeConnectionRemedy(code, options.target),
+    details: describeConnectionRemedy(code, options.target, message),
   };
 }
 
-function describeConnectionRemedy(code: string, target: DaemonTarget): string {
-  if (code === "DEVICE_AUTH_REQUIRED" || code === "PAIRING_REJECTED")
-    return "Create a new invitation in the controlled computer’s remote-access settings, then approve this controller.";
+function describeConnectionRemedy(code: string, target: DaemonTarget, message: string): string {
   if (code === "AUTH_REQUIRED")
     return "The daemon requires a password. Set PASEO_PASSWORD and retry.";
   if (code === "AUTH_FAILED")
     return "The daemon rejected the password. Check PASEO_PASSWORD and retry.";
   if (target.kind === "instance")
     return `Start with: clawmuse daemon start --home ${JSON.stringify(target.home)}`;
+  const tlsUrl =
+    message === "Unexpected server response: 400" ? tlsUrlForBareHost(target.host.trim()) : null;
+  if (tlsUrl)
+    return `The endpoint returned HTTP 400 to a plaintext WebSocket request. If this endpoint uses TLS, use ${tlsUrl}.`;
   return "Check the selected endpoint and credentials. SSH transport does not install or start the daemon.";
+}
+
+function tlsUrlForBareHost(host: string): string | null {
+  if (host.includes("://")) return null;
+  try {
+    const parsed = parseHostTarget(host);
+    if (parsed.kind !== "socket" || parsed.offer || parsed.socketPath) return null;
+    const url = new URL(parsed.url);
+    const port = url.port || "80";
+    url.protocol = "wss:";
+    url.port = port;
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 export function normalizeDaemonHost(raw: string): string | null {
@@ -181,7 +204,14 @@ export function resolveDaemonPassword(host: string): string | undefined {
 export function resolveDaemonCredential(
   host: string,
   home: string,
+  options?: { preferLocalCredential?: boolean },
 ): { kind: "password"; password: string } | { kind: "localCredential"; token: string } | null {
+  if (options?.preferLocalCredential) {
+    const token = readLocalCredentialForTarget(home, host);
+    if (token) return { kind: "localCredential", token };
+    const password = resolveDaemonPassword(host);
+    return password ? { kind: "password", password } : null;
+  }
   const password = resolveDaemonPassword(host);
   if (password) return { kind: "password", password };
   const token = readLocalCredentialForTarget(home, host);
@@ -200,19 +230,16 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
           })
         ).listen;
   const home = resolveClientPaseoHome(options.target);
-  const localToken = options.preferLocalCredential
-    ? readLocalCredentialForTarget(home, host)
-    : null;
-  const credential = localToken
-    ? { kind: "localCredential" as const, token: localToken }
-    : resolveDaemonCredential(host, home);
+  const credential = resolveDaemonCredential(host, home, {
+    preferLocalCredential: options.preferLocalCredential,
+  });
   await assertOutboundControlAllowed(home, Boolean(readLocalCredentialForTarget(home, host)));
   const target = parseHostTarget(host);
   const controller = await prepareControllerCredential(
     home,
     target.kind === "socket" ? target.offer : undefined,
   );
-  const client = createHostClient(host, {
+  const client = createLeanHostClient(host, {
     clientId: await getOrCreateCliClientId(home),
     clientType: "cli",
     ...(controller

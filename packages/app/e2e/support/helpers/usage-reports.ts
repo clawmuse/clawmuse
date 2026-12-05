@@ -14,6 +14,10 @@ export interface UsageReportsFixture {
   waitForListRequests(count: number): Promise<void>;
   /** The agent IDs the composer strip has read usage for, in order. */
   stripRequests(): string[];
+  /** Waits until the app holds an active `status.usage_report_changed` subscription. */
+  waitForUsageReportSubscription(): Promise<void>;
+  /** Pushes a `status.usage_report_changed` update to every active app subscription. */
+  pushReportUpdate(report: UsageReportEntry): void;
   /** Runs `action`, then waits until the app has received the agent's next usage scope. */
   untilUsageScopeChanges(agentId: string, action: () => Promise<unknown>): Promise<void>;
 }
@@ -34,6 +38,8 @@ interface UsageReportsFixtureOptions {
    */
   usageSupported?: boolean | (() => boolean);
   usageSettingSupported?: boolean;
+  /** Overrides `server_info.features.usageReportUpdates` when set. */
+  usageReportUpdates?: boolean;
   /** Released hosts expose provider.usage.list with no source icons. */
   providerUsageListOnly?: boolean;
   /** The host daemon's port; defaults to the E2E daemon. */
@@ -78,6 +84,7 @@ function withUsageSupportFeature(
   enabled: boolean,
   providerUsageListOnly: boolean,
   usageSettingSupported: boolean,
+  usageReportUpdates?: boolean,
 ): string | null {
   const envelope = parseJson(message) as {
     type?: unknown;
@@ -104,6 +111,7 @@ function withUsageSupportFeature(
           usageSetting: usageSettingSupported ? true : undefined,
           usageSources: enabled && !providerUsageListOnly,
           providerUsageList: enabled,
+          ...(usageReportUpdates !== undefined ? { usageReportUpdates } : {}),
         },
       },
     },
@@ -154,6 +162,29 @@ function createCounter() {
   };
 }
 
+function trackUsageReportSubscriptionMessage(
+  request: Record<string, unknown> | null,
+  pendingUsageSubRequestIds: Set<string>,
+  usageReportSubscriptions: Map<string, { send: (payload: string) => void }>,
+  socketSubIds: Set<string>,
+): void {
+  if (
+    request?.type === "session.events.set_subscription.request" &&
+    typeof request.requestId === "string" &&
+    Array.isArray(request.events) &&
+    request.events.includes("status.usage_report_changed")
+  ) {
+    pendingUsageSubRequestIds.add(request.requestId);
+  }
+  if (
+    request?.type === "subscription.release.request" &&
+    typeof request.subscriptionId === "string"
+  ) {
+    usageReportSubscriptions.delete(request.subscriptionId);
+    socketSubIds.delete(request.subscriptionId);
+  }
+}
+
 export async function installUsageReportsFixture(
   page: Page,
   options: UsageReportsFixtureOptions,
@@ -161,6 +192,8 @@ export async function installUsageReportsFixture(
   const listRequests: UsageListRequest[] = [];
   const stripRequests: string[] = [];
   const listCounter = createCounter();
+  const usageReportSubscriptions = new Map<string, { send: (payload: string) => void }>();
+  const usageReportSubCounter = createCounter();
   const usageScopes = new Map<string, string>();
   const usageScopeChanges = new Map<string, ReturnType<typeof createCounter>>();
   const usageScopeCounts = new Map<string, number>();
@@ -193,10 +226,23 @@ export async function installUsageReportsFixture(
     options.port === undefined ? daemonWsRoutePattern() : wsRoutePatternForPort(`${options.port}`);
   await page.routeWebSocket(route, (ws) => {
     const server = ws.connectToServer();
+    const pendingUsageSubRequestIds = new Set<string>();
+    const socketSubIds = new Set<string>();
+
+    ws.onClose(() => {
+      for (const id of socketSubIds) usageReportSubscriptions.delete(id);
+      socketSubIds.clear();
+    });
 
     ws.onMessage((message) => {
       const request = getSessionMessage(message);
       const requestId = request?.requestId;
+      trackUsageReportSubscriptionMessage(
+        request,
+        pendingUsageSubRequestIds,
+        usageReportSubscriptions,
+        socketSubIds,
+      );
       if (request?.type === requestType && typeof requestId === "string") {
         const listRequest: UsageListRequest = {
           forceRefresh: request.forceRefresh === true,
@@ -284,6 +330,26 @@ export async function installUsageReportsFixture(
     });
 
     server.onMessage((message) => {
+      const sessionMessage = getSessionMessage(message);
+      const subPayload =
+        sessionMessage?.type === "session.events.set_subscription.response"
+          ? (sessionMessage.payload as
+              | { requestId?: unknown; subscriptionId?: unknown }
+              | undefined)
+          : undefined;
+      if (
+        typeof subPayload?.requestId === "string" &&
+        pendingUsageSubRequestIds.delete(subPayload.requestId) &&
+        typeof subPayload.subscriptionId === "string"
+      ) {
+        usageReportSubscriptions.set(subPayload.subscriptionId, {
+          send: (payload) => ws.send(payload),
+        });
+        socketSubIds.add(subPayload.subscriptionId);
+        ws.send(message);
+        usageReportSubCounter.increment();
+        return;
+      }
       const serverInfo =
         typeof message === "string"
           ? withUsageSupportFeature(
@@ -291,6 +357,7 @@ export async function installUsageReportsFixture(
               isUsageSupported(),
               providerUsageListOnly,
               options.usageSettingSupported ?? true,
+              options.usageReportUpdates,
             )
           : null;
       const scope = agentUsageScope(message);
@@ -310,6 +377,24 @@ export async function installUsageReportsFixture(
     listRequests: () => [...listRequests],
     waitForListRequests: (count) => listCounter.waitFor(count),
     stripRequests: () => [...stripRequests],
+    waitForUsageReportSubscription: () => usageReportSubCounter.waitFor(1),
+    pushReportUpdate: (report) => {
+      for (const [subscriptionId, target] of usageReportSubscriptions) {
+        target.send(
+          JSON.stringify({
+            type: "session",
+            message: {
+              type: "status",
+              payload: {
+                status: "usage_report_changed",
+                subscriptionId,
+                report,
+              },
+            },
+          }),
+        );
+      }
+    },
     untilUsageScopeChanges: async (agentId, action) => {
       const next = (usageScopeCounts.get(agentId) ?? 0) + 1;
       await action();

@@ -98,7 +98,16 @@ type TurnTokenUsage = Partial<
   Pick<ProviderUsage, "inputTokens" | "outputTokens" | "cachedInputTokens" | "totalCostUsd">
 >;
 
+// agy can report an executor failure as a final assistant message and still return end_turn.
+const trailingExecutorError =
+  /\n⚠ ((?:agent executor error|failed to construct executor): [^\r\n]+)\n$/;
+const standaloneExecutorError =
+  /^(?:⚠️?\s*)?((?:agent executor error|failed to construct executor): [^\r\n]+)\n?$/;
+const relayedSubagentToolCallId =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:.+$/i;
+
 interface ActiveTurn {
+  lastAssistantMessage?: string;
   id: string;
   interrupted: boolean;
   settled: Promise<void>;
@@ -778,6 +787,12 @@ export class Session {
       await this.subagents.settleSyntheticChildrenAfterForegroundTurn();
 
       if (this.turn !== turn) return;
+      if (!turn.interrupted && response.stopReason === "end_turn" && turn.lastAssistantMessage) {
+        const match =
+          trailingExecutorError.exec(turn.lastAssistantMessage) ??
+          standaloneExecutorError.exec(turn.lastAssistantMessage);
+        if (match) throw new AntigravityError(match[1]!, "EXECUTOR_ERROR");
+      }
       this.turn = null;
 
       const finalState =
@@ -2239,6 +2254,8 @@ export class Session {
     update: Extract<AcpSessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>,
     isPostTurnLive: boolean,
   ): void {
+    if (relayedSubagentToolCallId.test(update.toolCallId)) return;
+    if (this.turn) this.turn.lastAssistantMessage = undefined;
     if (isPostTurnLive) {
       this.markPostTurnToolActivity(update);
     }
@@ -2328,6 +2345,15 @@ export class Session {
     });
   }
 
+  private recordLastAssistantMessage(
+    updateKind: AcpSessionUpdate["sessionUpdate"],
+    text: string,
+  ): void {
+    if (this.turn && this.replayWindow === null && updateKind === "agent_message_chunk") {
+      this.turn.lastAssistantMessage = text;
+    }
+  }
+
   private applyChunkUpdate(
     update: Extract<
       AcpSessionUpdate,
@@ -2371,6 +2397,7 @@ export class Session {
     const itemId = this.resolveChunkId(update.sessionUpdate, update.messageId);
     const nextText = `${this.chunkTexts.get(itemId) ?? ""}${update.content.text}`;
     this.chunkTexts.set(itemId, nextText);
+    this.recordLastAssistantMessage(update.sessionUpdate, nextText);
     this.options.emit({
       type: "timeline.item",
       sessionId: this.id,

@@ -18,6 +18,7 @@ export interface AgentLiveActivityUsage {
 }
 
 export interface AgentLiveActivityNativePayload {
+  createIfNeeded?: boolean;
   id: string;
   phase: "attention" | "error" | "completed" | "working" | "monitoring" | "unverifiable";
   title: string;

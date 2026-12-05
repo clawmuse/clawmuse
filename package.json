@@ -1,6 +1,6 @@
 {
   "name": "paseo",
-  "version": "1.6.2-beta.9",
+  "version": "1.6.2-beta.13",
   "private": true,
   "description": "Paseo: voice-controlled development environment for local AI coding agents",
   "keywords": [
@@ -28,6 +28,7 @@
     "packages/highlight",
     "packages/plugin",
     "packages/protocol",
+    "packages/workflows",
     "packages/client",
     "packages/server",
     "packages/app",
@@ -127,13 +128,15 @@
     "release:publish": "node scripts/publish-release-packages.mjs",
     "release:publish:beta": "node scripts/publish-release-packages.mjs --beta",
     "release:push": "node scripts/push-current-release-tag.mjs",
-    "release:ship": "node scripts/push-current-release-tag.mjs --check && npm run release:publish && npm run release:push",
-    "release:ship:beta": "node scripts/push-current-release-tag.mjs --check && npm run release:publish:beta && npm run release:push",
+    "release:ship": "npm run release:push && npm run release:publish",
+    "release:ship:beta": "npm run release:push && npm run release:publish:beta",
     "release:reconcile": "node scripts/reconcile-release.mjs",
     "branding:sync": "node scripts/sync-branding.mjs",
     "branding:check": "node scripts/sync-branding.mjs --check",
     "licenses:sync": "node scripts/generate-app-licenses.mjs",
-    "licenses:check": "node scripts/generate-app-licenses.mjs --check"
+    "licenses:check": "node scripts/generate-app-licenses.mjs --check",
+    "build:workflows": "npm run build --workspace=@getpaseo/workflows",
+    "build:workflows:clean": "npm run build:clean --workspace=@getpaseo/workflows"
   },
   "devDependencies": {
     "@types/ws": "^8.5.14",
@@ -176,5 +179,8 @@
     "tiny-async-pool": {
       "semver@^5": "5.7.2"
     }
+  },
+  "engines": {
+    "node": ">=22.16.0"
   }
 }

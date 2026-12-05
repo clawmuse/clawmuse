@@ -173,8 +173,9 @@ export async function expectHostConnectingOrOffline(
   page: Page,
   options?: { timeout?: number },
 ): Promise<void> {
+  // A host that is still connecting shows the workspace loading state; one that failed says so.
   await expect(
-    page.getByText(/^Connecting$|localhost is offline|Cannot reach localhost/i),
+    page.getByTestId("workspace-loading").or(page.getByTestId("workspace-unreachable")),
   ).toBeVisible({ timeout: options?.timeout ?? 30_000 });
 }
 

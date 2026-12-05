@@ -26,7 +26,7 @@ import {
   useSchedules,
   type AggregateLoadState,
   type AggregatedSchedule,
-  type ScheduleHostError,
+  type ScheduleHostWarning,
 } from "@/hooks/use-schedules";
 import {
   getHostRuntimeStore,
@@ -65,7 +65,7 @@ export function SchedulesScreen(): ReactElement {
 
 function SchedulesScreenContent(): ReactElement {
   const { t } = useTranslation();
-  const { loadState, hostErrors, isError, refetch } = useSchedules();
+  const { loadState, hostWarnings, isError, refetch } = useSchedules();
   const schedules = loadState.status === "loaded" ? loadState.data : EMPTY_SCHEDULES;
   const { agents } = useAggregatedAgents({ includeArchived: true });
   const { projects } = useProjects();
@@ -192,7 +192,7 @@ function SchedulesScreenContent(): ReactElement {
       <SchedulesScreenBody
         rows={visibleRows}
         loadState={loadState}
-        hostErrors={hostErrors}
+        hostWarnings={hostWarnings}
         showLoadError={showLoadError}
         isOffline={isNetworkOffline}
         allHostsOffline={allHostsOffline}
@@ -220,7 +220,7 @@ function SchedulesScreenContent(): ReactElement {
 function SchedulesScreenBody({
   rows,
   loadState,
-  hostErrors,
+  hostWarnings,
   showLoadError,
   isOffline,
   allHostsOffline,
@@ -236,7 +236,7 @@ function SchedulesScreenBody({
 }: {
   rows: ScheduleRowView[];
   loadState: AggregateLoadState<AggregatedSchedule>;
-  hostErrors: ScheduleHostError[];
+  hostWarnings: ScheduleHostWarning[];
   showLoadError: boolean;
   isOffline: boolean;
   allHostsOffline: boolean;
@@ -318,7 +318,7 @@ function SchedulesScreenBody({
   if (bodyState.kind === "empty") {
     return (
       <View style={styles.centered}>
-        {hostErrors.length > 0 ? <ScheduleHostErrorsBanner errors={hostErrors} /> : null}
+        {hostWarnings.length > 0 ? <ScheduleHostWarningsBanner warnings={hostWarnings} /> : null}
         <SchedulesEmptyState onCreate={onCreate} testID="schedules-empty" />
       </View>
     );
@@ -367,7 +367,7 @@ function SchedulesScreenBody({
         keyboardShouldPersistTaps="handled"
         testID="schedules-list"
       >
-        {hostErrors.length > 0 ? <ScheduleHostErrorsBanner errors={hostErrors} /> : null}
+        {hostWarnings.length > 0 ? <ScheduleHostWarningsBanner warnings={hostWarnings} /> : null}
         {schedulesContent}
       </ScrollView>
     </View>
@@ -409,14 +409,23 @@ function SchedulesEndedEmptyState(): ReactElement {
   );
 }
 
-function ScheduleHostErrorsBanner({ errors }: { errors: ScheduleHostError[] }): ReactElement {
+function ScheduleHostWarningsBanner({
+  warnings,
+}: {
+  warnings: ScheduleHostWarning[];
+}): ReactElement {
   const { t } = useTranslation();
   return (
     <View style={styles.errorsBannerWrap}>
       <View style={styles.errorsBanner} testID="schedules-host-errors">
-        {errors.map((error) => (
-          <Text key={error.serverId} style={styles.errorsBannerText}>
-            {t("schedules.hostLoadError", { host: error.serverName })}
+        {warnings.map((warning) => (
+          <Text key={warning.serverId} style={styles.errorsBannerText}>
+            {t(
+              warning.reason === "connecting"
+                ? "schedules.hostConnecting"
+                : "schedules.hostLoadError",
+              { host: warning.serverName },
+            )}
           </Text>
         ))}
       </View>

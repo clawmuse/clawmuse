@@ -25,8 +25,8 @@ actor AgentLiveActivityController {
     let state = ClawMuseAgentActivityAttributes.ContentState(payload: payload)
     let applied = try await apply(
       state,
-      createIfNeeded: true,
-      migrateLayout: true,
+      createIfNeeded: payload.createIfNeeded,
+      migrateLayout: payload.createIfNeeded,
       requireForegroundForCreation: false
     )
     return applied.map(syncResult) ?? ["supported": true, "enabled": true]

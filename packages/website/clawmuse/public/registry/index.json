@@ -43,8 +43,43 @@
       "reviewedAt": "2026-11-03T10:27:00Z",
       "updatedAt": "2026-11-03T10:27:00Z",
       "publishedAt": "2026-11-03T10:27:00Z"
+    },
+    {
+      "id": "clawmuse/host-backup",
+      "name": "Host backup and restore",
+      "description": "Save ClawMuse sessions, host settings, and registered projects to a local snapshot and restore them while the host service is stopped.",
+      "translations": {
+        "zh-CN": {
+          "name": "主机备份与恢复",
+          "description": "把 ClawMuse 会话、主机配置和已登记项目保存到同一份本地快照，支持停机恢复。"
+        }
+      },
+      "license": "Apache-2.0",
+      "requirements": {
+        "paseo": ">=1.6.1-beta.5"
+      },
+      "categories": ["development"],
+      "author": {
+        "github": "endvin",
+        "name": "ClawMuse"
+      },
+      "repository": {
+        "url": "https://github.com/endvin/clawmuse-plugins",
+        "commit": "c3b845b8ed016f38d11f0ccc62dbbff5f1a1cb66"
+      },
+      "artifact": {
+        "kind": "git",
+        "remote": "https://github.com/endvin/clawmuse-plugins.git",
+        "commit": "c3b845b8ed016f38d11f0ccc62dbbff5f1a1cb66",
+        "pluginPath": "host-backup"
+      },
+      "submittedAt": "2026-12-05T06:16:57Z",
+      "reviewedAt": "2026-12-05T06:16:57Z",
+      "updatedAt": "2026-12-05T06:16:57Z",
+      "publishedAt": "2026-12-05T06:16:57Z",
+      "media": []
     }
   ],
   "featured": ["clawmuse/device-preview"],
-  "generatedAt": "2026-11-03T10:27:00Z"
+  "generatedAt": "2026-12-05T06:16:57Z"
 }

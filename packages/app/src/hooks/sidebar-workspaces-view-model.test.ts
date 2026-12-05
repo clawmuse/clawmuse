@@ -508,6 +508,51 @@ describe("shared sidebar workspace model", () => {
     expect(nextEntries.get("srv:two")).not.toBe(previousEntries.get("srv:two"));
   });
 
+  it("keeps the collection when a running agent's update leaves its workspace running", () => {
+    const model = buildSidebarWorkspacePlacementModel({
+      projects: [project({ projectKey: "project", workspaceKeys: ["srv:ws"] })],
+    });
+    const workspaces = new Map([
+      [
+        "ws",
+        workspace({ id: "ws", name: "ws", projectId: "project", projectDisplayName: "project" }),
+      ],
+    ]);
+    const first = agent({ id: "first", workspaceId: "ws", status: "running" });
+    const second = agent({
+      id: "second",
+      workspaceId: "ws",
+      status: "running",
+      updatedAt: new Date(2_000),
+    });
+    const activity = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [first.id, first],
+        [second.id, second],
+      ]),
+    );
+    const previousEntries = buildSidebarWorkspaceEntries({
+      placements: model.workspaces,
+      sessions: [{ serverId: "srv", workspaces, workspaceAgentActivity: activity }],
+    });
+
+    // A usage update moves the first agent's updatedAt past the second's.
+    const nextActivity = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [first.id, { ...first, updatedAt: new Date(3_000) }],
+        [second.id, second],
+      ]),
+      activity,
+    );
+    const nextEntries = buildSidebarWorkspaceEntries({
+      placements: model.workspaces,
+      sessions: [{ serverId: "srv", workspaces, workspaceAgentActivity: nextActivity }],
+      previousEntries,
+    });
+
+    expect(nextEntries).toBe(previousEntries);
+  });
+
   it("keeps a structurally disambiguated project key in status entries", () => {
     const projectKey = "host:srv:project:prj_a";
     const model = buildSidebarWorkspacePlacementModel({
@@ -837,14 +882,29 @@ describe("deriveSidebarHostActivity", () => {
   });
 });
 
+function projectBucketFromSessions(input: {
+  workspaces: SidebarWorkspacePlacement[];
+  sessions: Record<string, ProjectStatusSession>;
+}) {
+  const entries = buildSidebarWorkspaceEntries({
+    placements: input.workspaces,
+    sessions: Object.entries(input.sessions).map(([serverId, session]) => ({
+      serverId,
+      workspaces: session.workspaces,
+      workspaceAgentActivity: session.workspaceAgentActivity,
+    })),
+  });
+  return deriveProjectStatusBucket(input.workspaces, entries);
+}
+
 describe("deriveProjectStatusBucket", () => {
   it("is done when the project has no workspaces", () => {
-    expect(deriveProjectStatusBucket({ workspaces: [], sessions: {} })).toBe("done");
+    expect(projectBucketFromSessions({ workspaces: [], sessions: {} })).toBe("done");
   });
 
   it("is done when every workspace is done", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [
           workspacePlacement({ workspaceId: "ws-1" }),
           workspacePlacement({ workspaceId: "ws-2" }),
@@ -860,7 +920,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("surfaces the most urgent workspace status in the project", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [
           workspacePlacement({ workspaceId: "ws-1" }),
           workspacePlacement({ workspaceId: "ws-2" }),
@@ -881,7 +941,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("keeps a working project on running when a finished workspace also awaits review", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [
           workspacePlacement({ workspaceId: "ws-1" }),
           workspacePlacement({ workspaceId: "ws-2" }),
@@ -900,7 +960,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("surfaces needs_input over a concurrently running workspace", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [
           workspacePlacement({ workspaceId: "ws-1" }),
           workspacePlacement({ workspaceId: "ws-2" }),
@@ -919,7 +979,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("surfaces failed over a concurrently running workspace", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [
           workspacePlacement({ workspaceId: "ws-1" }),
           workspacePlacement({ workspaceId: "ws-2" }),
@@ -935,7 +995,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("keeps a project on attention when only one workspace awaits review", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [
           workspacePlacement({ workspaceId: "ws-1" }),
           workspacePlacement({ workspaceId: "ws-2" }),
@@ -951,7 +1011,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("aggregates across the hosts a project spans", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [
           workspacePlacement({ serverId: "srv", workspaceId: "ws-1" }),
           workspacePlacement({ serverId: "other", workspaceId: "ws-9" }),
@@ -966,7 +1026,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("skips workspaces whose session has not hydrated yet", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [
           workspacePlacement({ workspaceId: "ws-1" }),
           workspacePlacement({ serverId: "offline", workspaceId: "ws-2" }),
@@ -980,7 +1040,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("lifts a done workspace when one of its root agents is still working", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [workspacePlacement({ workspaceId: "ws-1" })],
         sessions: {
           srv: sessionWith({
@@ -994,7 +1054,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("ignores archived agents and subagents", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [workspacePlacement({ workspaceId: "ws-1" })],
         sessions: {
           srv: sessionWith({
@@ -1021,7 +1081,7 @@ describe("deriveProjectStatusBucket", () => {
 
   it("ignores agents belonging to workspaces outside the project", () => {
     expect(
-      deriveProjectStatusBucket({
+      projectBucketFromSessions({
         workspaces: [workspacePlacement({ workspaceId: "ws-1" })],
         sessions: {
           srv: sessionWith({

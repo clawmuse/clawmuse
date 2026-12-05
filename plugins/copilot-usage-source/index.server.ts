@@ -1,6 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { inputSchema } from "./shared/input.js";
-import { fetchUsage, discover } from "./server/usage.js";
+import { fetchUsage, discover, discoverSession } from "./server/usage.js";
 
 export default function contribute(server: PluginServerContext) {
   server.registerUsageSource({
@@ -10,7 +10,7 @@ export default function contribute(server: PluginServerContext) {
     providers: ["copilot"],
     input: inputSchema,
     discover: (scope) =>
-      scope.kind === "global" ? discover(scope.monitoring) : Promise.resolve([]),
+      scope.kind === "global" ? discover(scope.monitoring) : discoverSession(scope),
     fetch: fetchUsage,
   });
   return () => {};

@@ -222,6 +222,7 @@ export const acpSessionListResultSchema = z.object({
       }),
     )
     .default([]),
+  nextCursor: z.string().nullish(),
 });
 
 export const acpSessionResultSchema = z.object({

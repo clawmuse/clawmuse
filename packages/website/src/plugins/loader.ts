@@ -23,6 +23,7 @@ export const getRegistry = createServerFn({ method: "GET" }).handler(async () =>
   return {
     plugins: index.plugins,
     featured: index.featured,
+    reviewPolicyUrl: index.registry.reviewPolicyUrl,
     installs,
     now: new Date().toISOString(),
   };

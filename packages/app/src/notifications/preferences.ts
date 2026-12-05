@@ -133,7 +133,7 @@ export function toStatusPushPreferences(
     completionPushActive,
     needsAction: prefs.needsAction,
     completed: prefs.taskCompleted,
-    runningAlert: prefs.taskRunning,
+    runningAlert: prefs.pushEnabled && prefs.taskRunning,
     goalsReview: prefs.pushEnabled && prefs.goalsReview,
     suppressWhenActive: prefs.suppressWhenActive,
   };

@@ -9,6 +9,7 @@ import {
   useWindowLayout,
   WindowLayoutActions,
 } from "@/window-layout";
+import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
 
 export { MobileWorkspaceTabSwitcher } from "./tab-switcher";
 
@@ -60,7 +61,10 @@ export function CompactWorkspaceHeader({
     explorer: explorerAction,
   };
   const actionIds = resolveWorkspaceBarActions(headerVariant);
-  const actions = actionIds.map((symbol) => <Fragment key={symbol}>{symbols[symbol]}</Fragment>);
+  const actions = [
+    <HostRefusalHeaderButton key="refusal" serverId={serverId} />,
+    ...actionIds.map((symbol) => <Fragment key={symbol}>{symbols[symbol]}</Fragment>),
+  ];
   const headerActions =
     isCompact && headerVariant === "compact"
       ? actionIds

@@ -546,7 +546,7 @@ function ClawMuseStatusSynchronizer({
       ) {
         await client.unregisterAlertPushEndpoint("push_to_start").catch(() => 0);
         if (!preferences.liveActivityEnabled) {
-          await resetAgentLiveActivityRemoteStatusSession(usesLocalActivity).catch(() => undefined);
+          await resetAgentLiveActivityRemoteStatusSession(false).catch(() => undefined);
           await client.resetLiveActivity().catch(() => 0);
         }
         pushSyncState.markPushToStartUnregistered(installationId);

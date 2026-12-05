@@ -2,38 +2,12 @@
  * @vitest-environment jsdom
  */
 import React from "react";
-import { render } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SheetHeaderView } from "@/components/adaptive-modal-sheet";
 import { i18n } from "@/i18n/i18next";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
-
-const sheetScrollViewSpy = vi.hoisted(() => vi.fn());
-const sheetFlatListSpy = vi.hoisted(() => vi.fn());
-
-vi.mock("@/components/ui/scroll-view", async () => {
-  const ReactModule = await import("react");
-  const { ScrollView, FlatList } = await import("react-native");
-  return {
-    ScrollView: ReactModule.forwardRef((props: React.ComponentProps<typeof ScrollView>, ref) => {
-      sheetScrollViewSpy(props);
-      return ReactModule.createElement(ScrollView, {
-        ...props,
-        ref: ref as never,
-      });
-    }),
-    FlatList: ReactModule.forwardRef(
-      (props: React.ComponentProps<typeof FlatList<unknown>>, ref) => {
-        sheetFlatListSpy(props);
-        return ReactModule.createElement(FlatList<unknown>, {
-          ...props,
-          ref: ref as never,
-        });
-      },
-    ),
-  };
-});
 
 vi.mock("@/constants/platform", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/constants/platform")>();
@@ -91,13 +65,7 @@ const PROVIDERS: ProviderSelectorProvider[] = [
 
 function noop() {}
 
-function Harness({
-  selectedProvider = "",
-  scrolling = "sheet",
-}: {
-  selectedProvider?: string;
-  scrolling?: "sheet" | "independent";
-}) {
+function Harness({ selectedProvider = "" }: { selectedProvider?: string }) {
   const state = useModelBrowser({
     providers: PROVIDERS,
     selectedProvider,
@@ -111,15 +79,18 @@ function Harness({
   return (
     <>
       <SheetHeaderView header={state.header} onClose={noop} testID="model-browser-header" />
-      <ModelBrowser state={state} onSelect={noop} scrolling={scrolling} />
+      <ModelBrowser state={state} onSelect={noop} />
     </>
   );
 }
 
 beforeEach(() => {
   vi.stubGlobal("React", React);
-  sheetScrollViewSpy.mockClear();
-  sheetFlatListSpy.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe("ModelBrowser sheet", () => {
@@ -135,21 +106,19 @@ describe("ModelBrowser sheet", () => {
     expect(view.getByTestId("model-provider-antigravity").textContent).toContain("错误");
   });
 
-  it("renders providers and model rows through the sheet-aware scroll views", () => {
-    render(<Harness selectedProvider="claude" scrolling="sheet" />);
+  it("renders the provider list and the selected provider's model list", () => {
+    const view = render(<Harness />);
+    expect(view.getByTestId("compact-provider-list")).toBeDefined();
 
-    expect(
-      sheetScrollViewSpy.mock.calls.some(([props]) => props.testID === "compact-provider-list"),
-    ).toBe(true);
-    expect(sheetFlatListSpy).toHaveBeenCalled();
+    view.rerender(<Harness selectedProvider="claude" />);
+    expect(view.getByTestId("compact-model-list")).toBeDefined();
   });
 
-  it("wraps loading and error provider states in the sheet-aware vertical ScrollView", () => {
-    render(<Harness selectedProvider="codex" scrolling="sheet" />);
-    expect(sheetScrollViewSpy.mock.calls.some(([props]) => !props.horizontal)).toBe(true);
+  it("shows loading and error details for the selected provider", () => {
+    const view = render(<Harness selectedProvider="codex" />);
+    expect(view.getByText(i18n.t("modelSelector.loadingShort"))).toBeDefined();
 
-    sheetScrollViewSpy.mockClear();
-    render(<Harness selectedProvider="antigravity" scrolling="sheet" />);
-    expect(sheetScrollViewSpy.mock.calls.some(([props]) => !props.horizontal)).toBe(true);
+    view.rerender(<Harness selectedProvider="antigravity" />);
+    expect(view.getByText("Catalog failed")).toBeDefined();
   });
 });

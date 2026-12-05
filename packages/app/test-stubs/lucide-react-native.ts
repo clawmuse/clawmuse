@@ -27,12 +27,14 @@ export function LucideProvider({ children }: { children?: ReactNode }) {
 
 export const Activity = StubIcon;
 export const AlertTriangle = StubIcon;
+export const AppWindow = StubIcon;
 export const Archive = StubIcon;
 export const ArrowDown = StubIcon;
 export const ArrowDownUp = StubIcon;
 export const ArrowLeft = StubIcon;
 export const ArrowLeftToLine = StubIcon;
 export const ArrowRight = StubIcon;
+export const ArrowRightLeft = StubIcon;
 export const ArrowUp = StubIcon;
 export const ArrowUpToLine = StubIcon;
 export const ArrowUpRight = StubIcon;
@@ -207,3 +209,10 @@ export const Laptop = StubIcon;
 export const Network = StubIcon;
 export const PcCase = StubIcon;
 export const Waypoints = StubIcon;
+export const ArchiveRestore = StubIcon;
+export const FolderGit2 = StubIcon;
+export const HardDrive = StubIcon;
+export const Pause = StubIcon;
+export const Radio = StubIcon;
+export const RotateCcw = StubIcon;
+export const UserRound = StubIcon;

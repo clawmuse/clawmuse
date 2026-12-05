@@ -1,10 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
-import { DaemonAuthenticationError } from "@getpaseo/client/internal/daemon-client";
+import {
+  DaemonAuthenticationError,
+  DaemonHelloRejectedError,
+} from "@getpaseo/client/internal/daemon-client";
 import { createHostTransportFactory } from "@getpaseo/client/node";
 import { WebSocketServer } from "ws";
 import { once } from "node:events";
-import type { DaemonConnectionDependencies, DaemonProbeClient } from "./test-daemon-connection";
+import {
+  buildClientConfig,
+  connectAndProbe,
+  connectToDaemon,
+  getConnectionAuthFailureReason,
+  getConnectionHelloRejection,
+  type DaemonConnectionDependencies,
+  type DaemonProbeClient,
+} from "./test-daemon-connection";
 import { createHostLogger } from "@/runtime/host-logger";
 
 class FakeDaemonClient implements DaemonProbeClient {
@@ -133,7 +144,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   it.each(["recover", "reject", "timeout"] as const)(
     "bounds relay pairing recovery and preserves invitation credentials (%s)",
     async (outcome) => {
-      const { buildClientConfig, connectAndProbe } = await import("./test-daemon-connection");
       const { server, hellos, getAttempts, url } = await startPairingProbeServer(outcome);
       const config = await buildClientConfig(
         {
@@ -160,7 +170,9 @@ describe("test-daemon-connection connectToDaemon", () => {
           outcome === "timeout" ? 600 : 3_000,
         );
         if (outcome === "reject") {
-          await expect(connecting).rejects.toMatchObject({ authFailureReason: "pairing_rejected" });
+          await expect(connecting).rejects.toMatchObject({
+            helloRejection: { reason: "pairing_rejected", accepts: [] },
+          });
           expect(getAttempts()).toBe(1);
           return;
         }
@@ -186,7 +198,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   it.each([undefined, "srv_probe_test"])(
     "logs learned host identity on an adopted probe initially given %s",
     async (serverId) => {
-      const { connectToDaemon } = await import("./test-daemon-connection");
       const result = await connectToDaemon(
         { id: "direct:test", type: "directTcp", endpoint: "localhost:6767" },
         { serverId },
@@ -220,7 +231,6 @@ describe("test-daemon-connection connectToDaemon", () => {
       daemonPublicKeyB64: "pubkey",
     },
   ])("adoptable $type probe clients use the app WebSocket factory", async (connection) => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const { createAppWebSocketFactory } = await import("@/runtime/websocket-factory");
     const result = await connectToDaemon(connection, { serverId: "srv_probe_test" }, probe.deps);
     try {
@@ -230,7 +240,6 @@ describe("test-daemon-connection connectToDaemon", () => {
     }
   });
   it("reuses the app clientId for direct connections", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const first = await connectToDaemon(
       {
         id: "direct:lan:6767",
@@ -260,7 +269,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   });
 
   it("keeps direct TCP probes on the renderer WebSocket", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const deps = {
       ...probe.deps,
       createWebSocketTransportFactory: () => {
@@ -283,7 +291,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   });
 
   it("keeps the bundle cache factory on a probe client that the host runtime can adopt", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const createPluginClientBundleStore = () => ({
       async load() {
         return [];
@@ -300,7 +307,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   });
 
   it("encodes the local socket target into the client config", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const result = await connectToDaemon(
       {
         id: "socket:/tmp/paseo.sock",
@@ -316,7 +322,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   });
 
   it("uses the desktop transport for Remote SSH connections", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const transportFactory = vi.fn();
     const result = await connectToDaemon(
       {
@@ -341,7 +346,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   });
 
   it("passes the host password into the client config", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const result = await connectToDaemon(
       {
         id: "direct:lan:6767",
@@ -357,7 +361,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   });
 
   it("passes performance tracing into the connected client", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const trace = {
       isEnabled: () => true,
       beginSection: vi.fn(),
@@ -378,7 +381,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   });
 
   it("uses relay TLS from the stored connection", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     const tlsResult = await connectToDaemon(
       {
         id: "relay:wss:[::1]:443",
@@ -410,7 +412,6 @@ describe("test-daemon-connection connectToDaemon", () => {
   });
 
   it("surfaces auth rejection as an incorrect password", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     probe.failNextConnection(
       new DaemonAuthenticationError("incorrect_password"),
       "Transport closed (code 4001)",
@@ -429,11 +430,39 @@ describe("test-daemon-connection connectToDaemon", () => {
     ).rejects.toMatchObject({
       message: "Incorrect password",
       authFailureReason: "incorrect_password",
+      helloRejection: { reason: "incorrect_password", accepts: ["password"] },
+    });
+  });
+
+  it("propagates non-password hello.rejected refusals via getConnectionHelloRejection", async () => {
+    probe.failNextConnection(
+      new DaemonHelloRejectedError({
+        reason: "pairing_required",
+        accepts: ["invite"],
+        message: "Pair again",
+      }),
+      "Connection refused (pairing_required)",
+    );
+
+    const error = await connectToDaemon(
+      {
+        id: "direct:lan:6767",
+        type: "directTcp",
+        endpoint: "lan:6767",
+      },
+      {},
+      probe.deps,
+    ).catch((caught: unknown) => caught);
+
+    expect(getConnectionAuthFailureReason(error)).toBeNull();
+    expect(getConnectionHelloRejection(error)).toEqual({
+      reason: "pairing_required",
+      accepts: ["invite"],
+      message: "Pair again",
     });
   });
 
   it("keeps generic transport failures generic when a password was supplied", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
     probe.failNextConnection(new Error("Transport error"), "Transport error");
 
     await expect(

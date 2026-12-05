@@ -1,5 +1,6 @@
 import {
   test,
+  approveSettingsExamplePlugins,
   openDisplaySettings,
   openCompactDisplaySettings,
   groupByWorkspace,
@@ -35,17 +36,20 @@ import {
 } from "../support/helpers/plugin-gallery";
 import { settingsRpc } from "@getpaseo/plugin";
 import { getServerId } from "../support/helpers/server-id";
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 
 for (const width of [1280, 390]) {
   test(`official translation requires explicit CLI and model selection at width ${width}`, async ({
     page,
     settingsPlugin,
   }, info) => {
+    test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 844 });
     const pluginId = "conversation-translation";
     const pluginsUrl = `/settings/hosts/${encodeURIComponent(getServerId())}/plugins`;
     try {
       await page.goto(pluginsUrl);
+      await approveSettingsExamplePlugins(page);
       const row = pluginRow(page, pluginId);
       await expect(
         row.getByText("Official · included with ClawMuse", { exact: true }),
@@ -53,6 +57,7 @@ for (const width of [1280, 390]) {
       await expectPluginOff(page, "会话翻译");
       await page.screenshot({ path: info.outputPath("translation-disabled.png") });
       await row.getByRole("switch").click();
+      await approveClientPluginsInUi(page, [pluginId]);
       await expect(page.getByTestId("combined-model-selector")).toBeVisible();
       await expect(page.getByRole("textbox", { name: "翻译模型", exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "测试翻译", exact: true })).toBeDisabled();

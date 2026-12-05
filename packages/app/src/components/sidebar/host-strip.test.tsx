@@ -64,6 +64,8 @@ vi.mock("react-native-gesture-handler", () => ({
 }));
 
 vi.mock("react-native-keyboard-controller", async () => ({
+  KeyboardController: { isVisible: () => false },
+  KeyboardEvents: { addListener: () => ({ remove() {} }) },
   KeyboardAwareScrollView: (await import("react-native")).ScrollView,
 }));
 
@@ -184,6 +186,28 @@ describe("SidebarHostStrip", () => {
     setHostProfiles([]);
     await testI18n.changeLanguage("en");
     vi.unstubAllGlobals();
+  });
+
+  it("skips workspace activity scans during unrelated session updates", () => {
+    const session = useSessionStore.getState().sessions.local!;
+    const scan = vi.spyOn(session.workspaces, "values");
+    try {
+      act(() => {
+        for (let i = 0; i < 100; i++) {
+          useSessionStore.getState().setFocusedAgentId("local", String(i));
+        }
+      });
+      expect(scan).not.toHaveBeenCalled();
+      const waiting = makeWorkspace({ id: "l-1", projectId: "p-1", status: "needs_input" });
+      act(() =>
+        useSessionStore.getState().setWorkspaces("local", new Map([[waiting.id, waiting]])),
+      );
+      expect(
+        container?.querySelector('[data-testid="sidebar-host-strip-needs-input-local"]'),
+      ).not.toBeNull();
+    } finally {
+      scan.mockRestore();
+    }
   });
 
   it("renders icon corner activity dots without inline count text and keeps accessible activity labels", () => {

@@ -40,7 +40,7 @@ export const notificationSettings = {
       "Show running, pending, and completed task counts on Lock Screen and Dynamic Island",
     liveActivityPushToStart: "Start Live Activity in background",
     liveActivityPushToStartHint:
-      "Silently start the Lock Screen capsule when remote tasks begin while the app is closed",
+      "Tasks can start the capsule in the background when task start notifications are enabled.",
     muteAgent: "Mute notifications",
     unmuteAgent: "Unmute notifications",
     mutedBadge: "Muted",
@@ -85,7 +85,7 @@ export const notificationSettings = {
     liveActivityEnabled: "启用实时状态胶囊",
     liveActivityEnabledHint: "在锁屏与灵动岛展示运行中、待操作与已完成任务计数",
     liveActivityPushToStart: "允许后台自动拉起胶囊",
-    liveActivityPushToStartHint: "应用未打开且远程任务启动时，静默拉起锁屏胶囊而不额外响铃",
+    liveActivityPushToStartHint: "开启「任务开始运行提醒」后，任务开始时可在后台拉起胶囊。",
     muteAgent: "消息免打扰",
     unmuteAgent: "取消免打扰",
     mutedBadge: "免打扰",
@@ -131,7 +131,7 @@ export const notificationSettings = {
       "ロック画面と Dynamic Island に実行中・要対応・完了タスク数を表示します",
     liveActivityPushToStart: "バックグラウンドで自動開始",
     liveActivityPushToStartHint:
-      "アプリ終了中にリモートタスクが始まった際、無音でカプセルを開始します",
+      "「タスク開始・実行中」の通知が有効な場合、タスク開始時にバックグラウンドでカプセルを開始します。",
     muteAgent: "通知をミュート",
     unmuteAgent: "ミュートを解除",
     mutedBadge: "ミュート中",
@@ -178,7 +178,7 @@ export const notificationSettings = {
     liveActivityEnabledHint: "잠금 화면과 Dynamic Island에 실행 중·대기·완료 작업 수를 표시합니다",
     liveActivityPushToStart: "백그라운드에서 캡슐 자동 시작",
     liveActivityPushToStartHint:
-      "앱이 닫혀 있을 때 원격 작업이 시작되면 소리 없이 캡슐을 시작합니다",
+      "작업 시작 알림이 켜져 있으면 작업이 시작될 때 백그라운드에서 캡슐을 표시합니다.",
     muteAgent: "알림 끄기",
     unmuteAgent: "알림 켜기",
     mutedBadge: "알림 꺼짐",
@@ -230,7 +230,7 @@ export const notificationSettings = {
       "Afficher le nombre de tâches en cours, en attente et terminées sur l’écran verrouillé",
     liveActivityPushToStart: "Démarrer la capsule en arrière-plan",
     liveActivityPushToStartHint:
-      "Lancer silencieusement la capsule lorsque des tâches distantes démarrent hors de l’application",
+      "Une tâche peut lancer la capsule en arrière-plan si les notifications de démarrage des tâches sont activées.",
     muteAgent: "Couper les notifications",
     unmuteAgent: "Réactiver les notifications",
     mutedBadge: "Muet",
@@ -282,7 +282,7 @@ export const notificationSettings = {
       "Muestra tareas en curso, pendientes y completadas en la pantalla bloqueada y Dynamic Island",
     liveActivityPushToStart: "Iniciar cápsula en segundo plano",
     liveActivityPushToStartHint:
-      "Inicia en silencio la cápsula cuando comiencen tareas remotas con la app cerrada",
+      "Una tarea puede iniciar la cápsula en segundo plano si están activados los avisos de inicio de tareas.",
     muteAgent: "Silenciar notificaciones",
     unmuteAgent: "Activar notificaciones",
     mutedBadge: "Silenciado",
@@ -334,7 +334,7 @@ export const notificationSettings = {
       "Mostra a contagem de tarefas em execução, pendentes e concluídas na tela bloqueada",
     liveActivityPushToStart: "Iniciar cápsula em segundo plano",
     liveActivityPushToStartHint:
-      "Inicia silenciosamente a cápsula quando tarefas remotas começam com o app fechado",
+      "Uma tarefa pode iniciar a cápsula em segundo plano quando os avisos de início de tarefas estão ativados.",
     muteAgent: "Silenciar notificações",
     unmuteAgent: "Reativar notificações",
     mutedBadge: "Silenciado",
@@ -385,7 +385,7 @@ export const notificationSettings = {
       "Показывать число выполняемых, ожидающих и завершённых задач на экране блокировки",
     liveActivityPushToStart: "Запускать капсулу в фоне",
     liveActivityPushToStartHint:
-      "Тихо запускать капсулу при старте удалённых задач, когда приложение закрыто",
+      "При запуске задачи капсула может открыться в фоне, если включены уведомления о начале задач.",
     muteAgent: "Отключить уведомления",
     unmuteAgent: "Включить уведомления",
     mutedBadge: "Без звука",
@@ -431,7 +431,8 @@ export const notificationSettings = {
     liveActivityEnabledHint:
       "عرض عدد المهام الجارية والمعلقة والمكتملة على شاشة القفل و Dynamic Island",
     liveActivityPushToStart: "بدء الكبسولة في الخلفية",
-    liveActivityPushToStartHint: "بدء كبسولة شاشة القفل بصمت عند انطلاق مهام عن بُعد والتطبيق مغلق",
+    liveActivityPushToStartHint:
+      "يمكن أن تبدأ الكبسولة في الخلفية عند بدء مهمة إذا كانت تنبيهات بدء المهام مفعّلة.",
     muteAgent: "كتم الإشعارات",
     unmuteAgent: "إلغاء كتم الإشعارات",
     mutedBadge: "مكتوم",
