@@ -306,6 +306,47 @@ export function resolveUsageSnapshot(entry: UsageReportEntry): UsageSnapshot | n
   return { report: retained.report, successfulAt: retained.fetchedAt, retained: true };
 }
 
+/** Weekly resets take precedence, with the account-wide window ahead of scoped weekly windows. */
+function usageResetOrder(entry: UsageReportEntry, now: number): [group: number, resetsAt: number] {
+  const windows = resolveUsageSnapshot(entry)?.report.windows ?? [];
+  let accountWeek = Infinity;
+  let scopedWeek = Infinity;
+  let other = Infinity;
+  for (const window of windows) {
+    const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    if (!Number.isFinite(resetsAt) || resetsAt <= now) continue;
+    if (window.id === "weekly" || window.id === "seven_day") {
+      accountWeek = Math.min(accountWeek, resetsAt);
+    } else if (
+      window.durationSeconds === 7 * 86_400 ||
+      /(^|[:_-])weekly($|[:_-])/.test(window.id) ||
+      /^(weekly|7-day limit|1-week limit)$/i.test(window.label)
+    ) {
+      scopedWeek = Math.min(scopedWeek, resetsAt);
+    } else {
+      other = Math.min(other, resetsAt);
+    }
+  }
+  if (accountWeek !== Infinity) return [0, accountWeek];
+  if (scopedWeek !== Infinity) return [0, scopedWeek];
+  if (other !== Infinity) return [1, other];
+  return [2, 0];
+}
+
+/** Equal reset times keep their relative positions from the regular card order. */
+export function sortUsageReportsByReset<T extends { entry: UsageReportEntry }>(
+  reports: readonly T[],
+  now: number,
+): T[] {
+  return reports
+    .map((report) => {
+      const [group, resetsAt] = usageResetOrder(report.entry, now);
+      return { report, group, resetsAt };
+    })
+    .sort((a, b) => a.group - b.group || a.resetsAt - b.resetsAt)
+    .map(({ report }) => report);
+}
+
 /** Current outcome owns messages; only a successful poll owns values and freshness. */
 export function resolveUsageReport(entry: UsageReportEntry, t: TFunction, now = Date.now()) {
   const notFetched = entry.report.status === "not_fetched";

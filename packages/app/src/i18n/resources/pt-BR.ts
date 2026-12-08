@@ -2870,6 +2870,7 @@ export const ptBR: TranslationResources = {
       usage: "Consumo",
     },
     refresh: "Atualizar",
+    sortByReset: "Ordenar por data de redefinição",
     reorderCard: "Reordenar {{source}}",
     sources: "Fontes",
     sourcesCount: "{{shown}} de {{total}}",

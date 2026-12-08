@@ -1,6 +1,6 @@
 {
   "name": "@getpaseo/client",
-  "version": "1.6.2-beta.13",
+  "version": "1.6.2-beta.14",
   "description": "Paseo client SDK package",
   "license": "Apache-2.0",
   "files": [
@@ -57,8 +57,8 @@
     "measure:diff-materialization": "tsx scripts/measure-diff-materialization.ts"
   },
   "dependencies": {
-    "@getpaseo/protocol": "1.6.2-beta.13",
-    "@getpaseo/relay": "1.6.2-beta.13",
+    "@getpaseo/protocol": "1.6.2-beta.14",
+    "@getpaseo/relay": "1.6.2-beta.14",
     "ws": "^8.20.0",
     "zod": "^4.4.3"
   },

@@ -334,10 +334,14 @@ export async function closeUsage(page: Page): Promise<void> {
 export async function closeUsageFromBackdrop(page: Page): Promise<void> {
   const sheet = usageModal(page);
   await waitForSettledPosition(sheet);
-  const bounds = await visible(page, "usage-modal").boundingBox();
-  if (!bounds) throw new Error("Usage must be open before closing it.");
-  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y / 2);
-  await expect(sheet).toHaveCount(0);
+  const backdrop = page.getByRole("button", { name: "Bottom sheet backdrop", exact: true }).first();
+  await expect(async () => {
+    if (!(await sheet.isVisible())) return;
+    const bounds = await backdrop.boundingBox();
+    if (!bounds) throw new Error("Usage backdrop must be visible before closing the sheet.");
+    await backdrop.click({ position: { x: bounds.width / 2, y: 24 }, timeout: 1500 });
+    await expect(sheet).toHaveCount(0, { timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 function summaryInSidebarSwitch(page: Page): Locator {

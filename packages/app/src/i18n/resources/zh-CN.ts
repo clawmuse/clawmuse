@@ -3202,6 +3202,7 @@ export const zhCN: TranslationResources = {
       usage: "使用情况",
     },
     refresh: "刷新",
+    sortByReset: "按到期时间排序",
     reorderCard: "重新排序 {{source}}",
     sources: "来源",
     sourcesCount: "{{shown}} / {{total}}",

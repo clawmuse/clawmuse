@@ -14,6 +14,7 @@ import {
   resolveUsageModalHostId,
   resolveUsageView,
   settleReports,
+  sortUsageReportsByReset,
   upsertReport,
   usageWindowRowLabel,
   type UsageHost,
@@ -45,6 +46,63 @@ function entry(input: {
 function ready(data: UsageReportEntry[]): UsageQueryState {
   return { data, error: null, isFetching: false };
 }
+
+it("sorts quota cards by the next weekly reset before considering shorter windows", () => {
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  const window = (id: string, resetsAt: string, durationSeconds?: number): UsageWindow => ({
+    id,
+    label: id,
+    resetsAt,
+    durationSeconds,
+  });
+  const account = (sourceId: string, ...windows: UsageWindow[]) => ({
+    entry: entry({ sourceId, windows }),
+  });
+  const withPrimaryWeek = account(
+    "primary-week",
+    window("five_hour", "2026-12-01T01:00:00Z"),
+    window("weekly_model_opus", "2026-12-02T00:00:00Z"),
+    window("weekly", "2026-12-05T00:00:00Z"),
+  );
+  const withScopedWeek = account(
+    "scoped-week",
+    window("limit:codex:weekly", "2026-12-03T00:00:00Z"),
+  );
+  const withWeekDuration = account(
+    "week-duration",
+    window("secondary", "2026-12-04T00:00:00Z", 7 * 86_400),
+  );
+  const withWeekLabel = account("week-label", {
+    ...window("coding_limit_7_time_unit_day", "2026-12-03T12:00:00Z"),
+    label: "7-day limit",
+  });
+  const withShortWindow = account(
+    "short",
+    window("weekly", "2026-11-30T00:00:00Z"),
+    window("five_hour", "2026-12-01T04:00:00Z"),
+  );
+  const withSameReset = account("same", window("daily", "2026-12-01T04:00:00Z"));
+  const withoutReset = account("missing", window("weekly", "unavailable"));
+  const input = [
+    withoutReset,
+    withSameReset,
+    withPrimaryWeek,
+    withShortWindow,
+    withWeekDuration,
+    withWeekLabel,
+    withScopedWeek,
+  ];
+
+  expect(sortUsageReportsByReset(input, now)).toEqual([
+    withScopedWeek,
+    withWeekLabel,
+    withWeekDuration,
+    withPrimaryWeek,
+    withSameReset,
+    withShortWindow,
+    withoutReset,
+  ]);
+});
 
 describe("resolveUsageView", () => {
   it("asks for a host update when the host lacks usage sources", () => {

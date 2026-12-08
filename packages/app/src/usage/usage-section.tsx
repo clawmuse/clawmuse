@@ -118,21 +118,23 @@ export function UsageBody({
   display,
   onRefresh,
   onOpenSources,
+  reportsShownElsewhere = false,
 }: {
   serverId: string;
   view: UsageView;
   display: UsageDisplay;
   onRefresh: () => void;
   onOpenSources?: () => void;
+  reportsShownElsewhere?: boolean;
 }) {
   const { t } = useTranslation();
   const setting = useUsageSetting(serverId);
   const visibleReports = useMemo(
     () =>
-      view.kind === "ready"
+      view.kind === "ready" && !reportsShownElsewhere
         ? display.arrange(view.reports).filter((entry) => display.isCardOn(entry))
         : [],
-    [display, view],
+    [display, reportsShownElsewhere, view],
   );
   if (view.kind === "off")
     return (
@@ -166,7 +168,9 @@ export function UsageBody({
   }
 
   let content: React.ReactNode;
-  if (view.reports.length === 0) {
+  if (reportsShownElsewhere) {
+    content = null;
+  } else if (view.reports.length === 0) {
     content = <UsageMessage text={t("providerUsage.empty")} />;
   } else if (visibleReports.length === 0) {
     content = (

@@ -2870,6 +2870,7 @@ export const ru: TranslationResources = {
       usage: "Расход",
     },
     refresh: "Обновить",
+    sortByReset: "Сортировать по времени сброса",
     reorderCard: "Переместить {{source}}",
     sources: "Источники",
     sourcesCount: "{{shown}} из {{total}}",

@@ -1,6 +1,6 @@
 {
   "name": "@getpaseo/protocol",
-  "version": "1.6.2-beta.13",
+  "version": "1.6.2-beta.14",
   "description": "Paseo shared protocol schemas and wire types",
   "license": "Apache-2.0",
   "files": [

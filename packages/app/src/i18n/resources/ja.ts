@@ -2856,6 +2856,7 @@ export const ja: TranslationResources = {
       usage: "トークン使用量",
     },
     refresh: "更新",
+    sortByReset: "リセット日時順",
     reorderCard: "{{source}} を並べ替え",
     sources: "ソース",
     sourcesCount: "{{shown}} / {{total}}",

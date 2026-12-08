@@ -1,6 +1,6 @@
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { UsageRefreshButton } from "./refresh-button";
 import { UsageOptions } from "./options";
 import { useUsageDisplay, type UsageDisplay } from "./display";
@@ -15,6 +15,7 @@ import type { UsageView } from "./types";
  */
 export function UsageControls({
   views,
+  children,
   serverId = null,
   display,
   onRefresh,
@@ -24,6 +25,7 @@ export function UsageControls({
   onOptionsOpenChange,
 }: {
   views: readonly UsageView[];
+  children?: ReactNode;
   serverId?: string | null;
   display?: UsageDisplay;
   onRefresh: () => void;
@@ -38,6 +40,7 @@ export function UsageControls({
   if (!hasUsageControls(views, hostSelection)) return null;
   return (
     <View style={styles.controls}>
+      {children}
       {views.some((view) => view.kind !== "off" && view.kind !== "unavailable") ? (
         <UsageRefreshButton busy={busy} onRefresh={onRefresh} />
       ) : null}

@@ -103,14 +103,17 @@ async function qaScreenshot(page: Page, name: string, target: "page" | "summary"
   await page.screenshot({ path: file });
 }
 
-function weeklyReport(sourceId: string, usedPct: number): UsageReportEntry {
+function weeklyReport(sourceId: string, usedPct: number, resetsAt?: string): UsageReportEntry {
   return {
     id: `${sourceId}:a`,
     account: {},
     fetchedAt: twoHoursAgo(),
     sourceId,
     sourceLabel: `${sourceId} plan`,
-    report: { status: "available", windows: [{ id: "weekly", label: "Weekly", usedPct }] },
+    report: {
+      status: "available",
+      windows: [{ id: "weekly", label: "Weekly", usedPct, resetsAt }],
+    },
   };
 }
 
@@ -488,14 +491,21 @@ test.describe("usage modal", () => {
       `srv_usage_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
     );
     try {
+      const now = Date.now();
+      const primaryReport = weeklyReport("alpha", 31, new Date(now + 5 * 86_400_000).toISOString());
+      const secondaryReport = weeklyReport(
+        "beta",
+        12,
+        new Date(now + 2 * 86_400_000).toISOString(),
+      );
       const primaryUsage = await installUsageReportsFixture(page, {
-        lists: [[weeklyReport("alpha", 31)]],
+        lists: [[primaryReport]],
       });
       // The second host's reports wait until the test lets them through, like a slow host.
       const secondaryReports = gate();
       const secondaryUsage = await installUsageReportsFixture(page, {
         port: secondary.port,
-        lists: [{ stream: [secondaryReports.promise, weeklyReport("beta", 12)] }],
+        lists: [{ stream: [secondaryReports.promise, secondaryReport] }],
       });
       await gotoAppShell(page);
       await addConnectedHostAndReload(page, {
@@ -517,6 +527,21 @@ test.describe("usage modal", () => {
       await expect(secondaryGroup.getByText("12% used")).toBeVisible({ timeout: 30_000 });
       await expect(secondaryGroup.getByText("Secondary box", { exact: true })).toBeVisible();
       await qaScreenshot(page, "usage-modal-all-hosts");
+
+      const sortByReset = usageModal(page).getByRole("checkbox", { name: "Sort by reset time" });
+      await expect(sortByReset).not.toBeChecked();
+      await sortByReset.click();
+      await expect(sortByReset).toBeChecked();
+      await expectUsageCardOrder(page, [secondaryReport.id, primaryReport.id]);
+      await expect(page.getByTestId("usage-sorted-list").getByText("Secondary box")).toBeVisible();
+      await pickUsageHost(page, secondary.serverId);
+      await expect(sortByReset).toBeChecked();
+      await expectUsageCardOrder(page, [secondaryReport.id]);
+      await pickUsageHost(page, "__all_hosts__");
+      await sortByReset.click();
+      await expect(sortByReset).not.toBeChecked();
+      await expect(primaryGroup.getByText("31% used")).toBeVisible();
+      await expect(secondaryGroup.getByText("12% used")).toBeVisible();
 
       const primaryBefore = forcedRefreshes(primaryUsage).length;
       const secondaryBefore = forcedRefreshes(secondaryUsage).length;
@@ -632,6 +657,13 @@ test.describe("usage modal", () => {
         page.getByTestId(`usage-host-${secondary.serverId}`).getByText("12% used"),
       ).toBeVisible({ timeout: 30_000 });
       await qaScreenshot(page, "usage-modal-all-hosts-compact");
+
+      const sortByReset = page.getByRole("button", { name: "Sort by reset time", exact: true });
+      await sortByReset.click();
+      await expect(sortByReset).toHaveAttribute("aria-pressed", "true");
+      await expect(usageModal(page).getByTestId("usage-sorted-list")).toBeVisible();
+      await sortByReset.click();
+      await expect(sortByReset).toHaveAttribute("aria-pressed", "false");
 
       // Keying the whole sheet by host remounted it, and the unmounting sheet closed the modal.
       await pickUsageHost(page, secondary.serverId);

@@ -2841,6 +2841,7 @@ export const ko: TranslationResources = {
       usage: "사용량",
     },
     refresh: "새로 고침",
+    sortByReset: "초기화 시간순으로 정렬",
     reorderCard: "{{source}} 순서 변경",
     sources: "소스",
     sourcesCount: "{{shown}} / {{total}}",

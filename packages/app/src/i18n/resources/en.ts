@@ -3264,6 +3264,7 @@ export const en = {
       usage: "Token usage",
     },
     refresh: "Refresh",
+    sortByReset: "Sort by reset time",
     reorderCard: "Reorder {{source}}",
     sources: "Sources",
     sourcesCount: "{{shown}} of {{total}}",

@@ -2889,6 +2889,7 @@ export const fr: TranslationResources = {
       usage: "Consommation",
     },
     refresh: "Actualiser",
+    sortByReset: "Trier par date de réinitialisation",
     reorderCard: "Réorganiser {{source}}",
     sources: "Sources",
     sourcesCount: "{{shown}} sur {{total}}",

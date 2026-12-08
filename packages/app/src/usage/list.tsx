@@ -3,13 +3,60 @@ import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { DraggableList } from "@/components/draggable-list";
 import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
+import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { UsageCard } from "./card";
 import type { UsageDisplay } from "./display";
 import { useUsageInSidebar } from "./in-sidebar";
+import type { UsageHost } from "./model";
 import type { UsageReportEntry } from "./types";
+
+interface HostUsageReport {
+  host: UsageHost;
+  entry: UsageReportEntry;
+}
+
+export function SortedUsageList({
+  reports,
+  display,
+  showHostLabels,
+}: {
+  reports: readonly HostUsageReport[];
+  display: UsageDisplay;
+  showHostLabels: boolean;
+}) {
+  const { inSidebar } = useUsageInSidebar();
+  return (
+    <View style={styles.sortedList} testID="usage-sorted-list">
+      {reports.map(({ host, entry }) => {
+        const card = (
+          <View style={settingsStyles.card}>
+            <UsageCard
+              serverId={host.serverId}
+              entry={entry}
+              display={display}
+              pinnable={inSidebar}
+              refreshable
+            />
+          </View>
+        );
+        return (
+          <View key={JSON.stringify([host.serverId, entry.id])}>
+            {showHostLabels ? (
+              <SettingsSection title={host.label} flush>
+                {card}
+              </SettingsSection>
+            ) : (
+              card
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 function reportKey(entry: UsageReportEntry): string {
   return entry.id;
@@ -118,6 +165,9 @@ function UsageListCard({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  sortedList: {
+    gap: theme.spacing[3],
+  },
   // Each card carries the gap below it, so a native drag moves it with its slot; the list
   // takes the last one back.
   list: {

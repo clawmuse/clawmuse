@@ -1,14 +1,21 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { AdaptiveModalSheet, SheetHeaderSubtitle } from "@/components/adaptive-modal-sheet";
 import { HostStatusIcon } from "@/components/host-status-icon";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker-constants";
+import { ArrowDownUp } from "@/components/icons/app-icons";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { Button } from "@/components/ui/button";
+import {
+  mutedIconColorMapping,
+  useIconButtonChromeGlyphSize,
+} from "@/components/ui/icon-button-chrome";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { hostLabelColorStyle } from "@/hosts/host-badge";
 import type { HostColor } from "@/hosts/appearance";
 import { useHosts } from "@/runtime/host-runtime";
@@ -17,11 +24,13 @@ import { hasUsageControls, UsageControls } from "./controls";
 import { useUsageDisplay, type UsageDisplay } from "./display";
 import { UsageHistoryCard, type HostDailyHistoryEntry } from "./history-card";
 import { formatUsageHostLabel, useUsageHostSelection } from "./hosts";
-import type { UsageHost } from "./model";
+import { SortedUsageList } from "./list";
+import { sortUsageReportsByReset, type UsageHost } from "./model";
 import { UsageMonitoringSettings } from "./monitoring";
 import { useHostsUsage } from "./queries";
 import type { UsageView } from "./types";
 import { UsageBody, UsageMessage } from "./usage-section";
+import { useRelativeTimeTick } from "./use-relative-time-tick";
 
 interface UsageModalProps {
   visible: boolean;
@@ -154,9 +163,12 @@ function HostUsageModal({
 }) {
   const [monitoring, setMonitoring] = useState(false);
   const [activeTab, setActiveTab] = useState<UsageSurfaceTab>("quota");
+  const [sortByReset, setSortByReset] = useState(false);
+  const toggleSortByReset = useCallback(() => setSortByReset((enabled) => !enabled), []);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const openOptions = useCallback(() => setOptionsOpen(true), []);
   const { t } = useTranslation();
+  const compact = useIsCompactFormFactor();
   const hostProfiles = useHosts();
   const hostColors = useMemo(
     () => new Map(hostProfiles.map((profile) => [profile.serverId, profile.appearance.color])),
@@ -192,6 +204,25 @@ function HostUsageModal({
     [t],
   );
   const { display } = useUsageDisplay(reports);
+  const sortAvailable = reports.length > 0 && activeTab === "quota" && !monitoring;
+  const showSortedQuotas = sortByReset && sortAvailable;
+  const now = useRelativeTimeTick({
+    enabled: props.visible && showSortedQuotas,
+  });
+  const sortedReports = showSortedQuotas
+    ? sortUsageReportsByReset(
+        views.flatMap(({ host, view }) =>
+          view.kind === "ready"
+            ? display
+                .arrange(view.reports)
+                .filter(display.isCardOn)
+                .map((entry) => ({ host, entry }))
+            : [],
+        ),
+        now,
+      )
+    : [];
+  const hostsWithSortedReports = new Set(sortedReports.map(({ host }) => host.serverId));
   const hostSelection = useMemo(
     () => ({ hosts, serverId, onSelect: onSelectHost }),
     [hosts, onSelectHost, serverId],
@@ -200,36 +231,58 @@ function HostUsageModal({
   if (serverId === ALL_HOSTS_OPTION_ID)
     settingsServerId = selectedHosts.length === 1 ? selectedHosts[0].serverId : null;
   const viewList = useMemo(() => views.map(({ view }) => view), [views]);
-  const controls = useMemo(
-    () =>
-      hasUsageControls(viewList, hostSelection) ? (
-        <UsageControls
-          key={serverId}
-          serverId={settingsServerId}
-          views={viewList}
-          onRefresh={refresh}
-          hostSelection={hostSelection}
-          onManageMonitoring={manageMonitoring}
-          optionsOpen={optionsOpen}
-          onOptionsOpenChange={setOptionsOpen}
-        />
-      ) : null,
-    [hostSelection, manageMonitoring, optionsOpen, refresh, serverId, settingsServerId, viewList],
-  );
+  const controls = useMemo(() => {
+    if (!hasUsageControls(viewList, hostSelection)) return null;
+    const leading =
+      compact && sortAvailable ? (
+        <UsageResetSortIconButton enabled={sortByReset} onToggle={toggleSortByReset} />
+      ) : null;
+    return (
+      <UsageControls
+        key={serverId}
+        serverId={settingsServerId}
+        views={viewList}
+        onRefresh={refresh}
+        hostSelection={hostSelection}
+        onManageMonitoring={manageMonitoring}
+        optionsOpen={optionsOpen}
+        onOptionsOpenChange={setOptionsOpen}
+      >
+        {leading}
+      </UsageControls>
+    );
+  }, [
+    compact,
+    hostSelection,
+    manageMonitoring,
+    optionsOpen,
+    refresh,
+    serverId,
+    settingsServerId,
+    sortAvailable,
+    sortByReset,
+    toggleSortByReset,
+    viewList,
+  ]);
   const allHostsLabel = t("sidebar.display.hostFilter.all");
   const hostLabel = formatUsageHostLabel(hostSelection, allHostsLabel);
   const showHostLabels = selectedHosts.length > 1;
-  const quotaNodes = views.map(({ host, view }) => (
-    <HostUsageBody
-      key={host.serverId}
-      host={host}
-      view={view}
-      display={display}
-      onRefreshHost={refreshHost}
-      onOpenOptions={openOptions}
-      showHostLabel={showHostLabels}
-    />
-  ));
+  const quotaNodes = views.map(({ host, view }) => {
+    const reportsShownElsewhere = hostsWithSortedReports.has(host.serverId);
+    if (reportsShownElsewhere && view.kind === "ready" && !view.refreshFailed) return null;
+    return (
+      <HostUsageBody
+        key={host.serverId}
+        host={host}
+        view={view}
+        display={display}
+        onRefreshHost={refreshHost}
+        onOpenOptions={openOptions}
+        showHostLabel={showHostLabels}
+        reportsShownElsewhere={reportsShownElsewhere}
+      />
+    );
+  });
 
   let modalBody: ReactNode;
   if (monitoring) {
@@ -239,7 +292,21 @@ function HostUsageModal({
       </SettingsSection>
     ));
   } else if (!showTabs || activeTab === "quota") {
-    modalBody = quotaNodes;
+    modalBody = (
+      <>
+        {sortAvailable && !compact ? (
+          <UsageResetSortButton enabled={sortByReset} onToggle={toggleSortByReset} />
+        ) : null}
+        {sortedReports.length > 0 ? (
+          <SortedUsageList
+            reports={sortedReports}
+            display={display}
+            showHostLabels={showHostLabels}
+          />
+        ) : null}
+        {quotaNodes}
+      </>
+    );
   } else if (hasHistoryData) {
     modalBody = (
       <UsageHistoryCard
@@ -291,6 +358,52 @@ function HostUsageModal({
   );
 }
 
+const CHECKED_ACCESSIBILITY_STATE = { checked: true } as const;
+const UNCHECKED_ACCESSIBILITY_STATE = { checked: false } as const;
+const ThemedArrowDownUp = withUnistyles(ArrowDownUp);
+
+function UsageResetSortIconButton({
+  enabled,
+  onToggle,
+}: {
+  enabled: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  const iconSize = useIconButtonChromeGlyphSize("small", true);
+  return (
+    <ToolbarButton
+      label={t("providerUsage.sortByReset")}
+      compact
+      selected={enabled}
+      aria-pressed={enabled}
+      onPress={onToggle}
+      testID="usage-sort-by-reset"
+    >
+      <ThemedArrowDownUp size={iconSize} uniProps={mutedIconColorMapping} />
+    </ToolbarButton>
+  );
+}
+
+function UsageResetSortButton({ enabled, onToggle }: { enabled: boolean; onToggle: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Button
+      variant={enabled ? "secondary" : "outline"}
+      size="sm"
+      leftIcon={ArrowDownUp}
+      accessibilityRole="checkbox"
+      accessibilityState={enabled ? CHECKED_ACCESSIBILITY_STATE : UNCHECKED_ACCESSIBILITY_STATE}
+      aria-checked={enabled}
+      onPress={onToggle}
+      style={styles.sortButton}
+      testID="usage-sort-by-reset"
+    >
+      {t("providerUsage.sortByReset")}
+    </Button>
+  );
+}
+
 interface HostUsageBodyProps {
   host: UsageHost;
   view: UsageView;
@@ -298,6 +411,7 @@ interface HostUsageBodyProps {
   onRefreshHost: (serverId: string) => void;
   showHostLabel: boolean;
   onOpenOptions: () => void;
+  reportsShownElsewhere: boolean;
 }
 
 function HostUsageBody({
@@ -307,6 +421,7 @@ function HostUsageBody({
   onRefreshHost,
   showHostLabel,
   onOpenOptions,
+  reportsShownElsewhere,
 }: HostUsageBodyProps) {
   const refresh = useCallback(() => onRefreshHost(host.serverId), [host.serverId, onRefreshHost]);
   const body = (
@@ -316,6 +431,7 @@ function HostUsageBody({
       display={display}
       onRefresh={refresh}
       onOpenSources={onOpenOptions}
+      reportsShownElsewhere={reportsShownElsewhere}
     />
   );
   return (
@@ -362,6 +478,9 @@ function UsageModalFrame({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  sortButton: {
+    alignSelf: "flex-end",
+  },
   viewTabs: {
     marginBottom: theme.spacing[3],
   },

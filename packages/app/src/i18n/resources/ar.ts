@@ -2822,6 +2822,7 @@ export const ar: TranslationResources = {
       usage: "الاستهلاك",
     },
     refresh: "تحديث",
+    sortByReset: "الترتيب حسب وقت إعادة التعيين",
     reorderCard: "إعادة ترتيب {{source}}",
     sources: "المصادر",
     sourcesCount: "{{shown}} من {{total}}",

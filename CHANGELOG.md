@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.2-beta.14 - 2026-12-08
+
+### Added
+
+- Sort quota cards across connected hosts by reset time, with the shortest remaining weekly quota window first.
+
 ## 1.6.2-beta.13 - 2026-12-04
 
 - The iOS workspace list stays responsive while hosts update. Project and status rows render near the viewport, and host status no longer rescans unrelated session changes.
