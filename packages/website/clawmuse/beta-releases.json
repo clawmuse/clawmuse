@@ -1,7 +1,7 @@
 {
   "version": "1.6.2-beta.14",
   "checksumsUrl": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.14/SHA256SUMS.txt",
-  "publishedAt": "2026-12-08T08:31:17.901Z",
+  "publishedAt": "2026-12-08T08:50:39.318Z",
   "mirrored": true,
   "files": [
     {
@@ -15,13 +15,23 @@
       "mirrored": true
     },
     {
+      "platform": "macos",
+      "arch": "arm64",
+      "format": "DMG",
+      "filename": "ClawMuse-1.6.2-beta.14-arm64.dmg",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.14/ClawMuse-1.6.2-beta.14-arm64.dmg",
+      "size": 204194656,
+      "sha256": "61d8ed0a64b088cdfb173e77abee0e44796a259e49e21af2db434dcbc271c4ea"
+    },
+    {
       "platform": "windows",
       "arch": "arm64",
       "format": "EXE",
       "filename": "ClawMuse-Setup-1.6.2-beta.14-arm64.exe",
       "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.14/ClawMuse-Setup-1.6.2-beta.14-arm64.exe",
       "size": 158273314,
-      "sha256": "7ef9e445a67a60c56fc6a6498fe36197303171cb57fafdfaaf93223997756471"
+      "sha256": "7ef9e445a67a60c56fc6a6498fe36197303171cb57fafdfaaf93223997756471",
+      "mirrored": true
     },
     {
       "platform": "windows",
@@ -30,7 +40,8 @@
       "filename": "ClawMuse-Setup-1.6.2-beta.14-x64.exe",
       "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.14/ClawMuse-Setup-1.6.2-beta.14-x64.exe",
       "size": 169243509,
-      "sha256": "c849d5af00dff4bd3c206422ab026afd3c1f901b4820db3b05abaeb3eab68671"
+      "sha256": "c849d5af00dff4bd3c206422ab026afd3c1f901b4820db3b05abaeb3eab68671",
+      "mirrored": true
     },
     {
       "platform": "linux",
@@ -62,17 +73,6 @@
       "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.9/ClawMuse-1.6.2-beta.9-arm64.deb",
       "size": 133786104,
       "sha256": "43ef011fa824d18b0848cb7eaf649a4d004ef2935c2abf817cbd5dc9db641552",
-      "mirrored": true,
-      "version": "1.6.2-beta.9"
-    },
-    {
-      "platform": "macos",
-      "arch": "arm64",
-      "format": "DMG",
-      "filename": "ClawMuse-1.6.2-beta.9-arm64.dmg",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.9/ClawMuse-1.6.2-beta.9-arm64.dmg",
-      "size": 190769773,
-      "sha256": "87f4c8718510809f46a39e68e27a15a7cf078956edcfa3c4e38c2da90ac7cf40",
       "mirrored": true,
       "version": "1.6.2-beta.9"
     },
