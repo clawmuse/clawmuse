@@ -1,7 +1,7 @@
 {
   "version": "1.6.2-beta.14",
   "checksumsUrl": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.14/SHA256SUMS.txt",
-  "publishedAt": "2026-12-08T08:17:44.840Z",
+  "publishedAt": "2026-12-08T08:31:17.901Z",
   "mirrored": true,
   "files": [
     {
@@ -11,7 +11,26 @@
       "filename": "ClawMuse-1.6.2-beta.14-android.apk",
       "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.14/ClawMuse-1.6.2-beta.14-android.apk",
       "size": 315692776,
-      "sha256": "74d4c2cc7ba9f976892448df1a2add1f593a4aa4583e51ea3ec2e66e341c8d8c"
+      "sha256": "74d4c2cc7ba9f976892448df1a2add1f593a4aa4583e51ea3ec2e66e341c8d8c",
+      "mirrored": true
+    },
+    {
+      "platform": "windows",
+      "arch": "arm64",
+      "format": "EXE",
+      "filename": "ClawMuse-Setup-1.6.2-beta.14-arm64.exe",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.14/ClawMuse-Setup-1.6.2-beta.14-arm64.exe",
+      "size": 158273314,
+      "sha256": "7ef9e445a67a60c56fc6a6498fe36197303171cb57fafdfaaf93223997756471"
+    },
+    {
+      "platform": "windows",
+      "arch": "x64",
+      "format": "EXE",
+      "filename": "ClawMuse-Setup-1.6.2-beta.14-x64.exe",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.14/ClawMuse-Setup-1.6.2-beta.14-x64.exe",
+      "size": 169243509,
+      "sha256": "c849d5af00dff4bd3c206422ab026afd3c1f901b4820db3b05abaeb3eab68671"
     },
     {
       "platform": "linux",
@@ -98,28 +117,6 @@
       "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.9/ClawMuse-arm64.AppImage",
       "size": 176719279,
       "sha256": "4aa7dc66a4b9f8758f34a8d87abdfda57e2dd43d3ed20f1672a9ead47903f105",
-      "mirrored": true,
-      "version": "1.6.2-beta.9"
-    },
-    {
-      "platform": "windows",
-      "arch": "arm64",
-      "format": "EXE",
-      "filename": "ClawMuse-Setup-1.6.2-beta.9-arm64.exe",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.9/ClawMuse-Setup-1.6.2-beta.9-arm64.exe",
-      "size": 145579187,
-      "sha256": "ba7867c680f0efa5034ef63bc20f0c4622d424cdb1b3fbb41dd3b7c462d132d9",
-      "mirrored": true,
-      "version": "1.6.2-beta.9"
-    },
-    {
-      "platform": "windows",
-      "arch": "x64",
-      "format": "EXE",
-      "filename": "ClawMuse-Setup-1.6.2-beta.9-x64.exe",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.2-beta.9/ClawMuse-Setup-1.6.2-beta.9-x64.exe",
-      "size": 156549487,
-      "sha256": "6a4166fd5b8f5c0ef1811a6d88cbf8c52633e1420b48927de149483a75e0c068",
       "mirrored": true,
       "version": "1.6.2-beta.9"
     },
