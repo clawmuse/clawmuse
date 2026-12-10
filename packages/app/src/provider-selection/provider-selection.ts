@@ -196,7 +196,7 @@ export function getProviderModelRows(
 }
 
 export function getAllProviderModelRows(
-  providers: ProviderSelectorProvider[],
+  providers: readonly ProviderSelectorProvider[],
 ): ProviderSelectionModelRow[] {
   return providers.flatMap(getProviderModelRows);
 }

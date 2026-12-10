@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { GitHubIcon } from "@/components/icons/github-icon";
@@ -31,13 +33,14 @@ const githubIcon = <ThemedGitHubIcon size={ICON_SIZE.md} uniProps={mutedColor} /
 function buildCloneChoices(
   query: string,
   found: GithubRepositoryChoice[],
+  t: TFunction,
 ): GithubRepositoryChoice[] {
   const normalized = query.trim().toLowerCase();
   const isExact = (repository: GithubRepositoryChoice) =>
     repository.nameWithOwner.toLowerCase() === normalized ||
     repository.cloneUrl.toLowerCase() === normalized;
   const exact = found.filter(isExact);
-  if (exact.length === 0) return [...buildManualGithubRepositoryChoices(query), ...found];
+  if (exact.length === 0) return [...buildManualGithubRepositoryChoices(query, t), ...found];
   return [...exact, ...found.filter((repository) => !isExact(repository))];
 }
 
@@ -46,9 +49,11 @@ function isTypedChoice(choice: GithubRepositoryChoice | undefined): boolean {
   return choice?.id.startsWith(MANUAL_CHOICE_PREFIX) === true;
 }
 
-function cloneEmptyText(host: AddProjectHost, query: string): string {
-  if (!host.canSearchGithubRepositories) return "Paste a Git URL or owner/repo";
-  return query.trim() ? "No matching projects" : "Search GitHub or paste a Git URL";
+function cloneEmptyText(host: AddProjectHost, query: string, t: TFunction): string {
+  if (!host.canSearchGithubRepositories) return t("addProject.pasteGitUrl");
+  return query.trim()
+    ? t("addProject.noMatchingProjects")
+    : t("addProject.githubSearchPlaceholder");
 }
 
 export interface CloneTabView extends AddProjectTabView {
@@ -56,14 +61,13 @@ export interface CloneTabView extends AddProjectTabView {
   destination: string;
 }
 
-const CLONE_UNAVAILABLE = "Update the host to clone projects";
-
 export function useCloneTab(input: {
   state: AddProjectFlowState;
   host: AddProjectHost | null;
   defaultLocation: string;
   actions: AddProjectActions;
 }): CloneTabView {
+  const { t } = useTranslation();
   const { state, host, defaultLocation, actions } = input;
   const { query } = state.clone;
   const canClone = host?.canCloneGithubRepositories === true;
@@ -74,21 +78,24 @@ export function useCloneTab(input: {
   });
 
   const choices = useMemo(
-    () => (canClone ? buildCloneChoices(query, search.items) : []),
-    [canClone, query, search.items],
+    () => (canClone ? buildCloneChoices(query, search.items, t) : []),
+    [canClone, query, search.items, t],
   );
   const rows = useMemo<ResultRow[]>(
     () =>
       choices.map((repository) => ({
         id: repository.id,
         title: repository.cloneProtocol
-          ? `${repository.nameWithOwner} via ${repository.cloneProtocol.toUpperCase()}`
+          ? t("addProject.viaProtocol", {
+              repository: repository.nameWithOwner,
+              protocol: repository.cloneProtocol.toUpperCase(),
+            })
           : repository.nameWithOwner,
         subtitle: repository.description,
         icon: GitHubIcon,
         testID: `add-project-flow-repository-${repository.id}`,
       })),
-    [choices],
+    [choices, t],
   );
   // While the search for new text runs, the rows on screen answer the old text. None of them is
   // picked until the new answer arrives or the user picks one, unless it is the typed URL.
@@ -102,12 +109,12 @@ export function useCloneTab(input: {
     : location;
 
   return useMemo<CloneTabView>(() => {
-    const unavailable = host && canClone ? null : CLONE_UNAVAILABLE;
+    const unavailable = host && canClone ? null : t("addProject.cloneUnavailable");
     let notice: AddProjectTabView["notice"] = null;
-    if (!host || unavailable) notice = { kind: "empty", text: CLONE_UNAVAILABLE };
+    if (!host || unavailable) notice = { kind: "empty", text: t("addProject.cloneUnavailable") };
     else if (search.error) notice = { kind: "error", text: search.error };
-    else if (search.pending) notice = { kind: "pending", text: "Searching..." };
-    else notice = { kind: "empty", text: cloneEmptyText(host, query) };
+    else if (search.pending) notice = { kind: "pending", text: t("projectPicker.searching") };
+    else notice = { kind: "empty", text: cloneEmptyText(host, query, t) };
     return {
       rows,
       activeIndex,
@@ -116,7 +123,7 @@ export function useCloneTab(input: {
       location,
       destination,
       primary: {
-        label: "Clone project",
+        label: t("addProject.cloneProject"),
         submit: repository ? () => actions.clone(repository, location) : null,
       },
     };
@@ -132,6 +139,7 @@ export function useCloneTab(input: {
     rows,
     search.error,
     search.pending,
+    t,
   ]);
 }
 
@@ -157,6 +165,7 @@ export function CloneTab({
   onSelectRow: (index: number) => void;
   onLocationChange: (location: string) => void;
 }) {
+  const { t } = useTranslation();
   const editable = !disabled && !view.unavailable;
   return (
     <View style={styles.body}>
@@ -165,8 +174,8 @@ export function CloneTab({
         onChangeText={onQueryChange}
         onSubmitEditing={isWeb ? undefined : (view.primary.submit ?? undefined)}
         leading={githubIcon}
-        placeholder="Search GitHub or paste a Git URL"
-        accessibilityLabel="Search GitHub"
+        placeholder={t("addProject.githubSearchPlaceholder")}
+        accessibilityLabel={t("addProject.searchGithubLabel")}
         autoFocus={autoFocus}
         autoCapitalize="none"
         autoCorrect={false}

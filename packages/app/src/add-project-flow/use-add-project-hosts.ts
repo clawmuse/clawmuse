@@ -1,14 +1,14 @@
 import { useMemo } from "react";
 import { getIsElectronRuntime } from "@/constants/layout";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-import { useHosts, useHostRuntimeConnectionStatuses } from "@/runtime/host-runtime";
+import { useHostRuntimeConnectionStatuses } from "@/runtime/host-runtime";
 import { useHostFeatureMap } from "@/runtime/host-features";
-import { orderHostsLocalFirst } from "@/types/host-connection";
+import { useOrderedVisibleHosts } from "@/hosts/host-order";
 import type { AddProjectHost } from "./model";
 
-/** Every host, whether it is online, and what each can do in Add project, the local host first. */
+/** Visible hosts in the user’s saved order, with their current Add project capabilities. */
 export function useAddProjectHosts(): AddProjectHost[] {
-  const hosts = useHosts();
+  const hosts = useOrderedVisibleHosts();
   const hostIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
   const connectionStatuses = useHostRuntimeConnectionStatuses(hostIds);
   const projectAddByHost = useHostFeatureMap(hostIds, "projectAdd");
@@ -23,7 +23,7 @@ export function useAddProjectHosts(): AddProjectHost[] {
   const localServerId = useLocalDaemonServerId();
 
   return useMemo<AddProjectHost[]>(() => {
-    return orderHostsLocalFirst(hosts, localServerId).map((host) => {
+    return hosts.map((host) => {
       const canAddProject =
         projectAddByHost.get(host.serverId) === true &&
         stableProjectIdentityByHost.get(host.serverId) === true;

@@ -132,11 +132,15 @@ export function arrangeHostOrder(
     return dedupedCurrent;
   }
 
-  const arranged = new Set([...dedupedCurrent, normalizedMoved]);
-  const rest = [
-    ...dedupedCurrent.filter((id) => id !== normalizedMoved),
-    ...dedupedAfter.filter((id) => !arranged.has(id)),
-  ];
+  // The displayed list can include an unranked local host ahead of saved hosts.
+  // Keep the hidden entries and fill the visible slots in their displayed order.
+  const stationary = dedupedAfter.filter((id) => id !== normalizedMoved);
+  const visible = new Set(stationary);
+  let filled = 0;
+  const rest = dedupedCurrent
+    .filter((id) => id !== normalizedMoved)
+    .map((id) => (visible.has(id) ? stationary[filled++]! : id));
+  rest.push(...stationary.slice(filled));
   const index = dedupedAfter.indexOf(normalizedMoved);
   const successor = dedupedAfter[index + 1];
   let at: number;

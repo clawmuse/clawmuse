@@ -580,7 +580,7 @@ export function resolveRecentModelRows({
   limit = RECENT_MODELS_DISPLAY_LIMIT,
 }: {
   recentModels: readonly RecentModelSelection[] | undefined;
-  providers: ProviderSelectorProvider[];
+  providers: readonly ProviderSelectorProvider[];
   limit?: number;
 }): ProviderSelectionModelRow[] {
   if (!recentModels?.length) {

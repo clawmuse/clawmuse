@@ -68,6 +68,7 @@ import { useProviderIcon } from "@/components/provider-icons";
 import { SpeechSettingsSection } from "./speech-section";
 import { RelayEndpointSection } from "./relay-endpoint-card";
 import { HostAgentToolsRow } from "./agent-tools-row";
+import { HostNameRow } from "./host-appearance-section";
 import { RestartRecoveryRow } from "./restart-recovery-card";
 import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
 import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
@@ -435,6 +436,9 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
   return (
     <View>
       <HostStatusBadges serverId={serverId} />
+      <SettingsCard>
+        <HostNameRow key={serverId} host={host} />
+      </SettingsCard>
       <HostConnectionError serverId={serverId} />
 
       {!isHostRuntimeConnected(snapshot) ? (

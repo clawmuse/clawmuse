@@ -1,3 +1,4 @@
+import { brand } from "@/brand.generated";
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -22,7 +23,7 @@ import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { describeTailscale } from "./tailscale-hint";
 import { resolveTailscaleControlState } from "./tailscale-state";
 
-const UPDATES_DOCS_URL = "https://paseo.sh/docs/updates";
+const HOST_UPDATE_URL = `${brand.websiteUrl}/download`;
 const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
 // A product name, the same in every language.
 const LABEL = "Tailscale";
@@ -39,7 +40,7 @@ export function TailscaleRow({ serverId }: { serverId: string }) {
   const connection = useHostRuntimeSnapshot(serverId)?.connectionStatus;
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo);
   const updateLink = useMemo(
-    () => ({ href: UPDATES_DOCS_URL, label: t("devices.tailscale.updateDocs") }),
+    () => ({ href: HOST_UPDATE_URL, label: t("devices.tailscale.updateDocs") }),
     [t],
   );
   // COMPAT(tailscale): added in v0.16.0, remove after 2027-05-25 once daemon floor >= v0.16.0.

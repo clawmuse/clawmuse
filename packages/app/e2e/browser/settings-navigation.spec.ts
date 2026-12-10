@@ -8,6 +8,7 @@ import {
   buildSettingsSectionRoute,
 } from "@/utils/host-routes";
 import { openCompactSidebar } from "../support/helpers/usage-sidebar-item";
+import { renameHostFromSettings } from "../support/helpers/hosts";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
 import {
@@ -688,8 +689,11 @@ test.describe("Settings — compact master-detail", () => {
     await expectAppRoute(page, buildSettingsHostSectionRoute(getServerId(), "daemon"));
     await expect(page.getByText("Daemon", { exact: true }).first()).toBeVisible();
 
+    await renameHostFromSettings(page, "Office Mac");
+
     await goBackInSettings(page);
     await expectCompactSettingsList(page);
+    await expectSettingsHostPickerLabel(page, "Office Mac");
 
     await goBackInSettings(page);
     await expectAppRoute(page, workspaceRoute);

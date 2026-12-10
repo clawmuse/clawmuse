@@ -1,3 +1,4 @@
+import { useFormPreferences } from "@/hooks/use-form-preferences";
 import type { RecentModelSelection } from "@/create-agent-preferences/preferences";
 import {
   createContext,
@@ -89,6 +90,7 @@ import {
   modelBrowserProviderKey,
   resolveActiveModelBrowserKey,
   resolveInitialModelBrowserView,
+  resolveRecentModelRows,
   resolveModelBrowserKeyCommand,
   resolveModelBrowserProjection,
   type ModelBrowserNavItem,
@@ -384,6 +386,14 @@ export function useSelectedModelLabels({
     return isPlaceholder ? selectedModelLabel : buildSelectedTriggerLabel(selectedModelLabel);
   }, [selectedModelLabel, t]);
   return { selectedModelLabel, triggerLabel };
+}
+
+export function useRecentModelRows(providers: readonly ProviderSelectorProvider[]) {
+  const { preferences } = useFormPreferences();
+  return useMemo(
+    () => resolveRecentModelRows({ providers, recentModels: preferences.recentModels }),
+    [preferences.recentModels, providers],
+  );
 }
 
 export function useModelBrowser({

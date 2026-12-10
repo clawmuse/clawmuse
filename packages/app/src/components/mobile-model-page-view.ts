@@ -1,5 +1,7 @@
 import {
   MODEL_PICKER_PROFILES_RAIL_KEY,
+  MODEL_PICKER_RECENT_KEY,
+  buildRecentModelPane,
   orderProvidersForPicker,
   projectModelPicker,
   type ModelPickerInput,
@@ -26,6 +28,7 @@ import type { ProviderSelectorProvider } from "@/provider-selection/provider-sel
 
 export interface MobileModelPageInput<TProfile extends NavigableProfileRow = NavigableProfileRow> {
   providers: readonly ProviderSelectorProvider[];
+  recentRows?: ModelPickerInput["recentRows"];
   /** `null` when the surface offers no profiles. */
   profiles: readonly TProfile[] | null;
   canCreateProfile: boolean;
@@ -63,11 +66,14 @@ export interface MobileProviderSection {
   expanded: boolean;
 }
 
-export type MobileModelSection = MobileProfilesSection | MobileProviderSection;
+export type MobileModelSection =
+  | MobileProfilesSection
+  | MobileProviderSection
+  | { kind: "recent"; key: typeof MODEL_PICKER_RECENT_KEY; expanded: boolean };
 
 export type MobileModelBody<TProfile extends NavigableProfileRow = NavigableProfileRow> = Extract<
   ModelPickerPane<TProfile>,
-  { kind: "profiles" | "provider" | "providerLoading" | "providerError" }
+  { kind: "recent" | "profiles" | "provider" | "providerLoading" | "providerError" }
 >;
 
 export type MobileModelPageProjection<TProfile extends NavigableProfileRow = NavigableProfileRow> =
@@ -189,6 +195,9 @@ function buildSections<TProfile extends NavigableProfileRow>(
   const ordered: MobileModelSection[] = orderProvidersForPicker(input.providers).ordered.map(
     (provider) => toProviderSection(provider),
   );
+  if (input.recentRows?.length) {
+    ordered.unshift({ kind: "recent", key: MODEL_PICKER_RECENT_KEY, expanded: false });
+  }
   if (input.showProfilesSection !== false && input.profiles !== null) {
     ordered.unshift({
       kind: "profiles",
@@ -216,6 +225,7 @@ function buildSectionBody<TProfile extends NavigableProfileRow>(
   state: MobileModelPageState,
   expandedKey: string,
 ): MobileModelBody<TProfile> | null {
+  if (expandedKey === MODEL_PICKER_RECENT_KEY) return buildRecentModelPane(input.recentRows ?? []);
   if (expandedKey === MODEL_PICKER_PROFILES_RAIL_KEY) {
     return {
       kind: "profiles",

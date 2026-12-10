@@ -28,6 +28,7 @@ import {
  * the projection and sends the user's actions back through `reduceModelPicker`.
  */
 
+export const MODEL_PICKER_RECENT_KEY = "collection:recent";
 export const MODEL_PICKER_PROFILES_RAIL_KEY = "profiles";
 
 const TWO_PANE_HEIGHT = 392;
@@ -40,6 +41,7 @@ export type ModelPickerFocus = "rail" | "list";
 
 export interface ModelPickerInput<TProfile extends NavigableProfileRow = NavigableProfileRow> {
   providers: readonly ProviderSelectorProvider[];
+  recentRows?: readonly ProviderSelectionModelRow[];
   /** `null` when the surface offers no profiles. */
   profiles: readonly TProfile[] | null;
   canCreateProfile: boolean;
@@ -65,6 +67,7 @@ export type ModelPickerAction =
   | { kind: "toggleFold"; providerId: string; expanded: boolean };
 
 export type ModelPickerRailItem =
+  | { kind: "recent"; key: typeof MODEL_PICKER_RECENT_KEY }
   | { kind: "profiles"; key: typeof MODEL_PICKER_PROFILES_RAIL_KEY }
   | {
       kind: "provider";
@@ -123,6 +126,7 @@ export type ModelPickerPane<TProfile extends NavigableProfileRow = NavigableProf
       profiles: ModelPickerListItem<TProfile>[];
       items: ModelPickerListItem<TProfile>[];
     }
+  | { kind: "recent"; items: ModelPickerListItem<TProfile>[] }
   | { kind: "profiles"; items: ModelPickerListItem<TProfile>[] }
   | {
       kind: "search";
@@ -153,10 +157,11 @@ export function modelPickerFoldKey(providerId: string): string {
   return `fold:${providerId}`;
 }
 
-/** Two panes only when there are several providers to switch between; a single provider keeps a
- * compact single-pane list (with any matching profiles in a section above its models). */
+/** Recent history gets its own rail entry alongside the available providers. */
 export function resolveModelPickerLayout(input: ModelPickerInput): ModelPickerLayout {
-  return input.providers.length > 1 ? "twoPane" : "singlePane";
+  return input.providers.length > 1 || (input.recentRows?.length ?? 0) > 0
+    ? "twoPane"
+    : "singlePane";
 }
 
 /**
@@ -399,8 +404,10 @@ function buildRail(input: ModelPickerInput): ModelPickerRailItem[] {
   const providerItems = ordered.map((provider) =>
     buildProviderRailItem(provider, provider.id === firstErroredId),
   );
-  if (input.profiles === null) return providerItems;
-  return [{ kind: "profiles", key: MODEL_PICKER_PROFILES_RAIL_KEY }, ...providerItems];
+  const rail: ModelPickerRailItem[] = [];
+  if (input.profiles !== null) rail.push({ kind: "profiles", key: MODEL_PICKER_PROFILES_RAIL_KEY });
+  if (input.recentRows?.length) rail.push({ kind: "recent", key: MODEL_PICKER_RECENT_KEY });
+  return [...rail, ...providerItems];
 }
 
 function buildProviderRailItem(
@@ -426,6 +433,9 @@ function buildBrowsePane<TProfile extends NavigableProfileRow>(
   layout: ModelPickerLayout,
   railKey: string,
 ): ModelPickerPane<TProfile> {
+  if (railKey === MODEL_PICKER_RECENT_KEY) {
+    return buildRecentModelPane(input.recentRows ?? []);
+  }
   if (railKey === MODEL_PICKER_PROFILES_RAIL_KEY) {
     return { kind: "profiles", items: buildProfileItems(input) };
   }
@@ -491,6 +501,12 @@ function buildBrowsePane<TProfile extends NavigableProfileRow>(
     models: providerModels,
     items: providerModels,
   };
+}
+
+export function buildRecentModelPane<TProfile extends NavigableProfileRow>(
+  rows: readonly ProviderSelectionModelRow[],
+): Extract<ModelPickerPane<TProfile>, { kind: "recent" }> {
+  return { kind: "recent", items: rows.map((row) => toModelItem<TProfile>(row, null)) };
 }
 
 function buildProviderItems<TProfile extends NavigableProfileRow>(

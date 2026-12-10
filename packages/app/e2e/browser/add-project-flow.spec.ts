@@ -8,6 +8,7 @@ import {
   addProjectFlowHostTrigger,
   addProjectFlowInput,
   addProjectFlowSubmit,
+  addProjectFlowTab,
   chooseAddHostFromProjectFlow,
   chooseAddProjectHost,
   chooseAddProjectLocation,
@@ -25,6 +26,8 @@ import {
   addConnectedHostAndReload,
   addOfflineHostAndReload,
   disconnectAllHostsAndReload,
+  leaveHostAppearanceSettings,
+  openHostAppearanceSettings,
   waitForConnectedHost,
 } from "../support/helpers/hosts";
 import {
@@ -113,6 +116,18 @@ test.describe("Add project sheet", () => {
     await navigateAndDismissAddProject(page);
     await expect(addProjectFlow(page)).not.toBeVisible();
     expect(renderWarnings).toEqual([]);
+  });
+
+  test("adding a project excludes a connected host hidden in Settings", async ({ page }) => {
+    await gotoAppShell(page);
+    await openHostAppearanceSettings(page, getServerId());
+    const visible = page.getByTestId("host-appearance-visible-switch");
+    await visible.click();
+    await expect(visible).toHaveAttribute("aria-checked", "false");
+    await leaveHostAppearanceSettings(page);
+    await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+    await expect(addProjectFlow(page)).toContainText("No connected hosts");
+    await expect(addProjectFlowHostTrigger(page)).toHaveCount(0);
   });
 
   test("a single connected host shows no host picker, even with an offline host", async ({
@@ -464,6 +479,29 @@ test.describe("Add project sheet", () => {
 
 test.describe("Compact Add project context", () => {
   test.use({ viewport: { width: 390, height: 844 } });
+
+  test("shows all three project tabs in Simplified Chinese", async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("@paseo:app-settings", JSON.stringify({ language: "zh-CN" }));
+    });
+    await gotoAppShell(page);
+    await page.getByRole("button", { name: "打开菜单", exact: true }).click();
+    await openAddProjectFlow(page);
+
+    await expect(page.getByTestId("add-project-flow-title")).toHaveText("添加项目");
+    await expect(addProjectFlowTab(page, "existing")).toHaveText("已有文件夹");
+    await expect(addProjectFlowTab(page, "clone")).toHaveText("克隆");
+    await expect(addProjectFlowTab(page, "new-folder")).toHaveText("新建文件夹");
+    await expect(addProjectFlowInput(page)).toHaveAttribute("placeholder", "搜索文件夹或输入路径");
+    await expect(addProjectFlowSubmit(page)).toHaveText("打开项目");
+    await page.screenshot({ path: testInfo.outputPath("add-project-compact-zh.png") });
+
+    await chooseAddProjectTab(page, "clone");
+    await expect(addProjectFlowSubmit(page)).toHaveText("克隆项目");
+    await chooseAddProjectTab(page, "new-folder");
+    await expect(addProjectFlowSubmit(page)).toHaveText("创建项目");
+  });
+
   test("canceling Add project preserves the sidebar", async ({ page }) => {
     await gotoAppShell(page);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { router } from "expo-router";
 import type { WorkspaceProjectDescriptorPayload } from "@getpaseo/protocol/messages";
@@ -43,6 +44,7 @@ export function useAddProjectActions(input: {
   setState: Dispatch<SetStateAction<AddProjectFlowState>>;
   onClose: () => void;
 }): AddProjectActions {
+  const { t } = useTranslation();
   const { hostId, setState, onClose } = input;
   const client = useHostRuntimeClient(hostId ?? "");
   const openProject = useOpenProject(hostId);
@@ -104,14 +106,14 @@ export function useAddProjectActions(input: {
           const result = await openProject(path);
           if (result.ok) return { ok: true, project: result.project };
           if (getOpenProjectFailureReason(result) === "directory_not_found") {
-            return { ok: false, error: "Folder not found" };
+            return { ok: false, error: t("projectPicker.errors.directory_not_found") };
           }
-          return { ok: false, error: result.error ?? "Unable to add project" };
+          return { ok: false, error: result.error ?? t("addProject.addFailed") };
         },
-        "Unable to add project",
+        t("addProject.addFailed"),
       );
     },
-    [hostId, openProject, run],
+    [hostId, openProject, run, t],
   );
 
   // The desktop folder dialog is modal to the window, so nothing else can start while it is open.
@@ -122,10 +124,10 @@ export function useAddProjectActions(input: {
         const path = await pickDirectory();
         if (path) openFolder(path);
       } catch {
-        setState((state) => rejectSubmission(state, "Unable to browse for a folder"));
+        setState((state) => rejectSubmission(state, t("addProject.browseFailed")));
       }
     })();
-  }, [hostId, openFolder, setState]);
+  }, [hostId, openFolder, setState, t]);
 
   const clone = useCallback(
     (repository: GithubRepositoryChoice, location: string) => {
@@ -138,14 +140,14 @@ export function useAddProjectActions(input: {
             location,
             repository.cloneProtocol,
           );
-          if (!result.ok) return { ok: false, error: result.error ?? "Unable to clone project" };
+          if (!result.ok) return { ok: false, error: result.error ?? t("addProject.cloneFailed") };
           rememberLocation(hostId, location);
           return { ok: true, project: result.project };
         },
-        "Unable to clone project",
+        t("addProject.cloneFailed"),
       );
     },
-    [cloneGithubProject, hostId, rememberLocation, run],
+    [cloneGithubProject, hostId, rememberLocation, run, t],
   );
 
   const createFolder = useCallback(
@@ -154,13 +156,13 @@ export function useAddProjectActions(input: {
       void run(
         hostId,
         async () => {
-          if (!client) return { ok: false, error: "Unable to create folder" };
+          if (!client) return { ok: false, error: t("addProject.createFolderFailed") };
           const payload = await client.createProjectDirectory({
             parentPath: location,
             name: name.trim(),
           });
           if (payload.error || !payload.project) {
-            return { ok: false, error: payload.error ?? "Unable to create folder" };
+            return { ok: false, error: payload.error ?? t("addProject.createFolderFailed") };
           }
           registerProjectDescriptor({
             serverId: hostId,
@@ -172,10 +174,10 @@ export function useAddProjectActions(input: {
           rememberLocation(hostId, location);
           return { ok: true, project: payload.project };
         },
-        "Unable to create folder",
+        t("addProject.createFolderFailed"),
       );
     },
-    [client, hostId, rememberLocation, run, setHasHydratedWorkspaces],
+    [client, hostId, rememberLocation, run, setHasHydratedWorkspaces, t],
   );
 
   return { openFolder, browse, clone, createFolder };

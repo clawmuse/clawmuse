@@ -41,7 +41,7 @@ const ThemedPencil = withUnistyles(Pencil);
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
-function HostRenameButton({ host }: { host: HostProfile }) {
+export function HostNameRow({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
   const { model } = useClawMuseAccount();
   const [isEditing, setIsEditing] = useState(false);
@@ -59,17 +59,25 @@ function HostRenameButton({ host }: { host: HostProfile }) {
   const closeEditor = useCallback(() => setIsEditing(false), []);
 
   return (
-    <>
-      <Pressable
-        onPress={openEditor}
-        hitSlop={8}
-        style={styles.renameButton}
-        accessibilityRole="button"
-        accessibilityLabel={t("settings.host.daemon.rename.editLabel")}
-        testID="host-page-label-edit-button"
-      >
-        <ThemedPencil size={ICON_SIZE.sm} uniProps={mutedColorMapping} />
-      </Pressable>
+    <View style={settingsStyles.row}>
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>{t("settings.host.appearance.name.label")}</Text>
+      </View>
+      <View style={styles.nameValue}>
+        <Text style={styles.nameText} numberOfLines={1}>
+          {host.label}
+        </Text>
+        <Pressable
+          onPress={openEditor}
+          hitSlop={8}
+          style={styles.renameButton}
+          accessibilityRole="button"
+          accessibilityLabel={t("settings.host.daemon.rename.editLabel")}
+          testID="host-page-label-edit-button"
+        >
+          <ThemedPencil size={ICON_SIZE.sm} uniProps={mutedColorMapping} />
+        </Pressable>
+      </View>
 
       <AdaptiveRenameModal
         visible={isEditing}
@@ -82,7 +90,7 @@ function HostRenameButton({ host }: { host: HostProfile }) {
         maxLength={100}
         testID="host-page-rename-modal"
       />
-    </>
+    </View>
   );
 }
 
@@ -430,17 +438,7 @@ export function HostAppearanceSection({ host }: { host: HostProfile }) {
   return (
     <SettingsSection title={t("settings.host.appearance.title")}>
       <View style={settingsStyles.card}>
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>{t("settings.host.appearance.name.label")}</Text>
-          </View>
-          <View style={styles.nameValue}>
-            <Text style={styles.nameText} numberOfLines={1}>
-              {host.label}
-            </Text>
-            <HostRenameButton host={host} />
-          </View>
-        </View>
+        <HostNameRow host={host} />
         <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
           <View style={settingsStyles.rowContent}>
             <Text style={settingsStyles.rowTitle}>

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useMemo } from "react";
 import { useFetchQuery } from "@/data/query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -17,6 +18,7 @@ export function useDirectorySearch(input: {
   query: string;
   enabled: boolean;
 }): SearchResult<string> {
+  const { t } = useTranslation();
   const { hostId } = input;
   const client = useHostRuntimeClient(hostId ?? "");
   const isConnected = useHostRuntimeIsConnected(hostId ?? "");
@@ -25,7 +27,7 @@ export function useDirectorySearch(input: {
   const search = useFetchQuery({
     queryKey: ["add-project-flow-directories", hostId, debouncedQuery],
     queryFn: async () => {
-      if (!client) throw new Error("Host is unavailable");
+      if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
       const payload = await client.getDirectorySuggestions({
         query: debouncedQuery,
         includeDirectories: true,
@@ -41,7 +43,7 @@ export function useDirectorySearch(input: {
     retry: false,
     staleTimeMs: 15_000,
   });
-  const failed = search.isError ? "Unable to search folders" : null;
+  const failed = search.isError ? t("addProject.searchFoldersFailed") : null;
   return useMemo(
     () =>
       resolveSearch({
@@ -63,6 +65,7 @@ export function useGithubRepositorySearch(input: {
   query: string;
   enabled: boolean;
 }): SearchResult<GithubRepositoryChoice> {
+  const { t } = useTranslation();
   const { hostId } = input;
   const client = useHostRuntimeClient(hostId ?? "");
   const isConnected = useHostRuntimeIsConnected(hostId ?? "");
@@ -71,23 +74,27 @@ export function useGithubRepositorySearch(input: {
   const search = useFetchQuery({
     queryKey: ["add-project-flow-github", hostId, debouncedQuery],
     queryFn: async () => {
-      if (!client) throw new Error("Host is unavailable");
+      if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
       const payload = await client.searchGithubRepositories({ query: debouncedQuery, limit: 30 });
-      let error: string | null = payload.error ?? null;
-      if (!error && payload.available === false) error = "GitHub search is unavailable";
       return {
         hostId,
         query: debouncedQuery,
-        items: error ? EMPTY_REPOSITORIES : payload.repositories,
-        error,
+        items: payload.repositories,
+        error: payload.error ?? null,
+        available: payload.available,
       };
+    },
+    select: (answer) => {
+      const error =
+        answer.error ?? (answer.available === false ? t("addProject.githubUnavailable") : null);
+      return { ...answer, error, items: error ? EMPTY_REPOSITORIES : answer.items };
     },
     enabled,
     dataShape: "list",
     retry: false,
     staleTimeMs: 15_000,
   });
-  const failed = search.isError ? "Unable to search GitHub" : null;
+  const failed = search.isError ? t("addProject.searchGithubFailed") : null;
   return useMemo(
     () =>
       resolveSearch({

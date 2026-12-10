@@ -1,3 +1,4 @@
+import { brand } from "@/brand.generated";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -24,7 +25,7 @@ import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
 import { formatConnectedDuration, summarizePermissions } from "./scope-summary";
 import { DaemonPasswordSheet } from "./daemon-password-sheet";
 
-const UPDATES_DOCS_URL = "https://paseo.sh/docs/updates";
+const HOST_UPDATE_URL = `${brand.websiteUrl}/download`;
 
 type StatusDotTone = "online" | "warning" | "error" | "offline";
 
@@ -439,7 +440,7 @@ function ConnectedClientsCardBody({
 }) {
   const { t } = useTranslation();
   const updateLink = useMemo(
-    () => ({ href: UPDATES_DOCS_URL, label: t("devices.tailscale.updateDocs") }),
+    () => ({ href: HOST_UPDATE_URL, label: t("devices.tailscale.updateDocs") }),
     [t],
   );
 

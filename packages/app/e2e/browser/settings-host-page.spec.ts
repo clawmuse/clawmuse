@@ -15,11 +15,13 @@ import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon
 import { getServerId } from "../support/helpers/server-id";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
 import {
+  addOfflineHostAndReload,
   openHostAppearanceSettings,
   reloadPreservingHostRegistry,
   renameHostFromSettings,
 } from "../support/helpers/hosts";
 import {
+  openSettingsSection,
   expectSettingsHeader,
   expectProviderNotOnHost,
   expectProviderPageLoaded,
@@ -59,6 +61,34 @@ import {
 } from "../support/helpers/settings";
 
 test.describe("Settings host page", () => {
+  test("keeps the host order changed in Settings after a reload", async ({ page }) => {
+    const remoteId = "srv_settings_sort";
+    await gotoAppShell(page);
+    await addOfflineHostAndReload(page, {
+      serverId: remoteId,
+      label: "Zulu",
+      primaryLabel: "Alpha",
+    });
+    await openSettings(page);
+    await openSettingsSection(page, "hosts");
+    const rows = page.getByTestId(/^client-host-row-/);
+    await expect(rows.first()).toHaveAttribute("data-testid", `client-host-row-${getServerId()}`);
+    const grip = page.getByTestId(`client-host-drag-${remoteId}`);
+    await grip.focus();
+    await page.keyboard.press("Space");
+    await expect(grip).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("ArrowUp");
+    await expect(
+      page.getByText(`Draggable item ${remoteId} was moved over droppable area ${getServerId()}.`, {
+        exact: true,
+      }),
+    ).toBeAttached();
+    await page.keyboard.press("Space");
+    await expect(rows.first()).toHaveAttribute("data-testid", `client-host-row-${remoteId}`);
+    await reloadPreservingHostRegistry(page);
+    await expect(rows.first()).toHaveAttribute("data-testid", `client-host-row-${remoteId}`);
+  });
+
   test("configures STEP Plan speech and keeps its draft after a save failure", async ({
     page,
   }, testInfo) => {

@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n/i18next";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type {
   ProjectGithubCloneProtocol,
@@ -90,7 +91,7 @@ export async function openProjectDirectly(
     return {
       ok: false,
       errorCode: null,
-      error: "Update the host to add projects without creating a workspace.",
+      error: i18n.t("addProject.updateForIndependentProject"),
     };
   }
 
@@ -111,7 +112,7 @@ export async function openProjectDirectly(
   });
   return registered
     ? { ok: true, project: payload.project }
-    : { ok: false, errorCode: null, error: "Unable to register project" };
+    : { ok: false, errorCode: null, error: i18n.t("addProject.registerFailed") };
 }
 
 export async function cloneGithubProjectDirectly(
@@ -147,5 +148,5 @@ export async function cloneGithubProjectDirectly(
   });
   return registered
     ? { ok: true, project: payload.project }
-    : { ok: false, errorCode: null, error: "Unable to register project" };
+    : { ok: false, errorCode: null, error: i18n.t("addProject.registerFailed") };
 }

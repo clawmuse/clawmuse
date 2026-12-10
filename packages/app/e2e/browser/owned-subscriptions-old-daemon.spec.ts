@@ -181,10 +181,10 @@ test("keeps the reader on the turn that folds when an older item page completes 
 
     await userScrollsTimelineToHistoryStart(page);
     await history.expectRequestedPages(1);
-    const partialTurnPrompt = await expectOldestLoadedTurnPartial(page, prompts);
+    const partialTurn = await expectOldestLoadedTurnPartial(page, prompts);
 
     history.releasePage(1);
-    await expectFoldedTurnAtReadingPosition(page, partialTurnPrompt);
+    await expectFoldedTurnAtReadingPosition(page, partialTurn);
     await history.expectSettledWithRequestedPages(1);
   } finally {
     await published.close();

@@ -12,7 +12,6 @@ import { useIsFocused } from "expo-router/react-navigation";
 import { CalendarClock, Plus, RefreshCcw } from "@/components/icons/app-icons";
 import { StyleSheet } from "react-native-unistyles";
 import { MenuHeader } from "@/components/headers/menu-header";
-import { ExternalLink } from "@/components/ui/external-link";
 import { HostFilter } from "@/components/hosts/host-filter";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker";
 import { ScheduleFormSheet } from "@/components/schedules/schedule-form-sheet";
@@ -388,7 +387,6 @@ function SchedulesEmptyState({
       <View style={styles.emptyTextStack}>
         <Text style={styles.emptyTitle}>{t("schedules.emptyTitle")}</Text>
         <Text style={styles.emptyDescription}>{t("schedules.emptyDescription")}</Text>
-        <ExternalLink href="https://paseo.sh/docs/schedules" label={t("schedules.seeDocs")} />
       </View>
       <Button variant="outline" leftIcon={Plus} onPress={onCreate} testID="schedules-empty-new">
         {t("schedules.new")}

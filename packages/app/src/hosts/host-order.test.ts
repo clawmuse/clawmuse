@@ -86,6 +86,15 @@ describe("host-order", () => {
     expect(next).toEqual(["srv_sg", "srv_local", "srv_hidden", "srv_gd32"]);
   });
 
+  it("saves the displayed order when the local host is new to an existing order", () => {
+    expect(
+      arrangeHostOrder(["srv_sg", "srv_gd32"], {
+        moved: "srv_gd32",
+        after: ["srv_gd32", "srv_local", "srv_sg"],
+      }),
+    ).toEqual(["srv_gd32", "srv_local", "srv_sg"]);
+  });
+
   it("merges synced account host order while retaining non-account hosts in place", () => {
     const merged = mergeAccountHostOrder(["srv_manual", "srv_local", "srv_gd32", "srv_cloud"], {
       accountServerIds: ["srv_local", "srv_gd32", "srv_sg"],

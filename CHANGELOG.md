@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.2-beta.15 - 2026-12-10
+
+### Fixed
+
+- Restore renaming and drag-to-reorder in host settings, and respect hidden hosts and the saved host order when adding a project.
+- Restore recently used models in desktop and mobile pickers.
+- Restore translations for the Add project flow and correct links in Schedules and Devices.
+
 ## 1.6.2-beta.14 - 2026-12-08
 
 ### Added

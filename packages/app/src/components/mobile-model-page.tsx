@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState, type ReactElement, type ReactNo
 import { useTranslation } from "react-i18next";
 import { FlatList, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { AlertTriangle, ChevronDown, Layers } from "lucide-react-native";
+import { AlertTriangle, ChevronDown, Clock3, Layers } from "lucide-react-native";
 import type { AgentProfilePickerRow } from "@/agent-profiles";
 import { IndependentScrollBoundary } from "@/components/ui/independent-scroll-boundary";
 import {
@@ -13,6 +13,7 @@ import {
   ModelProviderGlyph,
   ModelSearchNoMatches,
   ProviderErrorEmptyState,
+  useRecentModelRows,
 } from "@/components/model-browser";
 import {
   CustomizeProviderButton,
@@ -63,6 +64,7 @@ const SECTION_HEADER_HEIGHT = 44;
 
 const ThemedAlertTriangle = withUnistyles(AlertTriangle);
 const ThemedChevronDown = withUnistyles(ChevronDown);
+const ThemedClock = withUnistyles(Clock3);
 const ThemedLayers = withUnistyles(Layers);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const foregroundMutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -98,16 +100,26 @@ export function useMobileModelPage(input: {
     selectedProvider,
     selectedModel,
   } = input;
+  const recentRows = useRecentModelRows(providers);
   const pageInput = useMemo<MobileModelPageInput<AgentProfilePickerRow>>(
     () => ({
       providers,
       profiles,
       canCreateProfile,
       showProfilesSection,
+      recentRows,
       selectedProvider,
       selectedModel,
     }),
-    [canCreateProfile, profiles, providers, selectedModel, selectedProvider, showProfilesSection],
+    [
+      canCreateProfile,
+      profiles,
+      providers,
+      recentRows,
+      selectedModel,
+      selectedProvider,
+      showProfilesSection,
+    ],
   );
   const inputRef = useRef(pageInput);
   inputRef.current = pageInput;
@@ -193,6 +205,9 @@ export function MobileModelPageView({
 }: MobileModelPageViewProps) {
   const { t } = useTranslation();
   const { projection, dispatch } = page;
+  const showProviderLabel =
+    projection.kind === "search" ||
+    (projection.kind === "browse" && projection.body?.kind === "recent");
   const profiledLookup = useMemo(
     () => groupProfilesByProviderModel(profiles ?? NO_PROFILES),
     [profiles],
@@ -212,7 +227,7 @@ export function MobileModelPageView({
           item.row.provider === selectedProvider &&
           item.row.modelId === selectedModel
         }
-        inSearch={projection.kind === "search"}
+        showProviderLabel={showProviderLabel}
         serverId={serverId}
         profiledLookup={profiledLookup}
         onToggleFold={handleToggleFold}
@@ -224,7 +239,7 @@ export function MobileModelPageView({
       actions,
       handleToggleFold,
       profiledLookup,
-      projection.kind,
+      showProviderLabel,
       selectedModel,
       selectedProvider,
       serverId,
@@ -395,7 +410,7 @@ export function CollapsibleProfilesCard({
         item={item}
         active={false}
         selected={false}
-        inSearch={false}
+        showProviderLabel={false}
         serverId={serverId}
         profiledLookup={emptyLookup}
         onToggleFold={noop}
@@ -441,6 +456,8 @@ export function CollapsibleProfilesCard({
   );
 }
 
+const recentSectionIcon = <ThemedClock size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />;
+
 function AccordionSectionCard({
   section,
   body,
@@ -458,26 +475,47 @@ function AccordionSectionCard({
   renderItem: ModelItemRenderer;
   onToggle: (action: MobileModelPageAction) => void;
 }) {
+  const { t } = useTranslation();
   const handleToggle = useCallback(
     () => onToggle({ kind: "toggleSection", key: section.key }),
     [onToggle, section.key],
   );
-  return (
-    <SettingsCard>
-      {section.kind === "profiles" ? (
+  let header: ReactNode;
+  switch (section.kind) {
+    case "recent":
+      header = (
+        <CollapsibleSectionHeader
+          leading={recentSectionIcon}
+          title={t("modelSelector.recentlyUsed")}
+          expanded={section.expanded}
+          onToggle={handleToggle}
+          testID="mobile-model-recent"
+        />
+      );
+      break;
+    case "profiles":
+      header = (
         <ProfilesSectionHeader
           expanded={section.expanded}
           onEditProfiles={actions.onEditProfiles}
           onToggle={handleToggle}
         />
-      ) : (
+      );
+      break;
+    case "provider":
+      header = (
         <ProviderSectionHeader
           section={section}
           serverId={serverId}
           collapsible
           onToggle={handleToggle}
         />
-      )}
+      );
+      break;
+  }
+  return (
+    <SettingsCard>
+      {header}
       {section.expanded && body ? (
         <SectionBody
           body={body}
@@ -724,11 +762,11 @@ function SectionBody({
       </View>
     );
   }
-  const listKey = body.kind === "profiles" ? "profiles" : body.providerId;
+  const listKey = body.kind === "provider" ? body.providerId : body.kind;
   const viewportHeight =
-    body.kind === "profiles"
-      ? computeBoundedListHeight(body.items.length)
-      : MOBILE_EXPANDED_PROVIDER_HEIGHT;
+    body.kind === "provider"
+      ? MOBILE_EXPANDED_PROVIDER_HEIGHT
+      : computeBoundedListHeight(body.items.length);
   const list = (
     <SectionItemList
       // Each section is a new list, which opens directly at its top or at the selected model.

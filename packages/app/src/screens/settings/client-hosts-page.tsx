@@ -1,10 +1,11 @@
-import { Plus, Server, Trash2 } from "lucide-react-native";
+import { GripVertical, Plus, Server, Trash2 } from "lucide-react-native";
 import type { TFunction } from "i18next";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
 import { HostStatusDot } from "@/components/host-status-dot";
 import {
   SettingsAddRow,
@@ -25,6 +26,8 @@ import { useIsLocalDaemon, useLocalDaemonServerId } from "@/hooks/use-is-local-d
 import { resolveHostIcon } from "@/hosts/appearance";
 import { describeActiveConnection, describeHostConnection } from "@/hosts/connection-display";
 import { HostIconGlyph } from "@/hosts/host-icon-glyph";
+import { useOrderedHosts } from "@/hosts/host-order";
+import { useReorderHosts } from "@/hosts/use-reorder-hosts";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { useHostMutations, useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
 import { HostAppearanceSection } from "@/screens/settings/host-appearance-section";
@@ -32,14 +35,12 @@ import { HostConnectionError } from "@/screens/settings/host-page";
 import { useSessionStore } from "@/stores/session-store";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
-import {
-  orderHostsLocalFirst,
-  type HostConnection,
-  type HostProfile,
-} from "@/types/host-connection";
+import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { formatLatency } from "@/utils/latency";
 
 const ThemedPlus = withUnistyles(Plus);
+const ThemedGrip = withUnistyles(GripVertical);
+const hostKey = (host: HostProfile) => host.serverId;
 const ThemedServer = withUnistyles(Server);
 const ThemedTrash2 = withUnistyles(Trash2);
 
@@ -164,10 +165,25 @@ function ClientHostListRow({
     [host.appearance.color, host.serverId, resolvedIcon],
   );
 
+  const dragHandle = useMemo(
+    () =>
+      hosts.length > 1 ? (
+        <DraggableListHandle
+          accessibilityLabel={t("sidebar.display.hostFilter.reorderHost", { name: host.label })}
+          testID={`client-host-drag-${host.serverId}`}
+          style={styles.dragHandle}
+        >
+          <ThemedGrip size={ICON_SIZE.sm} uniProps={mutedColorMapping} />
+        </DraggableListHandle>
+      ) : undefined,
+    [host.label, host.serverId, hosts.length, t],
+  );
+
   return (
     <SettingsDetailRow
       label={host.label}
       leading={leading}
+      control={dragHandle}
       hint={hint}
       summary={summary}
       onPress={handleOpen}
@@ -186,11 +202,25 @@ export function ClientHostsSection({
   enableBuiltInDaemonOption: EnableBuiltInDaemonOption;
 }) {
   const { t } = useTranslation();
-  const hosts = useHosts();
+  const sortedHosts = useOrderedHosts(useHosts());
   const localServerId = useLocalDaemonServerId();
-  const sortedHosts = useMemo(
-    () => orderHostsLocalFirst(hosts, localServerId),
-    [hosts, localServerId],
+  const reorderHosts = useReorderHosts();
+  const handleReorder = useCallback(
+    (hosts: HostProfile[], moved: string) => reorderHosts({ moved, after: hosts.map(hostKey) }),
+    [reorderHosts],
+  );
+  const renderHost = useCallback(
+    ({ item, index }: { item: HostProfile; index: number }) => (
+      <View style={index > 0 && settingsStyles.rowBorder}>
+        <ClientHostListRow
+          host={item}
+          isLocalHost={item.serverId === localServerId}
+          hosts={sortedHosts}
+          onSelectHost={onSelectHost}
+        />
+      </View>
+    ),
+    [localServerId, onSelectHost, sortedHosts],
   );
 
   return (
@@ -200,15 +230,16 @@ export function ClientHostsSection({
       testID="client-hosts-section"
     >
       <SettingsCard testID="client-hosts-card">
-        {sortedHosts.map((host) => (
-          <ClientHostListRow
-            key={host.serverId}
-            host={host}
-            isLocalHost={host.serverId === localServerId}
-            hosts={sortedHosts}
-            onSelectHost={onSelectHost}
+        {sortedHosts.length > 0 && (
+          <DraggableList
+            data={sortedHosts}
+            keyExtractor={hostKey}
+            renderItem={renderHost}
+            onDragEnd={handleReorder}
+            scrollEnabled={false}
+            useDragHandle
           />
-        ))}
+        )}
         <SettingsAddRow
           label={t("settings.addHost")}
           onPress={onAddHost}
@@ -667,6 +698,9 @@ export function ClientHostDetailPage({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  dragHandle: {
+    padding: theme.spacing[2],
+  },
   listLeading: {
     flexDirection: "row",
     alignItems: "center",

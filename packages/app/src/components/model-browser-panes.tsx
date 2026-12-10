@@ -14,6 +14,7 @@ import { FlatList, ScrollView, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   AlertTriangle,
+  Clock3,
   ChevronDown,
   ChevronRight,
   Layers,
@@ -41,6 +42,7 @@ import {
   ModelBrowserSectionHeading,
   ModelProviderGlyph,
   ModelRow,
+  useRecentModelRows,
   ModelSearchNoMatches,
   ProviderErrorEmptyState,
 } from "@/components/model-browser";
@@ -85,6 +87,7 @@ const NO_OPTIONS: never[] = [];
 const ThemedAlertTriangle = withUnistyles(AlertTriangle);
 const ThemedChevronDown = withUnistyles(ChevronDown);
 const ThemedChevronRight = withUnistyles(ChevronRight);
+const ThemedClock = withUnistyles(Clock3);
 const ThemedLayers = withUnistyles(Layers);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedPlus = withUnistyles(Plus);
@@ -134,15 +137,17 @@ export function DesktopModelPicker({
   serverId,
   ...actions
 }: DesktopModelPickerProps) {
+  const recentRows = useRecentModelRows(providers);
   const input = useMemo<ModelPickerInput<AgentProfilePickerRow>>(
     () => ({
       providers,
       profiles: profiles?.rows ?? null,
+      recentRows,
       canCreateProfile: Boolean(actions.onEditProfiles),
       selectedProvider,
       selectedModel,
     }),
-    [actions.onEditProfiles, profiles, providers, selectedModel, selectedProvider],
+    [actions.onEditProfiles, profiles, providers, recentRows, selectedModel, selectedProvider],
   );
   const layout = resolveModelPickerLayout(input);
   const height = useMemo(() => resolveModelPickerHeight(input), [input]);
@@ -423,20 +428,23 @@ function RailRow({
 }) {
   const { t } = useTranslation();
   const handlePress = useCallback(() => onSelect(item.key), [item.key, onSelect]);
-  const providerId = item.kind === "provider" ? item.providerId : null;
-  const leadingSlot = useMemo(
-    () =>
-      providerId === null ? (
-        <ThemedLayers size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
-      ) : (
-        <ModelProviderGlyph provider={providerId} serverId={serverId} size={ICON_SIZE.sm} />
-      ),
-    [providerId, serverId],
-  );
+  const leadingSlot = useMemo(() => {
+    if (item.kind === "provider") {
+      return (
+        <ModelProviderGlyph provider={item.providerId} serverId={serverId} size={ICON_SIZE.sm} />
+      );
+    }
+    const Glyph = item.kind === "recent" ? ThemedClock : ThemedLayers;
+    return <Glyph size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />;
+  }, [item, serverId]);
   const trailingSlot = useMemo(() => <RailRowStatus item={item} />, [item]);
   return (
     <ModelBrowserRow
-      label={item.kind === "profiles" ? t("modelSelector.profiles") : item.label}
+      label={
+        item.kind === "provider"
+          ? item.label
+          : t(item.kind === "profiles" ? "modelSelector.profiles" : "modelSelector.recentlyUsed")
+      }
       labelMuted={item.kind === "provider" && item.status === "error"}
       leadingSlot={leadingSlot}
       trailingSlot={trailingSlot}
@@ -448,9 +456,9 @@ function RailRow({
       onActiveLayout={onActiveLayout}
       onPress={handlePress}
       testID={
-        item.kind === "profiles"
-          ? "model-picker-rail-profiles"
-          : `model-provider-${item.providerId}`
+        item.kind === "provider"
+          ? `model-provider-${item.providerId}`
+          : `model-picker-rail-${item.kind}`
       }
     />
   );
@@ -610,6 +618,7 @@ function ListPane({
     [input.profiles],
   );
   const inSearch = pane.kind === "search";
+  const showProviderLabel = inSearch || pane.kind === "recent";
   const { selectedProvider, selectedModel } = input;
   const hasPaneHeader = paneShowsHeader(pane);
   const visibleCount = Math.max(
@@ -650,7 +659,7 @@ function ListPane({
             item.row.provider === selectedProvider &&
             item.row.modelId === selectedModel
           }
-          inSearch={inSearch}
+          showProviderLabel={showProviderLabel}
           serverId={serverId}
           profiledLookup={profiledLookup}
           onToggleFold={onToggleFold}
@@ -662,7 +671,7 @@ function ListPane({
     [
       actions,
       activeKey,
-      inSearch,
+      showProviderLabel,
       onActivate,
       onToggleFold,
       profiledLookup,
@@ -779,13 +788,15 @@ function ListPaneHeader({
 }) {
   const { t } = useTranslation();
   if (!paneShowsHeader(pane)) return null;
-  if (pane.kind === "profiles") {
+  if (pane.kind === "profiles" || pane.kind === "recent") {
     return (
       <View style={styles.paneHeader}>
         <Text style={styles.paneTitle} numberOfLines={1}>
-          {t("modelSelector.profiles")}
+          {t(pane.kind === "recent" ? "modelSelector.recentlyUsed" : "modelSelector.profiles")}
         </Text>
-        {onEditProfiles ? <EditProfilesButton onPress={onEditProfiles} /> : null}
+        {pane.kind === "profiles" && onEditProfiles ? (
+          <EditProfilesButton onPress={onEditProfiles} />
+        ) : null}
       </View>
     );
   }
@@ -883,7 +894,7 @@ export function ModelPickerItemRow({
   item,
   active,
   selected,
-  inSearch,
+  showProviderLabel,
   serverId,
   profiledLookup,
   onToggleFold,
@@ -893,7 +904,7 @@ export function ModelPickerItemRow({
   item: ModelPickerListItem<AgentProfilePickerRow>;
   active: boolean;
   selected: boolean;
-  inSearch: boolean;
+  showProviderLabel: boolean;
   serverId: string | null;
   profiledLookup: Map<string, AgentProfilePickerRow[]>;
   onToggleFold: (item: Extract<ModelPickerListItem, { kind: "fold" }>) => void;
@@ -949,7 +960,7 @@ export function ModelPickerItemRow({
         serverId={serverId}
         isSelected={selected}
         isActive={active}
-        showProviderLabel={inSearch}
+        showProviderLabel={showProviderLabel}
         tag={tag}
         onPress={handlePress}
         onFocus={handleFocus}

@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import {
   isCompleteGitRemote,
   parseGitHubRemoteUrl,
@@ -15,7 +16,10 @@ export function pathBaseName(path: string): string {
 /** Starts the id of every choice built from what the user typed. */
 export const MANUAL_CHOICE_PREFIX = "manual:";
 
-export function buildManualGithubRepositoryChoices(query: string): GithubRepositoryChoice[] {
+export function buildManualGithubRepositoryChoices(
+  query: string,
+  t: TFunction = i18n.t,
+): GithubRepositoryChoice[] {
   const repo = query.trim();
   if (!repo) return [];
 
@@ -28,7 +32,7 @@ export function buildManualGithubRepositoryChoices(query: string): GithubReposit
         id: `${MANUAL_CHOICE_PREFIX}${repo}`,
         nameWithOwner: identity?.repo ?? remoteName,
         cloneUrl: repo,
-        description: i18n.t("addProject.cloneUrl"),
+        description: t("addProject.cloneUrl"),
         updatedAt: null,
       },
     ];
@@ -42,7 +46,7 @@ export function buildManualGithubRepositoryChoices(query: string): GithubReposit
     nameWithOwner,
     cloneUrl: nameWithOwner,
     cloneProtocol,
-    description: i18n.t("addProject.cloneProtocol", { protocol: cloneProtocol.toUpperCase() }),
+    description: t("addProject.cloneProtocol", { protocol: cloneProtocol.toUpperCase() }),
     updatedAt: null,
   }));
 }
@@ -102,9 +106,9 @@ export function checkoutName(nameWithOwner: string): string {
 
 export function validateNewFolderName(name: string): string | null {
   const trimmed = name.trim();
-  if (!trimmed || trimmed === "." || trimmed === "..") return "Enter a folder name";
-  if (/[\\/]/.test(trimmed)) return "Use a name without slashes";
+  if (!trimmed || trimmed === "." || trimmed === "..") return i18n.t("addProject.enterFolderName");
+  if (/[\\/]/.test(trimmed)) return i18n.t("addProject.nameContainsSlash");
   // The host rejects a drive prefix on every platform.
-  if (/^[A-Za-z]:/u.test(trimmed)) return "Use a name without a drive letter";
+  if (/^[A-Za-z]:/u.test(trimmed)) return i18n.t("addProject.nameContainsDrive");
   return null;
 }

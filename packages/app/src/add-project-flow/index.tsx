@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -58,25 +60,25 @@ const DESKTOP_HEIGHT = 560;
 // Compact drops the segment icons so the three labels fit a phone's width.
 const TABS: {
   value: AddProjectTab;
-  label: string;
+  labelKey: string;
   key: string;
   icon: SegmentedControlOption<AddProjectTab>["icon"];
 }[] = [
   {
     value: "existing",
-    label: "Existing",
+    labelKey: "addProject.existingTab",
     key: "1",
     icon: ({ color, size }) => <Folder color={color} size={size} />,
   },
   {
     value: "clone",
-    label: "Clone",
+    labelKey: "addProject.cloneTab",
     key: "2",
     icon: ({ color, size }) => <GitHubIcon color={color} size={size} />,
   },
   {
     value: "new-folder",
-    label: "New folder",
+    labelKey: "workspace.fileActions.newFolder",
     key: "3",
     icon: ({ color, size }) => <FolderPlus color={color} size={size} />,
   },
@@ -84,6 +86,7 @@ const TABS: {
 
 /** `lockedTo` is the tab a running submission belongs to; the others are disabled until it ends. */
 function buildTabOptions(
+  t: TFunction,
   isMac: boolean,
   withIcons: boolean,
   lockedTo: AddProjectTab | null,
@@ -92,7 +95,7 @@ function buildTabOptions(
   return TABS.map(
     (tab): SegmentedControlOption<AddProjectTab> => ({
       value: tab.value,
-      label: tab.label,
+      label: t(tab.labelKey),
       icon: withIcons ? tab.icon : undefined,
       tooltip: formatShortcut(["mod", tab.key], os),
       testID: `add-project-flow-tab-${tab.value}`,
@@ -111,6 +114,7 @@ interface AddProjectFlowProps {
  * component wires it to the host, the searches, and the keys.
  */
 export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+  const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const isMac = getShortcutOs() === "mac";
   const keyboardPresent = useHardwareKeyboardPresent();
@@ -218,13 +222,13 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
 
   const lockedTab = submitting ? state.tab : null;
   const tabOptions = useMemo(
-    () => buildTabOptions(isMac, !isCompact, lockedTab),
-    [isCompact, isMac, lockedTab],
+    () => buildTabOptions(t, isMac, !isCompact, lockedTab),
+    [isCompact, isMac, lockedTab, t],
   );
   const selectableHosts = useMemo(() => selectableAddProjectHosts(state), [state]);
   const header = useMemo(
     () => ({
-      title: "Add project",
+      title: t("sidebar.actions.addProject"),
       titleTestID: "add-project-flow-title",
       actions:
         selectableHosts.length > 1 && state.hostId ? (
@@ -236,12 +240,14 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
           />
         ) : undefined,
     }),
-    [selectHost, selectableHosts, state.hostId, submitting],
+    [selectHost, selectableHosts, state.hostId, submitting, t],
   );
 
   // On a pointer layout the failure sits left of the button; compact stacks it above a
   // full-width button.
-  const problem = failure ?? (offline && host ? `${host.label} is offline` : null);
+  const problem =
+    failure ??
+    (offline && host ? t("workspace.route.hostOffline", { hostName: host.label }) : null);
   const failureLine = problem ? (
     <Text style={styles.failure} numberOfLines={2} testID="add-project-flow-error">
       {problem}
@@ -361,6 +367,7 @@ function HostPill({
   onSelect: (hostId: string) => void;
   disabled: boolean;
 }) {
+  const { t } = useTranslation();
   const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const openPicker = useCallback(() => setOpen(true), []);
@@ -380,7 +387,7 @@ function HostPill({
       onOpenChange={setOpen}
       anchorRef={anchorRef}
       searchable={false}
-      title="Host"
+      title={t("newWorkspace.fields.host")}
       desktopPlacement="bottom-end"
       desktopMinWidth={240}
       hostOptionTestID={hostOptionTestID}
@@ -388,9 +395,9 @@ function HostPill({
       <FieldTrigger
         ref={anchorRef}
         variant="badge"
-        label="Host"
-        accessibilityLabel="Project host"
-        tooltip="Host"
+        label={t("newWorkspace.fields.host")}
+        accessibilityLabel={t("addProject.projectHost")}
+        tooltip={t("newWorkspace.fields.host")}
         icon={renderIcon}
         value={label}
         onPress={openPicker}
@@ -406,6 +413,7 @@ const TAB_KEYS = ["mod", "1–3"];
 
 /** The keys that are not on any control: list movement and tab switching. */
 function KeyHints({ canMove }: { canMove: boolean }) {
+  const { t } = useTranslation();
   const keyboardPresent = useHardwareKeyboardPresent();
   if (!keyboardPresent) return <View />;
   return (
@@ -413,18 +421,19 @@ function KeyHints({ canMove }: { canMove: boolean }) {
       {canMove ? (
         <View style={styles.hint}>
           <Shortcut keys={MOVE_KEYS} />
-          <Text style={styles.hintText}>Move</Text>
+          <Text style={styles.hintText}>{t("addProject.moveSelection")}</Text>
         </View>
       ) : null}
       <View style={styles.hint}>
         <Shortcut keys={TAB_KEYS} />
-        <Text style={styles.hintText}>Switch</Text>
+        <Text style={styles.hintText}>{t("addProject.switchTab")}</Text>
       </View>
     </View>
   );
 }
 
 function NoHosts({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const addHost = useAddHost();
   const handleAddHost = useCallback(() => {
     // The project sheet must release its window before the add-host sheet opens.
@@ -433,14 +442,14 @@ function NoHosts({ onClose }: { onClose: () => void }) {
   }, [addHost, onClose]);
   return (
     <View style={styles.noHosts}>
-      <Text style={styles.noHostsText}>No connected hosts</Text>
+      <Text style={styles.noHostsText}>{t("providerUsage.noHosts")}</Text>
       <Button
         variant="secondary"
         leftIcon={Plus}
         onPress={handleAddHost}
         testID="add-project-flow-add-host"
       >
-        Add host
+        {t("settings.addHost")}
       </Button>
     </View>
   );

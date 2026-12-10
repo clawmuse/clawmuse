@@ -65,6 +65,42 @@ const LARGE_CATALOG = {
 };
 
 test.describe("Cross-provider model search", () => {
+  test("opens the saved recent models in wide and compact pickers", async ({
+    page,
+    withWorkspace,
+  }) => {
+    const workspace = await withWorkspace({ prefix: "recent-model-pickers-" });
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "@paseo:create-agent-preferences",
+        JSON.stringify({
+          recentModels: [
+            { provider: "unavailable-provider", modelId: "gone" },
+            { provider: "mock", modelId: "ten-second-stream" },
+          ],
+        }),
+      );
+    });
+    await gotoWorkspace(page, workspace.workspaceId);
+    await clickNewChat(page);
+    await expectComposerVisible(page);
+    await openModelPicker(page);
+    await page.getByTestId("model-picker-rail-recent").click();
+    const recent = page.getByTestId("model-row-mock-ten-second-stream").filter({ visible: true });
+    await expect(recent).toContainText(MOCK_PROVIDER_LABEL);
+    await expect(page.getByTestId("model-row-unavailable-provider-gone")).toHaveCount(0);
+    await recent.click();
+    await expect(recent).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.getByTestId("combined-model-selector").filter({ visible: true }).first().click();
+    await page.getByTestId("agent-controls-model").click();
+    await page.getByTestId("mobile-model-recent").click();
+    await expect(recent).toContainText(MOCK_PROVIDER_LABEL);
+    await recent.click();
+    await expect(recent).toHaveCount(0);
+  });
+
   test("one query reaches every provider and names each result's provider", async ({ page }) => {
     const provider = await seedModelProvider(STUDIO);
     const profile = await seedAgentProfiles([ROOT_VIEW_PROFILE]);
