@@ -1,0 +1,41 @@
+{
+  "id": "clawmuse/usage-auto-resume",
+  "name": "Usage Auto Resume",
+  "description": "Continue the same conversation after Claude’s five-hour limit or another supported subscription limit resets. Queue follow-ups while you wait.",
+  "translations": {
+    "zh-CN": {
+      "name": "额度恢复自动续跑",
+      "description": "Claude 五小时额度用尽后，等待重置并确认额度恢复，在原会话自动继续；也支持 Codex 和 Antigravity，可在等待期间添加补充消息。"
+    }
+  },
+  "license": "MIT",
+  "requirements": {
+    "paseo": ">=0.12.0"
+  },
+  "categories": ["development"],
+  "author": {
+    "github": "endvin",
+    "name": "ClawMuse"
+  },
+  "repository": {
+    "url": "https://github.com/endvin/clawmuse-plugins",
+    "commit": "cf9d635a33664d550914f3db42771245b2692131"
+  },
+  "artifact": {
+    "kind": "git",
+    "remote": "https://github.com/endvin/clawmuse-plugins.git",
+    "commit": "cf9d635a33664d550914f3db42771245b2692131",
+    "pluginPath": "usage-auto-resume"
+  },
+  "media": [
+    "https://raw.githubusercontent.com/endvin/clawmuse-plugins/cf9d635a33664d550914f3db42771245b2692131/usage-auto-resume/assets/auto-resume.png"
+  ],
+  "submittedAt": "2026-12-11T08:44:47Z",
+  "reviewedAt": "2026-12-11T08:44:47Z",
+  "updatedAt": "2026-12-11T08:44:47Z",
+  "publishedAt": "2026-12-11T08:44:47Z",
+  "readme": "Usage Auto Resume schedules a continue prompt for the same Codex, Claude, or Antigravity agent when a usage limit stops its work. Known resets have a two-minute buffer. Codex and Claude require fresh account and usage checks before sending; Antigravity follows the notice's reset without account or quota verification.\n\nThe Auto Resume sidebar screen groups reservations by day, showing time, status, conversation, provider and workspace. Switch a reservation off, delay it by ten minutes, enter another time, or turn the displayed reservations off together. Verification waits show the next check time.\n\n## Setup\n\nSelect the host that runs your agents, open **Settings → Host → Plugins → Browse**, and install **Usage Auto Resume**. Each host manages the plugin independently.\n\nRequires Paseo daemon and app 0.12.0 or later, plugins enabled, existing CLI logins and a running daemon host. Built-in and derived providers start on; per-provider switches apply immediately. Turning a provider off cancels its pending reservations. Turning it back on does not restore them.\n\nClaude on macOS reads the selected profile’s Keychain or fallback credential file. API-key and external billing routes are excluded.\n\n## Data and limits\n\nThe plugin reads agent state, recent notices, provider configuration and CLI credentials. Account/usage requests use OAuth tokens without refreshing them; tokens are never saved in jobs or logged. Reservations are stored locally. Resume prompts reach the existing agent's provider through Paseo.\n\nNew messages, active turns, closed or archived agents and pending permissions cancel resumes. Unverified Codex/Claude authentication or usage waits. Reservations survive restarts; checks need a lifecycle event or Auto Resume request to reconnect the API. Subagent continuation depends on the parent's tools.\n\nClawMuse adds a durable text queue: save follow-ups while quota is exhausted; the existing continue prompt completes first, then queued messages run one turn at a time. Manage the queue from the composer or Auto Resume.\n",
+  "overviewTranslations": {
+    "zh-CN": "Usage Auto Resume 在 Codex、Claude 或 Antigravity Agent 因额度限制停止时，为同一个 Agent 安排继续提示。已知的重置时间有两分钟缓冲。Codex 和 Claude 需要在发送前重新检查账户和额度；Antigravity 直接按通知中的重置时间继续，不做账户或额度验证。\n\nAuto Resume 侧边栏页面按天分组成员恢复计划，显示时间、状态、会话、提供方和工作区。可以关闭某条计划、延后十分钟、输入其他时间，或将已显示的计划一并关闭。验证等待会显示下次检查时间。\n\n## 安装要求\n\n选中运行 Agent 的主机，进入「设置 → 主机 → 插件 → 浏览」，搜索「额度恢复自动续跑」并安装。每台主机独立管理。\n\n需要 Paseo daemon 和 app 0.12.0 或更高版本、已启用插件、已有 CLI 登录和一个运行中的 daemon 主机。内置和派生提供方默认开启；按提供方的开关立即生效。关闭提供方会取消其待处理的恢复计划，重新打开不会恢复。\n\nmacOS 上的 Claude 会读取所选 profile 的 Keychain 或备用凭据文件。API key 和外部计费通道不在范围内。\n\n## 数据与限制\n\n插件读取 Agent 状态、最近的通知、提供方配置和 CLI 凭据。账户和额度请求使用 OAuth token，但不刷新它们；token 不会存入任务也不会写日志。恢复计划保存在本地。继续提示通过 Paseo 送达现有 Agent 的提供方。\n\n新消息、进行中的回合、已关闭或已归档的 Agent，以及待批准的权限都会取消恢复。未验证的 Codex/Claude 登录或额度会进入等待。恢复计划跨重启保留；检查需要生命周期事件或 Auto Resume 请求来重新接入 API。子 Agent 的继续取决于父 Agent 的工具。\n\nClawMuse 增加了持久化文本队列：额度耗尽时可保存补充内容；现有的继续提示先完成，随后队列中的消息逐回合执行。可从输入框旁或 Auto Resume 页面管理队列。\n"
+  }
+}

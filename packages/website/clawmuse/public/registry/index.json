@@ -78,8 +78,45 @@
       "updatedAt": "2026-12-05T06:16:57Z",
       "publishedAt": "2026-12-05T06:16:57Z",
       "media": []
+    },
+    {
+      "id": "clawmuse/usage-auto-resume",
+      "name": "Usage Auto Resume",
+      "description": "Continue the same conversation after Claude’s five-hour limit or another supported subscription limit resets. Queue follow-ups while you wait.",
+      "translations": {
+        "zh-CN": {
+          "name": "额度恢复自动续跑",
+          "description": "Claude 五小时额度用尽后，等待重置并确认额度恢复，在原会话自动继续；也支持 Codex 和 Antigravity，可在等待期间添加补充消息。"
+        }
+      },
+      "license": "MIT",
+      "requirements": {
+        "paseo": ">=0.12.0"
+      },
+      "categories": ["development"],
+      "author": {
+        "github": "endvin",
+        "name": "ClawMuse"
+      },
+      "repository": {
+        "url": "https://github.com/endvin/clawmuse-plugins",
+        "commit": "cf9d635a33664d550914f3db42771245b2692131"
+      },
+      "artifact": {
+        "kind": "git",
+        "remote": "https://github.com/endvin/clawmuse-plugins.git",
+        "commit": "cf9d635a33664d550914f3db42771245b2692131",
+        "pluginPath": "usage-auto-resume"
+      },
+      "media": [
+        "https://raw.githubusercontent.com/endvin/clawmuse-plugins/cf9d635a33664d550914f3db42771245b2692131/usage-auto-resume/assets/auto-resume.png"
+      ],
+      "submittedAt": "2026-12-11T08:44:47Z",
+      "reviewedAt": "2026-12-11T08:44:47Z",
+      "updatedAt": "2026-12-11T08:44:47Z",
+      "publishedAt": "2026-12-11T08:44:47Z"
     }
   ],
   "featured": ["clawmuse/device-preview"],
-  "generatedAt": "2026-12-05T06:16:57Z"
+  "generatedAt": "2026-12-11T08:44:47Z"
 }
