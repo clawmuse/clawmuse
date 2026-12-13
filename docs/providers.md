@@ -298,7 +298,9 @@ Declare only what the vendor offers:
 
 - `installUrl` and `updateUrl` link the vendor's own install and update docs.
 - `inspect` reports the version the CLI prints. Versions are opaque: Paseo shows them as written
-  and never parses them.
+  and never parses them. Set `canUpdate: false` when the resolved installation is managed externally
+  (for example, a Codex binary bundled inside `ChatGPT.app`, `Codex.app`, Microsoft Store, Nix, or
+  Cargo) so the app offers **Update instructions** instead of a failing **Update** button.
 - `checkForUpdates` receives the version `inspect` reported as `installedVersion` and asks the
   source the CLI's own updater reads, such as the vendor's release endpoint or the CLI's
   `update --check`. Do not read the version again. Leave it out when that source is inside the binary or
@@ -315,13 +317,14 @@ network. Paseo calls it only after `inspect` reports the CLI installed, and keep
 answer for an hour while `inspect` reports the same version, so a CLI updated outside Paseo is
 checked again once the 30 s inspection expires. `update` runs for minutes, streams output, and is
 aborted only when the daemon stops. A failed update stays on the provider until the next refresh
-of its installation, which tells every client observing the provider's updates that it is gone; a
-running one is never dropped.
+of its installation or until a later inspection observes a different installed version, which tells
+every client observing the provider's updates that it is gone; a running one is never dropped.
 
 The update check only informs. Once `inspect` reports the CLI installed, the app offers **Update**
-for a provider that declares `update`, or **Update instructions** for one that declares only
-`updateUrl`, whatever the check answers and whether the provider has one. The check's answer shows
-beside the action when it has one. Copilot and OpenCode have no check, so they show **Update** alone.
+for a provider that declares `update` unless `inspect` set `canUpdate: false`, or **Update
+instructions** when `updateUrl` is declared without an available updater, whatever the check answers
+and whether the provider has one. The check's answer shows beside the action when it has one.
+Copilot and OpenCode have no check, so they show **Update** alone.
 
 Write the success message for the provider's process model. A CLI that Paseo starts once per agent
 uses `updatedForNewAgents()`. OpenCode agents share one server that keeps the old binary running,

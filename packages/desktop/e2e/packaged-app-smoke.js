@@ -67,16 +67,46 @@ function assertExecutable(filePath, label) {
   }
 }
 
-function getExecutablePath(appPath) {
+// A local build is packaged under its own name, so read the executable's name back from the
+// bundle instead of assuming the release's.
+function readPackagedExecutableName(appPath) {
   if (process.platform === "darwin") {
-    return path.join(appPath, "Contents", "MacOS", EXECUTABLE_NAME);
+    const result = spawnSync(
+      "/usr/bin/plutil",
+      [
+        "-extract",
+        "CFBundleExecutable",
+        "raw",
+        "-o",
+        "-",
+        path.join(appPath, "Contents", "Info.plist"),
+      ],
+      { encoding: "utf8" },
+    );
+    const name = (result.stdout ?? "").trim();
+    if (result.status === 0 && name) return name;
+  }
+  if (process.platform === "linux") {
+    const metadata = JSON.parse(
+      extractFile(path.join(appPath, "resources", "app.asar"), "package.json").toString(),
+    );
+    const desktopName = metadata.clawmuseDesktopBuild?.linuxDesktopName;
+    if (typeof desktopName === "string") return desktopName.replace(/\.desktop$/, "");
+  }
+  return EXECUTABLE_NAME;
+}
+
+function getExecutablePath(appPath) {
+  const executableName = readPackagedExecutableName(appPath);
+  if (process.platform === "darwin") {
+    return path.join(appPath, "Contents", "MacOS", executableName);
   }
 
   if (process.platform === "win32") {
-    return path.join(appPath, `${EXECUTABLE_NAME}.exe`);
+    return path.join(appPath, `${executableName}.exe`);
   }
 
-  return path.join(appPath, EXECUTABLE_NAME);
+  return path.join(appPath, executableName);
 }
 
 function getCliShimPath(appPath) {
@@ -92,7 +122,7 @@ function getCliShimPath(appPath) {
 }
 
 function getMacMainExecutablePath(appPath) {
-  return path.join(appPath, "Contents", "MacOS", EXECUTABLE_NAME);
+  return getExecutablePath(appPath);
 }
 
 function getLaunchCommand(executablePath, args) {
@@ -1021,9 +1051,12 @@ function assertLinuxDesktopIdentity(appPath) {
     const metadata = JSON.parse(
       extractFile(path.join(appPath, "resources", "app.asar"), "package.json").toString(),
     );
-    if (metadata.desktopName !== `${EXECUTABLE_NAME}.desktop`) {
+    // A local build ships its own desktop entry; a release has none recorded and must use its own name.
+    const expectedDesktopName =
+      metadata.clawmuseDesktopBuild?.linuxDesktopName ?? `${EXECUTABLE_NAME}.desktop`;
+    if (metadata.desktopName !== expectedDesktopName) {
       throw new Error(
-        `Packaged Linux desktop identity ${JSON.stringify(metadata.desktopName)} does not match ${EXECUTABLE_NAME}.desktop`,
+        `Packaged Linux desktop identity ${JSON.stringify(metadata.desktopName)} does not match ${expectedDesktopName}`,
       );
     }
   }

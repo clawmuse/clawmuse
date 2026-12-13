@@ -8,6 +8,7 @@ import {
   mergeUsageWidgetState,
   reconcileUsageWidgetComputers,
   selectAutoUsageWidgetDeviceId,
+  sortWidgetSourcesByReset,
   parseUsageWidgetStore,
   toWidgetUsageHistory,
 } from "./usage-widget-sync";
@@ -172,11 +173,55 @@ describe("usage-widget-sync", () => {
     expect(sub.detail?.plan).toBe("Max");
     expect(sub.detail?.rings).toHaveLength(2);
     expect(sub.detail?.legend.map((l) => l.label.split(" ")[0])).toEqual(["5h", "7d"]);
+    expect(sub.windows).toMatchObject([
+      { period: "session", remainingPercent: 62, resetsAtMs: nowMs + 2 * 3_600_000 },
+      { period: "weekly", remainingPercent: 78, resetsAtMs: nowMs + 5 * 86_400_000 },
+    ]);
 
     const bal = snapshot.sources[1]!;
     expect(bal.kind).toBe("balance");
     expect(bal.value).toBe("42.5");
     expect(bal.unit).toBe("$");
+  });
+
+  it("keeps both standard quota windows ahead of scoped limits in the large widget", () => {
+    const { snapshot } = buildHostUsageWidgetSnapshot({
+      reports: [
+        {
+          id: "account",
+          sourceId: "codex",
+          sourceLabel: "Codex",
+          account: {},
+          fetchedAt: "2026-11-08T12:00:00Z",
+          report: {
+            status: "available",
+            windows: [
+              {
+                id: "review:weekly",
+                label: "Review weekly",
+                shortLabel: "Review wk",
+                remainingPct: 11,
+              },
+              {
+                id: "spark:weekly",
+                label: "Spark weekly",
+                shortLabel: "Spark wk",
+                remainingPct: 22,
+              },
+              { id: "weekly", label: "Weekly", remainingPct: 78 },
+              { id: "five_hour", label: "Session", remainingPct: 62 },
+            ],
+          },
+        },
+      ],
+      agents: [],
+      locale: "en",
+    });
+    expect(snapshot.sources[0]?.windows).toMatchObject([
+      { period: "session", remainingPercent: 62 },
+      { period: "weekly", remainingPercent: 78 },
+      { label: "Review wk", remainingPercent: 11 },
+    ]);
   });
 
   it("uses host history without opening agents and preserves a real zero day", () => {
@@ -449,5 +494,226 @@ describe("usage-widget-sync", () => {
       ]);
       expect(reconciledAuto.snapshot.usage.days).toEqual([]);
     }
+  });
+
+  it("splits multi-group Antigravity quotas into Gemini and Claude/GPT rows with 5h before weekly and preserves both when merging hosts", () => {
+    const nowMs = Date.parse("2026-12-13T07:00:00Z");
+    const makeAntigravityReport = (
+      id: string,
+      accountLabel: string | undefined,
+      geminiWeeklyRemaining: number,
+      fetchedAtMs = nowMs - 10_000,
+    ): UsageReportEntry => ({
+      id,
+      sourceId: "antigravity",
+      sourceLabel: "Antigravity",
+      account: accountLabel ? { label: accountLabel } : {},
+      fetchedAt: new Date(fetchedAtMs).toISOString(),
+      successfulAt: new Date(fetchedAtMs).toISOString(),
+      report: {
+        status: "available",
+        windows: [
+          {
+            id: "gemini-weekly",
+            label: "Gemini · Weekly",
+            shortLabel: "Gemini wk",
+            durationSeconds: 604_800,
+            remainingPct: geminiWeeklyRemaining,
+            resetsAt: new Date(nowMs + 68 * 3_600_000).toISOString(),
+          },
+          {
+            id: "gemini-5h",
+            label: "Gemini · 5h",
+            shortLabel: "Gemini 5h",
+            durationSeconds: 18_000,
+            remainingPct: 93,
+            resetsAt: new Date(nowMs + 3.4 * 3_600_000).toISOString(),
+          },
+          {
+            id: "3p-weekly",
+            label: "Claude and GPT · Weekly",
+            shortLabel: "Claude and GPT wk",
+            durationSeconds: 604_800,
+            remainingPct: 75,
+            resetsAt: new Date(nowMs + 81 * 3_600_000).toISOString(),
+          },
+          {
+            id: "disabled",
+            label: "Gemini · Weekly · Disabled",
+            shortLabel: "Gemini wk",
+            usedPct: null,
+            remainingPct: null,
+          },
+        ],
+      },
+    });
+
+    const { snapshot: macSnapshot } = buildHostUsageWidgetSnapshot({
+      reports: [makeAntigravityReport("antigravity:mac", undefined, 35)],
+      agents: [],
+      locale: "zh-CN",
+      nowMs,
+    });
+
+    expect(macSnapshot.sources).toHaveLength(2);
+    expect(macSnapshot.sources[0]).toMatchObject({
+      id: "antigravity:mac:group:gemini",
+      logo: "antigravity",
+      name: "Antigravity",
+      sub: "Gemini",
+      detail: { title: "Antigravity", plan: "Gemini" },
+      windows: [
+        { id: "gemini-5h", period: "session", label: "5h", remainingPercent: 93 },
+        { id: "gemini-weekly", period: "weekly", label: "wk", remainingPercent: 35 },
+      ],
+    });
+    expect(macSnapshot.sources[1]).toMatchObject({
+      id: "antigravity:mac:group:claude-gpt",
+      logo: "antigravity",
+      name: "Antigravity",
+      sub: "Claude/GPT",
+      detail: { title: "Antigravity", plan: "Claude/GPT" },
+      windows: [{ id: "3p-weekly", period: "weekly", label: "wk", remainingPercent: 75 }],
+    });
+
+    // Merging across two hosts keeps both Gemini and Claude/GPT rows while deduplicating per pool.
+    const { snapshot: linuxSnapshot } = buildHostUsageWidgetSnapshot({
+      reports: [makeAntigravityReport("antigravity:linux", undefined, 32, nowMs - 5_000)],
+      agents: [],
+      locale: "zh-CN",
+      nowMs: nowMs + 5_000,
+    });
+    let store = mergeUsageWidgetState(EMPTY_USAGE_WIDGET_STORE, {
+      deviceId: "mac",
+      deviceName: "Mac",
+      nowMs,
+      state: { kind: "snapshot", receivedAtMs: nowMs, deviceName: "Mac", snapshot: macSnapshot },
+    });
+    store = mergeUsageWidgetState(store, {
+      deviceId: "linux",
+      deviceName: "Linux",
+      nowMs: nowMs + 5_000,
+      state: {
+        kind: "snapshot",
+        receivedAtMs: nowMs + 5_000,
+        deviceName: "Linux",
+        snapshot: linuxSnapshot,
+      },
+    });
+    const merged = store.states[AUTO_USAGE_WIDGET_DEVICE_ID];
+    expect(merged?.kind).toBe("snapshot");
+    if (merged?.kind === "snapshot") {
+      expect(merged.snapshot.sources.map((s) => `${s.name}:${s.sub}`)).toEqual([
+        "Antigravity:Gemini",
+        "Antigravity:Claude/GPT",
+      ]);
+      expect(merged.snapshot.sources[0]?.windows?.[1]?.remainingPercent).toBe(32);
+      expect(merged.snapshot.sources[0]?.hostNames).toEqual(["Mac", "Linux"]);
+      expect(merged.snapshot.sources[1]?.hostNames).toEqual(["Mac", "Linux"]);
+    }
+  });
+
+  it("sorts widget overview sources by soonest weekly reset time with balances last", () => {
+    const nowMs = Date.parse("2026-12-13T08:00:00Z");
+    const hour = 3_600_000;
+    const { snapshot } = buildHostUsageWidgetSnapshot({
+      reports: [
+        {
+          id: "antigravity:endtoo",
+          sourceId: "antigravity",
+          sourceLabel: "Antigravity",
+          account: { label: "endtoo@gmail.com" },
+          fetchedAt: new Date(nowMs - 5_000).toISOString(),
+          report: {
+            status: "available",
+            windows: [
+              {
+                id: "gemini-5h",
+                label: "Gemini · 5h",
+                shortLabel: "Gemini 5h",
+                durationSeconds: 18_000,
+                remainingPct: 96,
+                resetsAt: new Date(nowMs + 2.8 * hour).toISOString(),
+              },
+              {
+                id: "gemini-weekly",
+                label: "Gemini · Weekly",
+                shortLabel: "Gemini wk",
+                durationSeconds: 604_800,
+                remainingPct: 6,
+                resetsAt: new Date(nowMs + 1.5 * hour).toISOString(),
+              },
+              {
+                id: "3p-weekly",
+                label: "Claude/GPT · Weekly",
+                shortLabel: "Claude/GPT wk",
+                durationSeconds: 604_800,
+                remainingPct: 53,
+                resetsAt: new Date(nowMs + 130 * hour).toISOString(),
+              },
+            ],
+          },
+        },
+        {
+          id: "codex:late",
+          sourceId: "codex",
+          sourceLabel: "Codex",
+          account: { label: "endtonet@gmail.com" },
+          fetchedAt: new Date(nowMs - 5_000).toISOString(),
+          report: {
+            status: "available",
+            planLabel: "pro",
+            windows: [
+              {
+                id: "weekly",
+                label: "Weekly",
+                remainingPct: 98,
+                resetsAt: new Date(nowMs + 158 * hour).toISOString(),
+              },
+            ],
+            balances: [{ id: "credits", label: "Credits", remaining: 7922, unit: "credits" }],
+          },
+        },
+        {
+          id: "claude:soon",
+          sourceId: "claude",
+          sourceLabel: "Claude",
+          account: { label: "to@toclips.com" },
+          fetchedAt: new Date(nowMs - 5_000).toISOString(),
+          report: {
+            status: "available",
+            planLabel: "Pro",
+            windows: [
+              {
+                id: "session",
+                label: "5h",
+                remainingPct: 0,
+                resetsAt: new Date(nowMs + 2.6 * hour).toISOString(),
+              },
+              {
+                id: "weekly",
+                label: "Weekly",
+                remainingPct: 61,
+                resetsAt: new Date(nowMs + 16 * hour).toISOString(),
+              },
+            ],
+          },
+        },
+      ],
+      agents: [],
+      deviceName: "Mac",
+      locale: "zh-CN",
+      nowMs,
+    });
+
+    expect(
+      sortWidgetSourcesByReset(snapshot.sources, nowMs).map((s) => `${s.name}:${s.sub ?? ""}`),
+    ).toEqual([
+      "endtoo@gmail.com:Gemini",
+      "to@toclips.com:Pro",
+      "endtoo@gmail.com:Claude/GPT",
+      "endtonet@gmail.com:pro",
+      "Credits:pro",
+    ]);
   });
 });

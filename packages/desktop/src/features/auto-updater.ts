@@ -7,6 +7,7 @@ import { UUID } from "builder-util-runtime";
 import log from "electron-log/main";
 import { autoUpdater as electronUpdater } from "electron-updater";
 import { MacBundleUpdater } from "./mac-bundle-updater.js";
+import { isLocalDesktopBuild } from "../build-variant.js";
 
 const autoUpdater = process.platform === "darwin" ? new MacBundleUpdater() : electronUpdater;
 import { getDesktopSettingsStore } from "../settings/desktop-settings-electron.js";
@@ -401,7 +402,8 @@ const appUpdatePacing = createAppUpdatePacing({
 
 const appUpdateService = createAppUpdateService({
   runtime: new ElectronAppUpdateRuntime(),
-  isPackaged: () => app.isPackaged,
+  // A local build ships no update configuration. It updates as little as an unpackaged checkout.
+  isPackaged: () => app.isPackaged && !isLocalDesktopBuild(),
   now: () => Date.now(),
   bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
   pacing: appUpdatePacing,
@@ -436,7 +438,7 @@ const appUpdateService = createAppUpdateService({
  * update cooldown. Call once when the app is ready. Never rejects.
  */
 export function startAppUpdatePacing(): Promise<void> {
-  if (!app.isPackaged) return Promise.resolve();
+  if (!app.isPackaged || isLocalDesktopBuild()) return Promise.resolve();
   return appUpdatePacing.start();
 }
 

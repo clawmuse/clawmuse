@@ -210,17 +210,17 @@ describe("resolveUsageHostId", () => {
 });
 
 describe("resolveUsageModalHostId", () => {
-  it("shows the picked host while it stays connected, even one that cannot report usage", () => {
+  it("keeps the selected computer when offline history is available", () => {
     expect(resolveUsageModalHostId({ pickedServerId: "old", activeServerId: "b", hosts })).toBe(
       "old",
     );
     expect(resolveUsageModalHostId({ pickedServerId: "offline", activeServerId: "b", hosts })).toBe(
-      ALL_HOSTS_OPTION_ID,
+      "offline",
     );
   });
 
-  it("defaults to all connected hosts regardless of the active workspace", () => {
-    for (const pickedServerId of [null, ALL_HOSTS_OPTION_ID, "offline"]) {
+  it("defaults to all available hosts regardless of the active workspace", () => {
+    for (const pickedServerId of [null, ALL_HOSTS_OPTION_ID, "removed"]) {
       for (const activeServerId of ["b", null, "old", "offline"]) {
         const choice = { pickedServerId, activeServerId, hosts };
         expect(resolveUsageModalHostId(choice)).toBe(ALL_HOSTS_OPTION_ID);
@@ -503,6 +503,40 @@ describe("resolveAgentUsageView", () => {
       }),
     ).toEqual({ kind: "error", message: "Unable to load usage: Unknown agent" });
   });
+});
+
+it("shows one actionable message when Antigravity logins fail for the same reason", async () => {
+  const report = {
+    status: "error",
+    error: "Antigravity launch does not contain the acp subcommand",
+  } as const;
+  const failure: UsageReportEntry = {
+    ...entry({ sourceId: "antigravity" }),
+    sourceLabel: "Antigravity",
+    report,
+    loginErrors: [
+      { harness: "Antigravity", report },
+      { harness: "Antigravity", report },
+      { harness: "Other", report: { status: "error", error: "Unknown failure" } },
+    ],
+  };
+  const guidance = "请在这台主机的 Antigravity 启动配置中启用 ACP，然后刷新用量。";
+  await i18n.loadLanguages("zh-CN");
+  const t = i18n.getFixedT("zh-CN");
+  expect(resolveUsageReport(failure, t).messages).toEqual([guidance, "Other: Unknown failure"]);
+  expect(resolveUsageReport({ ...failure, loginErrors: undefined }, t).messages).toEqual([
+    guidance,
+  ]);
+});
+
+it("suggests refreshing again after a usage lookup times out", () => {
+  const failure: UsageReportEntry = {
+    ...entry({}),
+    report: { status: "error", error: "Usage fetch timed out" },
+  };
+  expect(resolveUsageReport(failure, i18n.t).messages).toEqual([
+    "Reading usage took too long. Try refreshing in a moment.",
+  ]);
 });
 
 it("resolves retained usage and successful time without inventing old-daemon history", () => {

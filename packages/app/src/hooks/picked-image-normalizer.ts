@@ -14,14 +14,22 @@ export interface ExpoImagePickerAssetLike {
   /** Pixel size reported by the picker; 0 or missing when the system did not provide it. */
   width?: number | null;
   height?: number | null;
+  /** File byte length reported by the picker, when available. */
+  fileSize?: number | null;
 }
 
 /**
- * Longest edge, in pixels, applied when converting HEIC/HEIF camera photos to JPEG.
- * Already-supported JPEG/PNG assets keep their original resolution and quality.
+ * Longest edge, in pixels, matching the daemon's MAX_IMAGE_DIMENSION ceiling so
+ * mobile images skip slow server-side WASM resampling and shrink relay upload traffic.
  */
 export const MAX_PICKED_IMAGE_EDGE = 2000;
+/**
+ * Supported JPEG/PNG assets above this size are re-encoded as JPEG before upload so
+ * large lossless screenshots stay fast over mobile uplinks and relays.
+ */
+export const MAX_PASSTHROUGH_IMAGE_BYTES = 1024 * 1024;
 const JPEG_COMPRESS = 0.85;
+const NORMALIZE_CONCURRENCY = 3;
 
 export interface RenderPickedImageOptions {
   format: "jpeg" | "png";
@@ -33,6 +41,7 @@ export interface RenderPickedImageOptions {
 
 export type RenderPickedImage = (uri: string, options: RenderPickedImageOptions) => Promise<string>;
 export type ReadPickedImageHeader = (uri: string) => Promise<Uint8Array | null>;
+export type ReadPickedImageFileSize = (uri: string) => Promise<number | null>;
 
 interface SupportedPickedImageFormat {
   mimeType: "image/jpeg" | "image/png";
@@ -172,13 +181,49 @@ function convertedFormat(
   return isHeifAsset(asset, header) ? JPEG_FORMAT : PNG_FORMAT;
 }
 
-function resizeToFit(asset: ExpoImagePickerAssetLike): RenderPickedImageOptions["resize"] {
-  const width = asset.width ?? 0;
-  const height = asset.height ?? 0;
-  if (width <= 0 || height <= 0 || Math.max(width, height) <= MAX_PICKED_IMAGE_EDGE) {
+interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
+function readPngHeaderDimensions(header: Uint8Array | null): ImageDimensions | null {
+  if (
+    !header ||
+    header.length < 24 ||
+    detectHeaderFormat(header) !== PNG_FORMAT ||
+    header[12] !== 0x49 || // I
+    header[13] !== 0x48 || // H
+    header[14] !== 0x44 || // D
+    header[15] !== 0x52 // R
+  ) {
     return null;
   }
-  return width >= height ? { width: MAX_PICKED_IMAGE_EDGE } : { height: MAX_PICKED_IMAGE_EDGE };
+  const width =
+    ((header[16]! << 24) | (header[17]! << 16) | (header[18]! << 8) | header[19]!) >>> 0;
+  const height =
+    ((header[20]! << 24) | (header[21]! << 16) | (header[22]! << 8) | header[23]!) >>> 0;
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+function resolveAssetDimensions(
+  asset: ExpoImagePickerAssetLike,
+  header: Uint8Array | null,
+): ImageDimensions | null {
+  const width = asset.width ?? 0;
+  const height = asset.height ?? 0;
+  if (width > 0 && height > 0) {
+    return { width, height };
+  }
+  return readPngHeaderDimensions(header);
+}
+
+function resizeToFit(dimensions: ImageDimensions | null): RenderPickedImageOptions["resize"] {
+  if (!dimensions || Math.max(dimensions.width, dimensions.height) <= MAX_PICKED_IMAGE_EDGE) {
+    return null;
+  }
+  return dimensions.width >= dimensions.height
+    ? { width: MAX_PICKED_IMAGE_EDGE }
+    : { height: MAX_PICKED_IMAGE_EDGE };
 }
 
 function replaceFileExtension(
@@ -192,16 +237,58 @@ function replaceFileExtension(
   return fileName.replace(/\.[^./\\]+$/, "") + `.${extension}`;
 }
 
+async function resolveAssetFileSize(
+  asset: ExpoImagePickerAssetLike,
+  readFileSize?: ReadPickedImageFileSize,
+): Promise<number | null> {
+  if (typeof asset.fileSize === "number" && Number.isFinite(asset.fileSize) && asset.fileSize > 0) {
+    return asset.fileSize;
+  }
+  if (!readFileSize) {
+    return null;
+  }
+  const size = await readFileSize(asset.uri);
+  return typeof size === "number" && Number.isFinite(size) && size > 0 ? size : null;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = Array.from<R>({ length: items.length });
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const current = nextIndex;
+        nextIndex += 1;
+        results[current] = await worker(items[current]!);
+      }
+    }),
+  );
+
+  return results;
+}
+
 export async function normalizePickedImageAssetsWith(
   assets: readonly ExpoImagePickerAssetLike[],
   render: RenderPickedImage,
   readHeader?: ReadPickedImageHeader,
+  readFileSize?: ReadPickedImageFileSize,
 ): Promise<PickedImageAttachmentInput[]> {
-  return await Promise.all(
-    assets.map(async (asset) => {
-      const header = readHeader ? await readHeader(asset.uri) : null;
-      const supportedFormat = pickedAssetSupportedFormat(asset, header);
-      if (supportedFormat) {
+  return await mapWithConcurrency(assets, NORMALIZE_CONCURRENCY, async (asset) => {
+    const header = readHeader ? await readHeader(asset.uri) : null;
+    const supportedFormat = pickedAssetSupportedFormat(asset, header);
+    const resize = resizeToFit(resolveAssetDimensions(asset, header));
+
+    if (supportedFormat) {
+      const fileSize = resize ? null : await resolveAssetFileSize(asset, readFileSize);
+      const isOverByteBudget = fileSize !== null && fileSize > MAX_PASSTHROUGH_IMAGE_BYTES;
+      if (!resize && !isOverByteBudget) {
         return {
           source: { kind: "file_uri", uri: asset.uri },
           mimeType: supportedFormat.mimeType,
@@ -209,19 +296,30 @@ export async function normalizePickedImageAssetsWith(
         };
       }
 
-      const outputFormat = convertedFormat(asset, header);
-      const resize = isHeifAsset(asset, header) ? resizeToFit(asset) : null;
       const renderedUri = await render(asset.uri, {
-        format: outputFormat.render,
+        format: JPEG_FORMAT.render,
         compress: JPEG_COMPRESS,
         resize,
       });
 
       return {
         source: { kind: "file_uri", uri: renderedUri },
-        mimeType: outputFormat.mimeType,
-        fileName: replaceFileExtension(asset.fileName, outputFormat.extension),
+        mimeType: JPEG_FORMAT.mimeType,
+        fileName: replaceFileExtension(asset.fileName, JPEG_FORMAT.extension),
       };
-    }),
-  );
+    }
+
+    const outputFormat = convertedFormat(asset, header);
+    const renderedUri = await render(asset.uri, {
+      format: outputFormat.render,
+      compress: JPEG_COMPRESS,
+      resize,
+    });
+
+    return {
+      source: { kind: "file_uri", uri: renderedUri },
+      mimeType: outputFormat.mimeType,
+      fileName: replaceFileExtension(asset.fileName, outputFormat.extension),
+    };
+  });
 }

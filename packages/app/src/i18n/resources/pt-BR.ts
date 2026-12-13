@@ -307,6 +307,8 @@ export const ptBR: TranslationResources = {
       dropFilesHere: "Solte arquivos aqui",
       openImage: "Abrir anexo de imagem",
       removeAttachment: "Remover anexo",
+      uploadingImage: "Enviando imagem…",
+      uploadingImages: "Enviando imagens ({{current}}/{{total}})…",
       removeImage: "Remover anexo de imagem",
       removeFile: "Remover anexo de arquivo",
       openGithub: "Abrir {{kind}} {{number}}",
@@ -314,6 +316,10 @@ export const ptBR: TranslationResources = {
       element: "Elemento",
       openBrowserElement: "Abrir anexo de elemento do navegador",
       removeBrowserElement: "Remover anexo de elemento do navegador",
+      openContext: "Abrir anexo de contexto",
+      removeContext: "Remover anexo de contexto",
+      openChatHistory: "Abrir anexo do histórico de chat",
+      removeChatHistory: "Remover anexo do histórico de chat",
       openReview: "Abrir anexo de revisão",
       removeReview: "Remover anexo de revisão",
     },
@@ -508,8 +514,12 @@ export const ptBR: TranslationResources = {
       imagePreviewUnavailable: "Prévia da imagem indisponível.",
       imagePreviewLoadFailed: "Não foi possível carregar a prévia da imagem.",
       review: "Revisão",
+      comment: "Comentário",
+      checkLogs: "Logs de verificação",
       commentsOne: "1 comentário",
       commentsMany: "{{count}} comentários",
+      chatHistory: "Histórico de chat",
+      previousConversation: "Conversa anterior",
       textAttachment: "Anexo de texto",
       text: "Texto",
       file: "Arquivo",
@@ -1580,12 +1590,6 @@ export const ptBR: TranslationResources = {
       search: "Buscar",
       schedules: "Agendamentos",
       goals: "Objetivos",
-    },
-    worktreeSetup: {
-      title: "Configurar scripts de worktree",
-      description:
-        "Adicione comandos de configuração para que novos worktrees instalem dependências e se preparem automaticamente.",
-      openProjectSettings: "Abrir configurações do projeto",
     },
     project: {
       actions: {
@@ -2858,6 +2862,8 @@ export const ptBR: TranslationResources = {
     displayAs: "Porcentagens",
     displayUsed: "Usado",
     displayRemaining: "Restante",
+    hideEmail: "Ocultar e-mail",
+    showEmail: "Mostrar e-mail",
     showInSidebar: "Resumo na barra lateral",
     showInSidebarHint: "Os períodos fixados aparecem no rodapé da barra lateral",
     runToRefresh: "Execute {{command}} para atualizar.",
@@ -2887,8 +2893,11 @@ export const ptBR: TranslationResources = {
     clientUnavailable: "A conexão com o host não está pronta",
     retry: "Tentar novamente",
     tooltipLoading: "Carregando uso do plano...",
+    antigravityAcpRequired:
+      "Ative o ACP na configuração de inicialização do Antigravity neste host e atualize os dados de uso.",
+    fetchTimedOut: "A leitura dos dados de uso demorou demais. Tente atualizar daqui a pouco.",
     status: {
-      error: "Erro",
+      readFailed: "Não foi possível ler o uso",
       unavailable: "Indisponível",
     },
     values: {

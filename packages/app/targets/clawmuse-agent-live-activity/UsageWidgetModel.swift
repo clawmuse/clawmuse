@@ -23,8 +23,23 @@ struct WidgetSource: Decodable, Identifiable {
   var stale: Bool? = nil
   /// Will reset with quota unused at the current pace; the reset time colors as it nears.
   var unusedAtReset: Bool? = nil
+  /// Plan or model-pool subtitle shown under the account name (e.g. "Pro", "Gemini", "Claude/GPT").
+  var sub: String? = nil
   /// The panel's detail ring; drawn when the widget shows a single source.
   var detail: WidgetDetail? = nil
+  var windows: [WidgetQuotaWindow]? = nil
+
+  var isSplitGroup: Bool { id.contains(":group:") }
+}
+
+@available(iOS 17.0, *)
+struct WidgetQuotaWindow: Decodable {
+  let period: String?
+  let label: String
+  let remainingPercent: Int
+  let color: String
+  let resetsAtMs: Double?
+  let unusedAtReset: Bool
 }
 
 @available(iOS 17.0, *)
@@ -87,6 +102,24 @@ struct WidgetUsage: Decodable {
     Array(zip(days, daily).map { date, day in
       (date: date, tokens: day.totalTokens.isFinite ? max(0, day.totalTokens) : 0)
     }.sorted { $0.date < $1.date }.suffix(7))
+  }
+
+  func tokenTotals(at date: Date, timeZone: TimeZone = .current) -> (today: Double?, yesterday: Double?, week: Double?) {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = calendar
+    formatter.timeZone = timeZone
+    formatter.dateFormat = "yyyy-MM-dd"
+
+    let readings = Dictionary(zip(days, daily.map(\.totalTokens)), uniquingKeysWith: { _, latest in latest })
+    let week = (0..<7).map { offset in
+      calendar.date(byAdding: .day, value: -offset, to: date)
+        .flatMap { readings[formatter.string(from: $0)] }
+    }
+    let reported = week.compactMap { $0 }
+    return (week[0], week[1], reported.count == 7 ? reported.reduce(0, +) : nil)
   }
 }
 
@@ -194,7 +227,9 @@ enum WidgetState: Decodable {
     var found: [WidgetSource] = []
     for key in keys.map(AccountKey.init(encoded:)) {
       let source = sources.first(where: { $0.id == key.id && $0.logo == key.logo && $0.name == key.name })
-        ?? sources.first(where: { $0.logo == key.logo && $0.name == key.name })
+        ?? sources.first(where: {
+          $0.logo == key.logo && $0.name == key.name && (key.sub == nil || $0.sub == key.sub)
+        })
       if let source, !found.contains(where: { $0.id == source.id }) { found.append(source) }
     }
     return found
@@ -208,6 +243,7 @@ struct AccountKey {
   let id: String
   let logo: String?
   let name: String
+  let sub: String?
 
   private static let separator: Character = "\u{1F}"
 
@@ -215,16 +251,22 @@ struct AccountKey {
     id = source.id
     logo = source.logo
     name = source.name
+    sub = source.isSplitGroup ? source.sub : nil
   }
 
   init(encoded: String) {
     let parts = encoded.split(separator: Self.separator, omittingEmptySubsequences: false).map(String.init)
     id = parts.first ?? ""
     logo = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
-    name = parts.count > 2 ? parts[2...].joined(separator: String(Self.separator)) : ""
+    name = parts.count > 2 ? parts[2] : ""
+    sub = parts.count > 3 && !parts[3].isEmpty ? parts[3] : nil
   }
 
-  var encoded: String { [id, logo ?? "", name].joined(separator: String(Self.separator)) }
+  var encoded: String {
+    var parts = [id, logo ?? "", name]
+    if let sub, !sub.isEmpty { parts.append(sub) }
+    return parts.joined(separator: String(Self.separator))
+  }
 }
 
 /// `UsageWidgetStore` in the app: every computer's latest state and the automatic choice.
@@ -269,11 +311,13 @@ struct WidgetStore: Decodable {
 struct WidgetFormat {
   let snapshot: WidgetSnapshot?
   let now: Date
+  var language: Locale? = nil
 
-  var locale: Locale { Locale(identifier: snapshot?.locale ?? Locale.preferredLanguages.first ?? "en") }
+  var locale: Locale { language ?? Locale(identifier: snapshot?.locale ?? Locale.preferredLanguages.first ?? "en") }
 
   func s(_ key: String, _ values: [String: String] = [:]) -> String {
-    var text = snapshot?.strings[key] ?? WidgetText.fallback(key, locale: locale)
+    let cached = language == nil ? snapshot?.strings[key] : nil
+    var text = cached ?? WidgetText.fallback(key, locale: locale)
     for (name, value) in values { text = text.replacingOccurrences(of: "{{\(name)}}", with: value) }
     return text
   }
@@ -305,6 +349,13 @@ struct WidgetFormat {
     return "\(Int(max(0, value).rounded()))"
   }
 
+  func quotaTokens(_ value: Double) -> String {
+    guard isChinese else { return tokens(value) }
+    guard let hint = chineseTokenHint(value) else { return value.formatted(.number.precision(.fractionLength(0)).locale(locale)) }
+    let script = locale.language.maximalIdentifier.split(separator: "-").dropFirst().first
+      return script == "Hant" ? hint.replacingOccurrences(of: "\u{4ebf}", with: "\u{5104}").replacingOccurrences(of: "\u{4e07}", with: "\u{842c}") : hint
+  }
+
   var isChinese: Bool {
     (locale.language.languageCode?.identifier ?? locale.identifier).lowercased().hasPrefix("zh")
   }
@@ -334,7 +385,11 @@ struct WidgetFormat {
   /// "5\u{5929}9\u{65f6}" from the reset time, so the countdown stays right between refreshes.
   /// `coarse` keeps only the largest unit for the narrow small widget.
   func when(_ source: WidgetSource, coarse: Bool = false) -> String {
-    guard let resetsAtMs = source.resetsAtMs else { return source.when }
+    countdown(to: source.resetsAtMs, coarse: coarse) ?? source.when
+  }
+
+  func countdown(to resetsAtMs: Double?, coarse: Bool = false) -> String? {
+    guard let resetsAtMs else { return nil }
     let ms = resetsAtMs - now.timeIntervalSince1970 * 1000
     if ms <= 0 { return WidgetText.text("reset", locale: locale) }
     let minutes = max(1, Int(ms / 60_000))
@@ -348,7 +403,11 @@ struct WidgetFormat {
   /// will go unused, a day or less to go is yellow, six hours or less red. Counted from now, so a
   /// widget that has not been refreshed still turns red on time.
   func resetLevel(_ source: WidgetSource) -> String {
-    guard source.unusedAtReset == true, let resetsAtMs = source.resetsAtMs else { return "normal" }
+    resetLevel(to: source.resetsAtMs, unusedAtReset: source.unusedAtReset == true)
+  }
+
+  func resetLevel(to resetsAtMs: Double?, unusedAtReset: Bool) -> String {
+    guard unusedAtReset, let resetsAtMs else { return "normal" }
     let leftHours = (resetsAtMs - now.timeIntervalSince1970 * 1000) / 3_600_000
     if leftHours <= 0 { return "normal" }
     if leftHours <= 6 { return "error" }
@@ -414,6 +473,8 @@ struct WidgetFormat {
 enum WidgetText {
   private static let table: [String: [String: String]] = [
     "zh-Hans": [
+      "quotaSession": "5 \u{5c0f}\u{65f6}", "quotaWeekly": "\u{5468}\u{9650}\u{989d}", "yesterday": "\u{6628}\u{5929}", "lastSevenDays": "\u{8fd1} 7 \u{5929}",
+      "noHistoryTitle": "\u{6682}\u{65e0}\u{5386}\u{53f2}\u{7528}\u{91cf}", "reportedCost": "\u{5df2}\u{4e0a}\u{62a5}\u{8d39}\u{7528}", "noCostData": "\u{6682}\u{65e0}\u{8d39}\u{7528}\u{6570}\u{636e}",
       "quotaName": "\u{8ba2}\u{9605}\u{4f59}\u{91cf}", "quotaDescription": "\u{6bcf}\u{4e2a}\u{8ba2}\u{9605}\u{8fd8}\u{5269}\u{591a}\u{5c11}、\u{4ec0}\u{4e48}\u{65f6}\u{5019}\u{56de}\u{6ee1}。",
       "usageName": "\u{6bcf}\u{65e5}\u{7528}\u{91cf}", "usageDescription": "\u{4eca}\u{5929}\u{7528}\u{4e86}\u{591a}\u{5c11}，\u{548c}\u{6700}\u{8fd1}\u{6bcf}\u{5929}\u{7684}\u{8d70}\u{52bf}。",
       "emptyTitle": "\u{8fd8}\u{6ca1}\u{8bfb}\u{5230}\u{4f59}\u{91cf}", "emptyBody": "\u{6253}\u{5f00} ClawMuse \u{8fde}\u{4e0a}\u{4e00}\u{53f0}\u{7535}\u{8111}，\u{8fd9}\u{91cc}\u{5c31}\u{4f1a}\u{663e}\u{793a}\u{6bcf}\u{4e2a}\u{8ba2}\u{9605}\u{8fd8}\u{5269}\u{591a}\u{5c11}、\u{4ec0}\u{4e48}\u{65f6}\u{5019}\u{56de}\u{6ee1}。",
@@ -431,6 +492,8 @@ enum WidgetText {
       "durationShort.hours": "{{h}}\u{65f6}", "durationShort.minutes": "{{m}}\u{5206}",
     ],
     "zh-Hant": [
+      "quotaSession": "5 \u{5c0f}\u{6642}", "quotaWeekly": "\u{9031}\u{9650}\u{984d}", "yesterday": "\u{6628}\u{5929}", "lastSevenDays": "\u{8fd1} 7 \u{5929}",
+      "noHistoryTitle": "\u{66ab}\u{7121}\u{6b77}\u{53f2}\u{7528}\u{91cf}", "reportedCost": "\u{5df2}\u{56de}\u{5831}\u{8cbb}\u{7528}", "noCostData": "\u{66ab}\u{7121}\u{8cbb}\u{7528}\u{8cc7}\u{6599}",
       "quotaName": "\u{8a02}\u{95b1}\u{9918}\u{91cf}", "quotaDescription": "\u{6bcf}\u{500b}\u{8a02}\u{95b1}\u{9084}\u{5269}\u{591a}\u{5c11}、\u{4ec0}\u{9ebc}\u{6642}\u{5019}\u{56de}\u{6eff}。",
       "usageName": "\u{6bcf}\u{65e5}\u{7528}\u{91cf}", "usageDescription": "\u{4eca}\u{5929}\u{7528}\u{4e86}\u{591a}\u{5c11}，\u{548c}\u{6700}\u{8fd1}\u{6bcf}\u{5929}\u{7684}\u{8d70}\u{52e2}。",
       "emptyTitle": "\u{9084}\u{6c92}\u{8b80}\u{5230}\u{9918}\u{91cf}", "emptyBody": "\u{6253}\u{958b} ClawMuse \u{9023}\u{4e0a}\u{4e00}\u{53f0}\u{96fb}\u{8166}，\u{9019}\u{88e1}\u{5c31}\u{6703}\u{986f}\u{793a}\u{6bcf}\u{500b}\u{8a02}\u{95b1}\u{9084}\u{5269}\u{591a}\u{5c11}、\u{4ec0}\u{9ebc}\u{6642}\u{5019}\u{56de}\u{6eff}。",
@@ -448,6 +511,8 @@ enum WidgetText {
       "durationShort.hours": "{{h}}\u{6642}", "durationShort.minutes": "{{m}}\u{5206}",
     ],
     "ja": [
+      "quotaSession": "5 \u{6642}\u{9593}", "quotaWeekly": "\u{9031}\u{9593}", "yesterday": "\u{6628}\u{65e5}", "lastSevenDays": "\u{76f4}\u{8fd1} 7 \u{65e5}",
+      "noHistoryTitle": "\u{5c65}\u{6b74}なし", "reportedCost": "\u{5831}\u{544a}\u{6e08}み\u{8cbb}\u{7528}", "noCostData": "\u{8cbb}\u{7528}データなし",
       "quotaName": "サブスクの\u{6b8b}り", "quotaDescription": "\u{5404}サブスクリプションの\u{6b8b}りと、いつ\u{6e80}タンに\u{623b}るか。",
       "usageName": "\u{6bce}\u{65e5}の\u{4f7f}\u{7528}\u{91cf}", "usageDescription": "\u{4eca}\u{65e5}の\u{4f7f}\u{7528}\u{91cf}と、\u{6700}\u{8fd1}の\u{65e5}ごとの\u{63a8}\u{79fb}。",
       "emptyTitle": "\u{6b8b}りをまだ\u{53d6}\u{5f97}できていません", "emptyBody": "ClawMuse を\u{958b}いてコンピュータに\u{63a5}\u{7d9a}すると、\u{5404}サブスクリプションの\u{6b8b}りがここに\u{8868}\u{793a}されます。",
@@ -465,6 +530,8 @@ enum WidgetText {
       "durationShort.hours": "{{h}}\u{6642}\u{9593}", "durationShort.minutes": "{{m}}\u{5206}",
     ],
     "ko": [
+      "quotaSession": "5시간", "quotaWeekly": "주간", "yesterday": "어제", "lastSevenDays": "최근 7일",
+      "noHistoryTitle": "사용 내역 없음", "reportedCost": "보고된 비용", "noCostData": "비용 데이터 없음",
       "quotaName": "구독 남은 양", "quotaDescription": "구독마다 얼마나 남았는지, 언제 다시 채워지는지.",
       "usageName": "일일 사용량", "usageDescription": "오늘 사용량과 최근 며칠의 추이.",
       "emptyTitle": "아직 남은 양을 읽지 못했어요", "emptyBody": "ClawMuse를 열고 컴퓨터에 연결하면 구독마다 얼마나 남았는지 여기에 표시돼요.",
@@ -482,6 +549,8 @@ enum WidgetText {
       "durationShort.hours": "{{h}}시간", "durationShort.minutes": "{{m}}분",
     ],
     "de": [
+      "quotaSession": "5 Std.", "quotaWeekly": "Woche", "yesterday": "Gestern", "lastSevenDays": "Letzte 7 Tage",
+      "noHistoryTitle": "Kein Verlauf", "reportedCost": "Gemeldete Kosten", "noCostData": "Keine Kostendaten",
       "quotaName": "Abo-Kontingent",
       "quotaDescription": "Wie viel jedes Abo noch hat und wann es sich wieder auffüllt.",
       "usageName": "Tägliche Nutzung",
@@ -521,6 +590,8 @@ enum WidgetText {
       "durationShort.minutes": "{{m}} Min.",
     ],
     "es": [
+      "quotaSession": "5 h", "quotaWeekly": "Semanal", "yesterday": "Ayer", "lastSevenDays": "Últimos 7 días",
+      "noHistoryTitle": "Sin historial", "reportedCost": "Coste notificado", "noCostData": "Sin datos de coste",
       "quotaName": "Cuota de suscripciones",
       "quotaDescription": "Cuánto le queda a cada suscripción y cuándo se recarga.",
       "usageName": "Uso diario",
@@ -560,6 +631,8 @@ enum WidgetText {
       "durationShort.minutes": "{{m}}m",
     ],
     "fr": [
+      "quotaSession": "5 h", "quotaWeekly": "Semaine", "yesterday": "Hier", "lastSevenDays": "7 derniers jours",
+      "noHistoryTitle": "Aucun historique", "reportedCost": "Coût déclaré", "noCostData": "Aucun coût déclaré",
       "quotaName": "Quota des abonnements",
       "quotaDescription": "Ce qu'il reste à chaque abonnement et quand il se recharge.",
       "usageName": "Usage quotidien",
@@ -599,6 +672,8 @@ enum WidgetText {
       "durationShort.minutes": "{{m}} min",
     ],
     "pt-BR": [
+      "quotaSession": "5 h", "quotaWeekly": "Semanal", "yesterday": "Ontem", "lastSevenDays": "Últimos 7 dias",
+      "noHistoryTitle": "Sem histórico", "reportedCost": "Custo informado", "noCostData": "Sem dados de custo",
       "quotaName": "Cota das assinaturas",
       "quotaDescription": "Quanto resta em cada assinatura e quando ela renova.",
       "usageName": "Uso diário",
@@ -638,6 +713,8 @@ enum WidgetText {
       "durationShort.minutes": "{{m}}m",
     ],
     "pt-PT": [
+      "quotaSession": "5 h", "quotaWeekly": "Semanal", "yesterday": "Ontem", "lastSevenDays": "Últimos 7 dias",
+      "noHistoryTitle": "Sem histórico", "reportedCost": "Custo indicado", "noCostData": "Sem dados de custo",
       "quotaName": "Quota das subscrições",
       "quotaDescription": "Quanto resta em cada subscrição e quando volta a encher.",
       "usageName": "Utilização diária",
@@ -677,6 +754,8 @@ enum WidgetText {
       "durationShort.minutes": "{{m}}m",
     ],
     "en": [
+      "quotaSession": "5h", "quotaWeekly": "Weekly", "yesterday": "Yesterday", "lastSevenDays": "Last 7 days",
+      "noHistoryTitle": "History unavailable", "reportedCost": "Reported cost", "noCostData": "Cost unavailable",
       "quotaName": "Subscription quota", "quotaDescription": "What each subscription has left and when it refills.",
       "usageName": "Daily usage", "usageDescription": "Today's usage and the trend of recent days.",
       "emptyTitle": "No quota yet", "emptyBody": "Open ClawMuse and connect a computer to see what each subscription has left.",

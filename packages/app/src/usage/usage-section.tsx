@@ -14,6 +14,7 @@ import { UsageHistoryCard, type HostDailyHistoryEntry } from "./history-card";
 import { useUsageSetting } from "./setting";
 import { UsageControls } from "./controls";
 import { UsageMonitoringSettings } from "./monitoring";
+import { UsageWidgetOverview } from "./widget-overview";
 import { UsageList } from "./list";
 import type { UsageView } from "./types";
 
@@ -48,12 +49,13 @@ export function UsageSection({
         serverId,
         label: hostProfile?.label ?? serverId,
         color: hostProfile?.appearance.color,
+        offline: view.kind === "unavailable",
         dailyUsage,
       },
     ],
-    [dailyUsage, hostProfile?.appearance.color, hostProfile?.label, serverId],
+    [dailyUsage, hostProfile?.appearance.color, hostProfile?.label, serverId, view.kind],
   );
-  const showTabs = view.kind !== "off" && view.kind !== "unavailable";
+  const showTabs = view.kind !== "off" && (view.kind !== "unavailable" || dailyUsage !== undefined);
   const tabOptions = useMemo<SegmentedControlOption<UsageSectionTab>[]>(
     () => [
       { value: "quota", label: t("providerUsage.tabs.quota"), testID: "usage-view-tab-quota" },
@@ -95,6 +97,13 @@ export function UsageSection({
         </>
       ) : (
         <View style={styles.sectionBody}>
+          {showTabs && (
+            <UsageWidgetOverview
+              views={[{ host: { serverId, label: hostProfile?.label ?? serverId }, view }]}
+              display={display}
+              allHosts={false}
+            />
+          )}
           {showTabs ? (
             <SegmentedControl
               options={tabOptions}

@@ -93,7 +93,7 @@ import { DesktopNotificationsSection } from "@/desktop/components/desktop-notifi
 import { MobileNotificationsSection } from "@/screens/settings/notifications/mobile-notifications-section";
 import { BrowserDataSection } from "@/desktop/browser/settings/browser-data-section";
 import { IntegrationsSection } from "@/desktop/components/integrations-section";
-import { isElectronRuntime } from "@/desktop/host";
+import { getDesktopAppName, isElectronRuntime, isLocalDesktopBuild } from "@/desktop/host";
 import { useDesktopSettings, type DesktopUpdateMode } from "@/desktop/settings/desktop-settings";
 import { useDesktopAppUpdater } from "@/desktop/updates/use-desktop-app-updater";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
@@ -621,6 +621,8 @@ interface AboutSectionProps {
 
 function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectionProps) {
   const { t } = useTranslation();
+  // A local build is named apart from the installed release; say which one this is.
+  const buildName = isLocalDesktopBuild() ? getDesktopAppName() : null;
   return (
     <>
       <SettingsSection title={t("settings.about.title")}>
@@ -630,7 +632,9 @@ function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectio
               <Text style={settingsStyles.rowTitle}>{t("settings.about.appVersion")}</Text>
               <Text style={settingsStyles.rowHint}>{t("settings.about.thisDevice")}</Text>
             </View>
-            <Text style={styles.aboutValue}>{appVersionText}</Text>
+            <Text style={styles.aboutValue}>
+              {buildName ? `${appVersionText} · ${buildName}` : appVersionText}
+            </Text>
           </View>
           {isDesktopApp && brand.automaticUpdates ? <DesktopAppUpdateRow /> : null}
         </View>

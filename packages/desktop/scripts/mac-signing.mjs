@@ -41,7 +41,20 @@ export function isMacCodePath(file) {
   }
 }
 
-export function resolveMacSigning({ env = process.env }) {
+/**
+ * A local build is only ever run on the machine that built it, so it is not notarized and
+ * needs no signing identity. It still signs with the Developer ID when one is configured,
+ * because an ad-hoc designated requirement is the cdhash: every rebuild would make macOS ask
+ * again for the login password to open the app's "Safe Storage" keychain item.
+ */
+export function resolveLocalMacSigning({ env = process.env }) {
+  if (!(env.APPLE_SIGN_IDENTITY || env.CSC_NAME || "").trim()) {
+    return { identity: "-", forceCodeSigning: false, notarize: false };
+  }
+  return { ...resolveMacSigning({ env, notarization: false }), notarize: false };
+}
+
+export function resolveMacSigning({ env = process.env, notarization = true }) {
   const identity = (env.APPLE_SIGN_IDENTITY || env.CSC_NAME || "").trim();
   const match = /^Developer ID Application: (.+ \(([A-Z0-9]{10})\))$/.exec(identity);
   if (!match) {
@@ -51,6 +64,10 @@ export function resolveMacSigning({ env = process.env }) {
   }
   if (env.APPLE_TEAM_ID !== match[2]) {
     throw new Error("APPLE_TEAM_ID must match the Developer ID Application certificate.");
+  }
+  if (!notarization) {
+    // electron-builder rejects the certificate type prefix in its identity qualifier.
+    return { identity: match[1], forceCodeSigning: true, notarize: false };
   }
 
   // Match electron-builder 26's credential precedence, including incomplete sets.
@@ -81,9 +98,14 @@ function runVerification(command, args) {
   return output;
 }
 
+/** The signature is intact. Holds for ad-hoc and Developer ID alike, so it also gates local builds. */
+export function verifyMacSignature({ appPath, run = runVerification }) {
+  run("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
+}
+
 export function verifyMacDistribution({ appPath, env = process.env, run = runVerification }) {
   resolveMacSigning({ env });
-  run("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
+  verifyMacSignature({ appPath, run });
   const signature = run("/usr/bin/codesign", ["--display", "--verbose=4", appPath]);
   const identity = (env.APPLE_SIGN_IDENTITY || env.CSC_NAME).trim();
   const authority = signature.split(/\r?\n/).includes(`Authority=${identity}`);

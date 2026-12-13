@@ -242,6 +242,7 @@ test.describe("usage modal", () => {
     // Three Weekly labels overflow the summary, so it falls back to compact shorthands.
     await expectPinnedUsage(page, ["31% wk", "20% wk", "12% wk"]);
     await openUsageFromItem(page);
+    await usageModal(page).getByRole("checkbox", { name: "Sort by reset time" }).click();
     await expectUsageCardOrder(page, ["alpha:a", "beta:home", "beta:work"]);
 
     // Without the pointer over the card, keyboard focus on its handle shows the handle.
@@ -273,6 +274,7 @@ test.describe("usage modal", () => {
     await page.reload();
     await expectPinnedUsage(page, ["20% Weekly", "31% Weekly"]);
     await openUsageFromItem(page);
+    await usageModal(page).getByRole("checkbox", { name: "Sort by reset time" }).click();
     await expectUsageCardOrder(page, ["beta:home", "alpha:a"]);
     await expect(page.getByTestId("usage-report-beta:work")).toHaveCount(0);
   });
@@ -517,6 +519,9 @@ test.describe("usage modal", () => {
       // The sidebar summary keeps its host; the modal defaults to every connected host.
       await expectPinnedUsage(page, ["31% Weekly"]);
       await openUsageFromItem(page);
+      const sortByReset = usageModal(page).getByRole("checkbox", { name: "Sort by reset time" });
+      await expect(sortByReset).toBeChecked();
+      await sortByReset.click();
       const primaryGroup = page.getByTestId(`usage-host-${primaryServerId}`);
       const secondaryGroup = page.getByTestId(`usage-host-${secondary.serverId}`);
       await expect(primaryGroup).toBeVisible();
@@ -528,7 +533,6 @@ test.describe("usage modal", () => {
       await expect(secondaryGroup.getByText("Secondary box", { exact: true })).toBeVisible();
       await qaScreenshot(page, "usage-modal-all-hosts");
 
-      const sortByReset = usageModal(page).getByRole("checkbox", { name: "Sort by reset time" });
       await expect(sortByReset).not.toBeChecked();
       await sortByReset.click();
       await expect(sortByReset).toBeChecked();
@@ -572,6 +576,7 @@ test.describe("usage modal", () => {
       });
       await expectPinnedUsage(page, ["12% Weekly"]);
       await openUsageFromItem(page);
+      await sortByReset.click();
       await expect(secondaryGroup.getByText("12% used")).toBeVisible({ timeout: 30_000 });
       await pickUsageHost(page, "__all_hosts__");
       await expect(primaryGroup.getByText("31% used")).toBeVisible();
@@ -582,6 +587,7 @@ test.describe("usage modal", () => {
         port: secondary.port,
       });
       await openUsageFromItem(page);
+      await sortByReset.click();
       await expect(usageModalHost(page)).toHaveText("All hosts");
       await expect(primaryGroup.getByText("31% used")).toBeVisible();
       await expect(secondaryGroup.getByText("12% used")).toBeVisible();
@@ -614,6 +620,7 @@ test.describe("usage modal", () => {
         port: secondary.port,
       });
       await openUsageFromItem(page);
+      await page.getByTestId("usage-sort-by-reset").click();
       const primaryGroup = page.getByTestId(`usage-host-${primaryServerId}`);
       const secondaryGroup = page.getByTestId(`usage-host-${secondary.serverId}`);
       await expect(primaryGroup.getByText("31% used")).toBeVisible();
@@ -651,6 +658,9 @@ test.describe("usage modal", () => {
       });
       await openCompactSidebar(page);
       await openUsageFromIcon(page);
+      const sortByReset = page.getByRole("button", { name: "Sort by reset time", exact: true });
+      await expect(sortByReset).toHaveAttribute("aria-pressed", "true");
+      await sortByReset.click();
       await expect(page.getByTestId(`usage-host-${primaryServerId}`)).toBeVisible();
       await expect(usageModalHost(page)).toHaveText("All hosts");
       await expect(
@@ -658,7 +668,6 @@ test.describe("usage modal", () => {
       ).toBeVisible({ timeout: 30_000 });
       await qaScreenshot(page, "usage-modal-all-hosts-compact");
 
-      const sortByReset = page.getByRole("button", { name: "Sort by reset time", exact: true });
       await sortByReset.click();
       await expect(sortByReset).toHaveAttribute("aria-pressed", "true");
       await expect(usageModal(page).getByTestId("usage-sorted-list")).toBeVisible();
@@ -905,6 +914,7 @@ test("an account with all logins failing shows each harness and remedy, then onl
 }) => {
   const fixture = await installLoginUsage([
     { harness: "Codex", report: { status: "error", error: "Usage API returned 500. Try again." } },
+    { harness: "Codex", report: { status: "error", error: "Usage API returned 500. Try again." } },
     {
       harness: "OpenCode",
       report: {
@@ -974,7 +984,7 @@ for (const compact of [false, true]) {
       await gotoAppShell(page);
       if (compact) await openCompactSidebar(page);
       await openUsageFromIcon(page);
-      await expectLoginErrors(page, ["Claude: Initial failure"]);
+      await expectLoginErrors(page, ["Initial failure"]);
       await test.step("developer errors do not interrupt freshness inspection", async () => {
         await page.evaluate(() => console.error("E2E: developer toast while Usage is open"));
         await expectLoginUsageFreshness(page, "No successful update", compact);
@@ -993,7 +1003,7 @@ for (const compact of [false, true]) {
 
       await fixture.setReport({ status: "error", error: "Rate limited" });
       await refreshLoginUsage(page);
-      await expectRetainedLoginUsage(page, "Claude: Rate limited");
+      await expectRetainedLoginUsage(page, "Rate limited");
       await expectLoginUsageFreshness(page, "Last updated 1h ago", compact);
       await qaScreenshot(page, `usage-error-detail-${compact ? "compact" : "desktop"}`);
       await closeUsage(page);
@@ -1002,10 +1012,10 @@ for (const compact of [false, true]) {
       await expect(usageItem(page)).toHaveAccessibleName(/Unable to refresh usage/);
       await qaScreenshot(page, `usage-error-summary-${compact ? "compact" : "desktop"}`, "summary");
       await openUsageFromItem(page);
-      await expectRetainedLoginUsage(page, "Claude: Rate limited");
+      await expectRetainedLoginUsage(page, "Rate limited");
 
       await refreshLoginUsage(page);
-      await expectRetainedLoginUsage(page, "Claude: Rate limited");
+      await expectRetainedLoginUsage(page, "Rate limited");
       await expectLoginUsageFreshness(page, "Last updated 1h ago", compact);
 
       await fixture.setReport({
@@ -1013,7 +1023,7 @@ for (const compact of [false, true]) {
         problem: { kind: "no_quota", detail: "No active quota" },
       });
       await refreshLoginUsage(page);
-      await expectRetainedLoginUsage(page, "Claude: No active quota");
+      await expectRetainedLoginUsage(page, "No active quota");
       await expectLoginUsageFreshness(page, "Last updated 1h ago", compact);
       await expectPinnedUsage(page, ["42% Weekly"]);
       await expect(usageItem(page).getByTestId("sidebar-usage-error")).toHaveCount(0);
@@ -1076,7 +1086,7 @@ test("usage percentages state their meaning and follow the selected language", a
     await page.getByRole("button", { name: "設定", exact: true }).last().click();
     await expect(page.getByText("割合", { exact: true })).toBeVisible();
     await expect(page.getByText("使用済み", { exact: true })).toBeVisible();
-    await expect(page.getByText("残り", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("usage-display-remaining")).toHaveText("残り");
   } finally {
     await login.cleanup();
   }

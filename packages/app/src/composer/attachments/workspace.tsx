@@ -51,7 +51,7 @@ interface ComposerWorkspaceAttachmentBinding {
   resetSuppression: () => void;
 }
 
-function getOpenAccessibilityLabel(
+export function getWorkspaceAttachmentOpenAccessibilityLabel(
   attachment: WorkspaceComposerAttachment,
   t: ReturnType<typeof useTranslation>["t"],
 ): string {
@@ -59,15 +59,15 @@ function getOpenAccessibilityLabel(
     return t("composer.attachments.openBrowserElement");
   }
   if (isPullRequestContextAttachment(attachment)) {
-    return "Open context attachment";
+    return t("composer.attachments.openContext");
   }
   if (attachment.kind === "chat_history") {
-    return "Open chat history attachment";
+    return t("composer.attachments.openChatHistory");
   }
   return t("composer.attachments.openReview");
 }
 
-function getRemoveAccessibilityLabel(
+export function getWorkspaceAttachmentRemoveAccessibilityLabel(
   attachment: WorkspaceComposerAttachment,
   t: ReturnType<typeof useTranslation>["t"],
 ): string {
@@ -75,10 +75,10 @@ function getRemoveAccessibilityLabel(
     return t("composer.attachments.removeBrowserElement");
   }
   if (isPullRequestContextAttachment(attachment)) {
-    return "Remove context attachment";
+    return t("composer.attachments.removeContext");
   }
   if (attachment.kind === "chat_history") {
-    return "Remove chat history attachment";
+    return t("composer.attachments.removeChatHistory");
   }
   return t("composer.attachments.removeReview");
 }
@@ -266,8 +266,8 @@ function WorkspaceAttachmentPill({
       testID={getPillTestID(attachment)}
       onOpen={handleOpen}
       onRemove={handleRemove}
-      openAccessibilityLabel={getOpenAccessibilityLabel(attachment, t)}
-      removeAccessibilityLabel={getRemoveAccessibilityLabel(attachment, t)}
+      openAccessibilityLabel={getWorkspaceAttachmentOpenAccessibilityLabel(attachment, t)}
+      removeAccessibilityLabel={getWorkspaceAttachmentRemoveAccessibilityLabel(attachment, t)}
       disabled={disabled}
     >
       <AttachmentLabel icon={content.icon} title={content.title} subtitle={content.subtitle} />

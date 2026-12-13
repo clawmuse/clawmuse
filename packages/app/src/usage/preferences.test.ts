@@ -4,6 +4,7 @@ import {
   isUsagePinned,
   setUsageDisplayAs,
   setUsageHost,
+  setUsageShowAccountEmail,
   toggleUsagePin,
   UsagePreferencesSchema,
 } from "./preferences";
@@ -61,6 +62,14 @@ describe("usage preferences", () => {
     expect(UsagePreferencesSchema.parse({ displayAs: "remaining", pinned: [codexWeekly] })).toEqual(
       { ...DEFAULT_USAGE_PREFERENCES, displayAs: "remaining", pins: [codexWeekly] },
     );
+  });
+
+  it("shows account emails by default and persists hiding them", () => {
+    expect(DEFAULT_USAGE_PREFERENCES.showAccountEmail).toBe(true);
+    const hidden = setUsageShowAccountEmail(DEFAULT_USAGE_PREFERENCES, false);
+    expect(hidden.showAccountEmail).toBe(false);
+    expect(UsagePreferencesSchema.parse(JSON.parse(JSON.stringify(hidden)))).toEqual(hidden);
+    expect(UsagePreferencesSchema.parse({ displayAs: "used" }).showAccountEmail).toBe(true);
   });
 });
 

@@ -16,7 +16,7 @@ import { createHostLogger } from "./host-logger";
 import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
 import type { OwnedSubscription } from "@getpaseo/client";
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
-import { useSyncExternalStore, useMemo } from "react";
+import { useSyncExternalStore, useMemo, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import equal from "fast-deep-equal/es6";
 import {
@@ -37,6 +37,7 @@ import {
   forgetUnreadableHost,
   pinRelayProtectedSecurityInProfiles,
   readHostRegistry,
+  readStoredServerId,
   replaceHostRelayEndpointInProfiles,
   upsertHostConnectionInProfiles,
   registryHasConnection,
@@ -69,6 +70,8 @@ import {
   readDesktopControlledOnlyPolicy,
   shouldUseDesktopDaemon,
 } from "@/desktop/daemon/desktop-daemon";
+import { ACCOUNT_SESSION_KEY, MANAGED_HOSTS_KEY } from "@/clawmuse/account-storage";
+import { isPublicWebApp } from "@/constants/public-web-app";
 import { isWeb } from "@/constants/platform";
 import { connectToDaemon, getConnectionHelloRejection } from "@/utils/test-daemon-connection";
 import { isPasswordRefusal } from "@/hosts/host-refusal";
@@ -223,28 +226,26 @@ export function isHostRuntimeDirectoryLoading(snapshot: HostRuntimeSnapshot | nu
   );
 }
 
-/** Remove routed candidates that the origin no longer advertises. */
-function reconcileRoutedHostConnections(
+/** Drop a routed candidate without disturbing a manually paired path to the same host. */
+function filterRoutedConnections(
   profiles: HostProfile[],
-  originServerId: string,
-  directory: HostDirectory,
+  unreadable: UnreadableHostEntries,
+  keepRoute: (originServerId: string, targetServerId: string) => boolean,
 ): HostProfile[] {
-  const advertisedServerIds = new Set(
-    directory.hosts
-      .map((host) => host.serverId)
-      .filter((serverId): serverId is string => Boolean(serverId) && serverId !== originServerId),
-  );
   let changed = false;
   const next = profiles.flatMap((profile) => {
     const connections = profile.connections.filter((connection) => {
-      if (connection.type !== "routed" || connection.originServerId !== originServerId) {
-        return true;
-      }
-      const keep = advertisedServerIds.has(profile.serverId);
+      if (connection.type !== "routed") return true;
+      const keep = keepRoute(connection.originServerId, profile.serverId);
       if (!keep) changed = true;
       return keep;
     });
     if (connections.length === 0) {
+      const unknownConnections = unreadable.connectionsByServerId.get(profile.serverId);
+      if (unknownConnections?.length) {
+        unreadable.hosts.push({ ...profile, connections: unknownConnections });
+        unreadable.connectionsByServerId.delete(profile.serverId);
+      }
       changed = true;
       return [];
     }
@@ -2289,7 +2290,7 @@ export class HostRuntimeStore {
 
     if (override) {
       this.bootstrapConfiguredOverride(override);
-    } else {
+    } else if (!isPublicWebApp()) {
       await this.bootstrapDefaultLocalhost();
     }
   }
@@ -2332,13 +2333,31 @@ export class HostRuntimeStore {
       const stored = await this.readStoredRegistry();
       if (stored) {
         // An entry this build can't read skips only that host or connection, and stays stored.
-        const registry = readHostRegistry(stored);
+        let saved = stored;
+        if (isPublicWebApp() && !window.localStorage.getItem(ACCOUNT_SESSION_KEY)) {
+          // Account discovery runs after registry hydration. Never reconnect an old account's
+          // hosts (or targets reached through them) in that gap on the public web client.
+          const managed = new Set(
+            await readValidatedJson(this.storage, MANAGED_HOSTS_KEY, z.array(z.string())),
+          );
+          saved = stored.filter((entry) => !managed.has(readStoredServerId(entry) ?? ""));
+          if (saved.length !== stored.length) shouldPersistHosts = true;
+        }
+        const registry = readHostRegistry(saved);
         this.unreadableHosts = registry.unreadable;
         // COMPAT(connectionPassword): added in v0.9.1, remove after 2027-03-24 with stored-password migration.
         if (registry.movedConnectionPassword) {
           shouldPersistHosts = true;
         }
         profiles = registry.hosts.filter((entry) => !isPlaceholderServerId(entry.serverId));
+        // Older registries can retain routed-only targets after sign-out removed their origin.
+        // Preserve routes through a stored origin even when this build cannot parse it.
+        const originIds = new Set(saved.map(readStoredServerId));
+        const reachable = filterRoutedConnections(profiles, this.unreadableHosts, (originId) =>
+          originIds.has(originId),
+        );
+        if (reachable !== profiles) shouldPersistHosts = true;
+        profiles = reachable;
         if (profiles.length !== registry.hosts.length) {
           shouldPersistHosts = true;
         }
@@ -3060,7 +3079,9 @@ export class HostRuntimeStore {
     this.onHostTrustReset(serverId);
     const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
     this.unreadableHosts = forgetUnreadableHost(this.unreadableHosts, serverId);
-    this.setHostsAndSync(remaining);
+    this.setHostsAndSync(
+      filterRoutedConnections(remaining, this.unreadableHosts, (originId) => originId !== serverId),
+    );
     await this.persistHosts();
     await commitClawMuseStatusHostUnbind(serverId);
   }
@@ -3310,7 +3331,13 @@ export class HostRuntimeStore {
     const observation = client.observeHosts();
     const apply = (directory: HostDirectory) => {
       if (this.hostObservations.get(serverId)?.client !== client) return;
-      let nextProfiles = reconcileRoutedHostConnections(this.hosts, serverId, directory);
+      const advertised = new Set(directory.hosts.map((target) => target.serverId));
+      let nextProfiles = filterRoutedConnections(
+        this.hosts,
+        this.unreadableHosts,
+        (originId, targetId) =>
+          originId !== serverId || (targetId !== serverId && advertised.has(targetId)),
+      );
       for (const target of directory.hosts) {
         if (!target.serverId || target.serverId === serverId) continue;
         nextProfiles = upsertHostConnectionInProfiles({
@@ -3862,6 +3889,26 @@ export function useHostRegistryStatus(): HostRegistryStatus {
     (onStoreChange) => store.subscribeHostList(onStoreChange),
     () => store.getHostRegistryStatus(),
     () => store.getHostRegistryStatus(),
+  );
+}
+
+export function useEarliestOnlineHostServerId(): string | null {
+  const store = getHostRuntimeStore();
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const unsubscribeAll = store.subscribeAll(listener);
+      const unsubscribeHostList = store.subscribeHostList(listener);
+      return () => {
+        unsubscribeAll();
+        unsubscribeHostList();
+      };
+    },
+    [store],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => store.getEarliestOnlineHostServerId(),
+    () => store.getEarliestOnlineHostServerId(),
   );
 }
 

@@ -4,7 +4,7 @@ import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
 import {
   areSidebarWorkspaceSessionsEqual,
-  buildSidebarWorkspaceEntries,
+  createSidebarEntriesSelector,
   selectSidebarWorkspaceSessions,
   type SidebarWorkspaceEntry,
   type SidebarWorkspacePlacement,
@@ -32,6 +32,7 @@ export function useSidebarWorkspaceEntries(
   const pendingCreateAttempts = useCreateFlowStore((state) =>
     enabled ? state.pendingByDraftId : EMPTY_PENDING_CREATE_ATTEMPTS,
   );
+  const selectEntries = useMemo(createSidebarEntriesSelector, []);
   const previousEntriesRef = useRef<ReadonlyMap<string, SidebarWorkspaceEntry>>(EMPTY_ENTRIES);
 
   // Collection ownership is intentional: retained sidebars have one cheap
@@ -45,7 +46,7 @@ export function useSidebarWorkspaceEntries(
       previousEntriesRef.current = EMPTY_ENTRIES;
       return EMPTY_ENTRIES;
     }
-    const entries = buildSidebarWorkspaceEntries({
+    const entries = selectEntries({
       placements,
       sessions,
       pendingCreateAttempts,
@@ -53,5 +54,5 @@ export function useSidebarWorkspaceEntries(
     });
     previousEntriesRef.current = entries;
     return entries;
-  }, [enabled, pendingCreateAttempts, placements, sessions]);
+  }, [enabled, pendingCreateAttempts, placements, sessions, selectEntries]);
 }

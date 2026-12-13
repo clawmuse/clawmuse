@@ -171,7 +171,9 @@ export function SavedHostConnectionNotice({
 export function SavedHostRecoveryNotice({
   host,
   onManageHost,
+  manageOnly = false,
 }: {
+  manageOnly?: boolean;
   host: HostProfile;
   onManageHost: (serverId: string) => void;
 }) {
@@ -195,6 +197,19 @@ export function SavedHostRecoveryNotice({
     onManageHost(host.serverId);
   }, [host.serverId, onManageHost]);
   if (!failure || !explained) return null;
+  if (manageOnly) {
+    if (!host.connections.some((connection) => connection.type !== "routed")) return null;
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        onPress={manageHost}
+        testID={`manage-host-${host.serverId}`}
+      >
+        {t("workspace.route.manageHost")}
+      </Button>
+    );
+  }
   return (
     <View style={styles.recovery} testID={`host-recovery-${host.serverId}`}>
       <Text accessibilityRole="alert" style={styles.recoveryError}>

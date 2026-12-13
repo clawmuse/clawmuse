@@ -7988,10 +7988,17 @@ export class CodexAppServerAgentSession implements AgentSession {
       status,
     };
     if (status === "failed") {
-      this.logger.warn(
-        { ...context, error: summarizeCodexMcpStartupError(error, failureReason) },
-        "Codex MCP server startup failed",
-      );
+      const summary = summarizeCodexMcpStartupError(error, failureReason);
+      this.logger.warn({ ...context, error: summary }, "Codex MCP server startup failed");
+      const message = `MCP server "${name}" failed to start: ${summary}`;
+      if (!this.shownWarningMessages.has(message)) {
+        this.shownWarningMessages.add(message);
+        this.emitEvent({
+          type: "timeline",
+          provider: CODEX_PROVIDER,
+          item: { type: "notification", level: "error", message },
+        });
+      }
       return;
     }
     this.logger.debug(context, "Codex MCP server startup status updated");
@@ -8359,7 +8366,58 @@ function readCodexVersionLabel(output: string): string | undefined {
 
 type InstalledCodex =
   | { status: "not_installed" }
-  | { status: "installed"; version: string | undefined };
+  | { status: "installed"; version: string | undefined; canUpdate?: boolean };
+
+export type ExternalCodexManager =
+  | { kind: "app_bundle"; name: string }
+  | { kind: "microsoft_store"; name: "Microsoft Store" }
+  | { kind: "nix"; name: "Nix" }
+  | { kind: "cargo"; name: "Cargo" };
+
+const CODEX_UNMANAGED_BINARY_NAME_RE = /^codex(?:-[a-z0-9_.-]+)?(?:\.exe)?$/i;
+const CODEX_UPDATE_UNKNOWN_METHOD_RE = /could not detect the codex installation method/i;
+
+function codexExecutableBasename(executablePath: string): string {
+  const normalized = executablePath.replace(/\\/g, "/");
+  const lastSlash = normalized.lastIndexOf("/");
+  return lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized;
+}
+
+/**
+ * Recognizes Codex binaries whose install provenance `codex update` cannot self-update: desktop app
+ * bundles (`ChatGPT.app`, `Codex.app`), Windows Microsoft Store packages (`OpenAI.Codex_*`), Nix
+ * store paths, and Cargo installs.
+ */
+export function detectExternalCodexManager(executablePath: string): ExternalCodexManager | null {
+  if (homebrewCaskOf(executablePath)) return null;
+  if (!CODEX_UNMANAGED_BINARY_NAME_RE.test(codexExecutableBasename(executablePath))) return null;
+  const normalized = executablePath.replace(/\\/g, "/");
+  const appBundle = normalized.match(/(?:^|\/)([^/]+\.app)\/Contents\//);
+  if (appBundle?.[1]) return { kind: "app_bundle", name: appBundle[1] };
+  if (/(?:^|\/)(?:Packages|WindowsApps)\/OpenAI\.Codex_[^/]+\//i.test(normalized)) {
+    return { kind: "microsoft_store", name: "Microsoft Store" };
+  }
+  if (normalized.startsWith("/nix/store/")) {
+    return { kind: "nix", name: "Nix" };
+  }
+  if (/(?:^|\/)\.cargo\/bin\/codex(?:\.exe)?$/i.test(normalized)) {
+    return { kind: "cargo", name: "Cargo" };
+  }
+  return null;
+}
+
+function describeExternalCodexUpdateHint(manager: ExternalCodexManager): string {
+  switch (manager.kind) {
+    case "app_bundle":
+      return `Bundled with ${manager.name}. Update ${manager.name}, or install Codex via npm or Homebrew to update from here.`;
+    case "microsoft_store":
+      return "Installed from Microsoft Store. Update via Microsoft Store, or install Codex via npm to update from here.";
+    case "nix":
+      return "Managed by Nix. Update through Nix, or install Codex via npm or Homebrew to update from here.";
+    case "cargo":
+      return "Installed with Cargo. Rebuild with Cargo, or install Codex via npm or Homebrew to update from here.";
+  }
+}
 
 /**
  * The release Codex's own updater offers: the Homebrew cask for cask installs, which lags
@@ -8393,34 +8451,73 @@ export class CodexAppServerAgentClient implements AgentClient {
     updateUrl: CODEX_INSTALL_URL,
     inspect: async ({ signal }) => {
       const installed = await this.readInstalledCodex(signal);
-      return installed.status === "installed"
-        ? { status: "installed", version: installed.version }
-        : installed;
+      if (installed.status !== "installed") return installed;
+      return installed.canUpdate === false
+        ? { status: "installed", version: installed.version, canUpdate: false }
+        : { status: "installed", version: installed.version };
     },
     checkForUpdates: async ({ installedVersion, signal }) => {
       const installed = await this.resolveInstalledCommand();
       if (!installed) return { status: "unknown", message: "Codex is not installed" };
+      const executablePath = await resolveExecutablePath(installed.executable);
       const lookup = this.deps.lookupLatestRelease ?? lookupLatestCodexRelease;
       const latest = await lookup({
-        executablePath: await resolveExecutablePath(installed.executable),
+        executablePath,
         signal,
       });
-      return compareWithLatestRelease({ installed: installedVersion, latest });
+      const check = compareWithLatestRelease({ installed: installedVersion, latest });
+      const externalManager = detectExternalCodexManager(executablePath);
+      if (externalManager && check.status === "available") {
+        return { ...check, message: describeExternalCodexUpdateHint(externalManager) };
+      }
+      return check;
     },
     // `codex update` picks the updater for the install method: npm, bun, pnpm, Homebrew or the
     // standalone installer, and exits non-zero with a reason when it cannot tell.
     update: async (context) => {
       const command = await this.resolveInstalledCommand();
       if (!command) return { status: "failed", message: "Codex is not installed" };
-      return runUpdateCommand(
+      const executablePath = await resolveExecutablePath(command.executable);
+      const externalManager = detectExternalCodexManager(executablePath);
+      if (externalManager) {
+        return {
+          status: "failed",
+          message: describeExternalCodexUpdateHint(externalManager),
+        };
+      }
+      let outputTail = "";
+      let sawUnknownInstallMethod = false;
+      const result = await runUpdateCommand(
         {
           command: command.command,
           args: [...command.args, "update"],
           env: createProviderEnvSpec({ runtimeSettings: this.runtimeSettings }),
           successMessage: updatedForNewAgents("Codex"),
         },
-        context,
+        {
+          signal: context.signal,
+          report: (event) => {
+            context.report(event);
+            if (!sawUnknownInstallMethod && (event.type === "stdout" || event.type === "stderr")) {
+              outputTail = `${outputTail}${event.text}`.slice(-512);
+              if (CODEX_UPDATE_UNKNOWN_METHOD_RE.test(outputTail)) {
+                sawUnknownInstallMethod = true;
+              }
+            }
+          },
+        },
       );
+      if (result.status === "failed" && sawUnknownInstallMethod) {
+        const location =
+          executablePath !== command.command
+            ? `${command.command} -> ${executablePath}`
+            : command.command;
+        return {
+          status: "failed",
+          message: `Codex could not detect how ${location} was installed. Install Codex via npm or Homebrew to update from here.`,
+        };
+      }
+      return result;
     },
   };
   private goalsEnabledPromise: Promise<boolean> | null = null;
@@ -8435,10 +8532,15 @@ export class CodexAppServerAgentClient implements AgentClient {
   private async readInstalledCodex(signal: AbortSignal): Promise<InstalledCodex> {
     const installed = await this.resolveInstalledCommand();
     if (!installed) return { status: "not_installed" };
-    const output = await this.readLaunchVersion(installed, signal);
+    const [output, executablePath] = await Promise.all([
+      this.readLaunchVersion(installed, signal),
+      resolveExecutablePath(installed.executable),
+    ]);
+    const externalManager = detectExternalCodexManager(executablePath);
     return {
       status: "installed",
       version: readCodexVersionLabel(output),
+      ...(externalManager ? { canUpdate: false } : {}),
     };
   }
 

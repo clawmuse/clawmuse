@@ -50,8 +50,15 @@ async function launch(
     }
     writeFileSync(join(app, "chrome-sandbox"), "helper");
     chmodSync(join(app, "chrome-sandbox"), 0o755);
-    await afterPack({ appOutDir: app, electronPlatformName: "linux", arch: 1 });
-    if (options.rerun) await afterPack({ appOutDir: app, electronPlatformName: "linux", arch: 1 });
+    // electron-builder names the bundle and the executable after the build configuration.
+    const packContext = () => ({
+      appOutDir: app,
+      electronPlatformName: "linux",
+      arch: 1,
+      packager: { appInfo: { productFilename: "ClawMuse" }, executableName: "ClawMuse" },
+    });
+    await afterPack(packContext());
+    if (options.rerun) await afterPack(packContext());
     const executablePath = options.symlink ? join(root, "paseo") : join(app, "ClawMuse");
     if (options.symlink) symlinkSync(join(app, "ClawMuse"), executablePath);
     const args = options.args ?? ["path with spaces", "$(touch never)", "semi;colon", "*.txt"];

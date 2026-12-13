@@ -1028,6 +1028,20 @@ describe("GitHub comment HTML normalization", () => {
   });
 });
 
+it("keeps a table row on one line when its cells contain HTML breaks", () => {
+  const source = [
+    "| 维度 | 数据源 | 指标 |",
+    "| :--- | :--- | :--- |",
+    "| **1. 真钱** | **Ramp AI Index**（`ramp.com`）<br>**Stripe 年度报告** | 账单 |",
+    "| **2. 调用量** | **OpenRouter**<br/>（`openrouter.ai`） | <p>曲线</p> |",
+  ].join("\n");
+  const rendered = prepareMarkdownSource(source).render();
+  expect(rendered.split("\n").slice(2)).toEqual([
+    "| **1. 真钱** | **Ramp AI Index**（`ramp.com`） \u2028 **Stripe 年度报告** | 账单 |",
+    "| **2. 调用量** | **OpenRouter** \u2028 （`openrouter.ai`） |  曲线  |",
+  ]);
+});
+
 it("preserves backslashes and decodes entities inside HTML code", () => {
   const source = String.raw`<code>\*literal\* &lt;img&gt;</code>`;
   expect(prepareMarkdownSource(source).render()).toBe("`" + String.raw`\*literal\* <img>` + "`");

@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback } from "react";
 import { getHostPickerLabel } from "@/components/hosts/host-picker";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker-constants";
 import { useAppSettings } from "@/hooks/use-settings";
@@ -13,7 +13,7 @@ import {
   type UsageHostChoice,
 } from "./model";
 import { setUsageHost } from "./preferences";
-import { useUsageHosts } from "./queries";
+import { useDailyHistories, useUsageHosts } from "./queries";
 
 /** The active workspace's host; off a workspace route, the last workspace visited. */
 function useActiveServerId(): string | null {
@@ -36,19 +36,17 @@ export function useUsageHostId(): string | null {
   return resolveUsageHostId(useUsageHostChoice());
 }
 
-/**
- * The modal's connected-host filter. Choices persist on the device; without a choice it shows all.
- */
+/** Offline computers remain selectable while they have a saved daily history. */
 export function useUsageHostSelection(): {
   serverId: string | null;
-  connectedHosts: UsageHost[];
+  hosts: UsageHost[];
   select: (serverId: string) => void;
 } {
   const { updateSettings } = useAppSettings();
   const choice = useUsageHostChoice();
-  const connectedHosts = useMemo(
-    () => choice.hosts.filter((host) => host.isConnected),
-    [choice.hosts],
+  const histories = useDailyHistories(choice.hosts);
+  const hosts = choice.hosts.filter(
+    (host, index) => host.isConnected || histories[index].data?.days.length,
   );
   const select = useCallback(
     (serverId: string) => {
@@ -56,7 +54,7 @@ export function useUsageHostSelection(): {
     },
     [updateSettings],
   );
-  return { serverId: resolveUsageModalHostId(choice), connectedHosts, select };
+  return { serverId: resolveUsageModalHostId({ ...choice, hosts }), hosts, select };
 }
 
 /** The hosts to choose between, and which one is shown. */

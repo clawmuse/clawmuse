@@ -9,7 +9,6 @@ import {
   useVisibleHosts,
 } from "@/runtime/host-runtime";
 import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
-import { sortProjectsByLastRun } from "@/projects/workspace-structure";
 import { sidebarGroupModeIncludes, useSidebarViewStore } from "@/stores/sidebar-view-store";
 import {
   createSidebarWorkspacePlacementSelector,
@@ -116,11 +115,11 @@ export function useSidebarWorkspacesList(options?: {
     sidebarGroupModeIncludes(groupMode, "project")
       ? workspaceSort
       : undefined;
-  const { projects: hostProjects } = useWorkspaceStructure(directoryServerIds, sort);
+  const { projects: hostProjects } = useWorkspaceStructure(directoryServerIds, sort, allServerIds);
 
   const selectPlacements = useMemo(createSidebarWorkspacePlacementSelector, []);
   const sidebarModel = useMemo(
-    () => selectPlacements(sortProjectsByLastRun(hostProjects)),
+    () => selectPlacements(hostProjects),
     [hostProjects, selectPlacements],
   );
 

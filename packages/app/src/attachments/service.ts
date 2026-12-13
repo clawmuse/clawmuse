@@ -148,6 +148,15 @@ export interface PreparedImagePayload {
   attachments?: UploadedFileAttachment[];
 }
 
+export interface ImageUploadProgress {
+  /** 1-based index of the image currently being uploaded. */
+  current: number;
+  /** Number of images completed so far. */
+  completed: number;
+  /** Total number of images in the upload batch. */
+  total: number;
+}
+
 export async function readAttachmentBytes(attachment: AttachmentMetadata): Promise<Uint8Array> {
   const store = await getAttachmentStore();
   return await store.readBytes({ attachment });
@@ -162,13 +171,17 @@ export async function readAttachmentBytes(attachment: AttachmentMetadata): Promi
 export async function uploadImageAttachments(input: {
   client: ImageUploadClient;
   images: readonly AttachmentMetadata[] | undefined;
+  onProgress?: (progress: ImageUploadProgress) => void;
 }): Promise<UploadedFileAttachment[] | undefined> {
   if (!input.images || input.images.length === 0) {
     return undefined;
   }
 
+  const total = input.images.length;
   const uploaded: UploadedFileAttachment[] = [];
-  for (const attachment of input.images) {
+  for (let index = 0; index < total; index += 1) {
+    const attachment = input.images[index]!;
+    input.onProgress?.({ current: index + 1, completed: index, total });
     const fileName = resolveUploadedImageFileName(attachment);
     const bytes = await readAttachmentBytes(attachment);
     if (bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
@@ -186,6 +199,7 @@ export async function uploadImageAttachments(input: {
       ...response.file,
       role: "image",
     });
+    input.onProgress?.({ current: index + 1, completed: index + 1, total });
   }
 
   return uploaded;
@@ -201,6 +215,7 @@ export async function uploadImageAttachments(input: {
 export async function prepareImageAttachmentsForSend(input: {
   client: ImageSendClient;
   images: readonly AttachmentMetadata[] | undefined;
+  onProgress?: (progress: ImageUploadProgress) => void;
 }): Promise<PreparedImagePayload> {
   if (!input.images || input.images.length === 0) {
     return {};
@@ -211,6 +226,7 @@ export async function prepareImageAttachmentsForSend(input: {
     const attachments = await uploadImageAttachments({
       client: input.client,
       images: input.images,
+      onProgress: input.onProgress,
     });
     return attachments ? { attachments } : {};
   }

@@ -21,24 +21,41 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
 RESOURCES_DIR=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
 
 MACOS_DIR="${RESOURCES_DIR}/../MacOS"
-MACOS_HELPER_EXECUTABLE="${RESOURCES_DIR}/../Frameworks/ClawMuse Helper.app/Contents/MacOS/ClawMuse Helper"
 
 # macOS CLI invocations must enter Electron through the agent Helper. Launching
 # the main APPL executable here makes later daemon supervision inherit app UI
 # lifecycle behavior.
 if [ -d "${MACOS_DIR}" ]; then
-  if [ ! -x "${MACOS_HELPER_EXECUTABLE}" ]; then
-    echo "Bundled ClawMuse Helper executable not found at ${MACOS_HELPER_EXECUTABLE}" >&2
+  # Helper bundles take the product name, which a local build changes. The plain
+  # Helper is the only framework whose bundle name ends in " Helper.app".
+  MACOS_HELPER_EXECUTABLE=""
+  for candidate in "${RESOURCES_DIR}/../Frameworks/"*" Helper.app/Contents/MacOS/"*" Helper"; do
+    if [ -x "$candidate" ]; then
+      MACOS_HELPER_EXECUTABLE="$candidate"
+      break
+    fi
+  done
+  if [ -z "$MACOS_HELPER_EXECUTABLE" ]; then
+    echo "Bundled ClawMuse Helper executable not found under ${RESOURCES_DIR}/../Frameworks" >&2
     exit 1
   fi
   APP_EXECUTABLE="${MACOS_HELPER_EXECUTABLE}"
-elif [ -x "${RESOURCES_DIR}/../ClawMuse.bin" ]; then
-  APP_EXECUTABLE="${RESOURCES_DIR}/../ClawMuse.bin"
-elif [ -x "${RESOURCES_DIR}/../ClawMuse" ]; then
-  APP_EXECUTABLE="${RESOURCES_DIR}/../ClawMuse"
 else
-  echo "Bundled ClawMuse executable not found relative to ${RESOURCES_DIR}" >&2
-  exit 1
+  # Linux keeps the Electron binary beside the launcher, named after the product.
+  APP_EXECUTABLE=""
+  for candidate in "${RESOURCES_DIR}/.."/*.bin; do
+    if [ -x "$candidate" ]; then
+      APP_EXECUTABLE="$candidate"
+      break
+    fi
+  done
+  if [ -z "$APP_EXECUTABLE" ] && [ -x "${RESOURCES_DIR}/../ClawMuse" ]; then
+    APP_EXECUTABLE="${RESOURCES_DIR}/../ClawMuse"
+  fi
+  if [ -z "$APP_EXECUTABLE" ]; then
+    echo "Bundled ClawMuse executable not found relative to ${RESOURCES_DIR}" >&2
+    exit 1
+  fi
 fi
 
 RUNNER_PATH="${RESOURCES_DIR}/app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"

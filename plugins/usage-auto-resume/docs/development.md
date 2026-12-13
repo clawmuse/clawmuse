@@ -1,6 +1,6 @@
 # Development
 
-This directory is a ClawMuse fork of the installed Usage Auto Resume plugin. Its source pin and license are in [README](../README.md). It remains an explicitly installed directory plugin; do not add it to the built-in registry. The installed plugin id stays `usage-auto-resume`, so existing provider settings and resume jobs keep their paths.
+This directory is a ClawMuse fork of the installed Usage Auto Resume plugin. Its source pin and license are in [README](../README.md). Publish it through the official plugin repository and pin the reviewed commit in the ClawMuse registry. The installed plugin id stays `usage-auto-resume`, so existing provider settings and resume jobs keep their paths.
 
 Run dependency installation and typechecking from the ClawMuse repository root. Imported upstream files retain their original local style rules through an explicit file list in `.oxlintrc.json`; new queue files use the repository rules. The existing `@getpaseo/builtin-plugins` test script runs the upstream Node tests after the Vitest suites in CI. For local work, run only the changed test file:
 

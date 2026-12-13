@@ -11,6 +11,9 @@ import {
   type UsageSourceRegistration,
 } from "@getpaseo/plugin/server/usage";
 
+const LOGIN_STATUS_TIMEOUT_MS = 5_000;
+const ACCOUNT_STATUS_TTL_MS = 10_000;
+
 const input = z.object({ launch: z.string() }).strict();
 const response = z.object({
   status: z.string(),
@@ -40,12 +43,44 @@ const response = z.object({
     .optional(),
 });
 
-function accountKey(env: ProviderLaunch["env"]): string {
+function accountKey(env: ProviderLaunch["env"], email?: string): string {
+  if (email) return hashAccountKey(`antigravity:${email.toLowerCase()}`);
   return hashAccountKey(
     path.resolve(
-      env.ANTIGRAVITY_HOME ?? path.join(env.HOME ?? homedir(), ".gemini", "antigravity-cli"),
+      env.ANTIGRAVITY_EXECUTABLE_DATA_DIR ??
+        env.ANTIGRAVITY_HOME ??
+        path.join(env.HOME ?? env.USERPROFILE ?? homedir(), ".gemini", "antigravity-cli"),
     ),
   );
+}
+
+function cliPrefixArgs(launch: ProviderLaunch): string[] {
+  const acpIndex = launch.args.indexOf("acp");
+  return acpIndex < 0 ? launch.args : launch.args.slice(0, acpIndex);
+}
+
+export function parseLoginStatusEmail(stdout: string): string | undefined {
+  const match = /\bSigned in as\s+([^\s()]+@[^\s()]+)/i.exec(stdout);
+  const email = match?.[1]?.replace(/[.,;:]+$/, "").trim();
+  return email && /^[^@\s]+@[^@\s]+$/.test(email) ? email : undefined;
+}
+
+async function readSignedInEmail(launch: ProviderLaunch): Promise<string | undefined> {
+  try {
+    const { stdout } = await execCommand(
+      launch.command,
+      [...cliPrefixArgs(launch), "login", "--status"],
+      {
+        env: launch.env,
+        shell: false,
+        timeout: LOGIN_STATUS_TIMEOUT_MS,
+        maxBuffer: 8192,
+      },
+    );
+    return parseLoginStatusEmail(stdout);
+  } catch {
+    return undefined;
+  }
 }
 
 function formatWindowLabel(name: string, window: string): string {
@@ -84,10 +119,24 @@ function isApiKeySignIn(message: string): boolean {
 }
 
 function formatGroupLabel(name: string): string {
-  return name
+  const cleaned = name
     .trim()
     .replace(/(?:^|\s+)models$/i, "")
+    .replace(/\s+/g, " ")
     .trim();
+  if (/^claude\s*(?:and|&|\/)\s*gpt$/i.test(cleaned)) return "Claude/GPT";
+  return cleaned;
+}
+
+function windowSortOrder(window: string): number {
+  switch (window.trim().toLowerCase()) {
+    case "5h":
+      return 0;
+    case "weekly":
+      return 1;
+    default:
+      return 2;
+  }
 }
 
 function formatShortLabel(groupLabel: string, window: string): string {
@@ -95,8 +144,44 @@ function formatShortLabel(groupLabel: string, window: string): string {
   return groupLabel ? `${groupLabel} ${period}` : period;
 }
 
+export interface UsageOptions {
+  now?: () => number;
+  statusCacheTtlMs?: number;
+}
+
 export class Usage {
   private readonly launches = new Map<string, ProviderLaunch>();
+  private readonly emailCache = new Map<string, { email?: string; expiresAt: number }>();
+  private readonly emailInFlight = new Map<string, Promise<string | undefined>>();
+  private readonly now: () => number;
+  private readonly statusCacheTtlMs: number;
+
+  constructor(options: UsageOptions = {}) {
+    this.now = options.now ?? Date.now;
+    this.statusCacheTtlMs = options.statusCacheTtlMs ?? ACCOUNT_STATUS_TTL_MS;
+  }
+
+  private async resolveAccountEmail(
+    locator: string,
+    launch: ProviderLaunch,
+  ): Promise<string | undefined> {
+    const cached = this.emailCache.get(locator);
+    if (cached && cached.expiresAt > this.now()) return cached.email;
+    const pending = this.emailInFlight.get(locator);
+    if (pending) return pending;
+    const request = readSignedInEmail(launch)
+      .then((email) => {
+        if (this.statusCacheTtlMs > 0) {
+          this.emailCache.set(locator, { email, expiresAt: this.now() + this.statusCacheTtlMs });
+        }
+        return email;
+      })
+      .finally(() => {
+        if (this.emailInFlight.get(locator) === request) this.emailInFlight.delete(locator);
+      });
+    this.emailInFlight.set(locator, request);
+    return request;
+  }
 
   registration(): UsageSourceRegistration {
     return {
@@ -105,31 +190,34 @@ export class Usage {
       icon: "icon.svg",
       input,
       provider: "antigravity",
-      // Each `agy -p /usage` refreshes the quota on Google's backend, and Google publishes no safe
-      // polling interval. Google's CLI maintainers ask callers to run it only when the user asks.
+      // Each `agy usage --json` refreshes the quota on Google's backend, and Google publishes no
+      // safe polling interval. Google's CLI maintainers ask callers to run it only when asked.
       refresh: "manual",
       discover: async (scope) => {
         if (scope.kind === "session" && scope.provider !== "antigravity") return [];
         if (!scope.launch) return [];
         const launch = scope.launch;
-        const key = accountKey(launch.env);
         const locator = hashAccountKey(JSON.stringify(launch));
         this.launches.set(locator, launch);
-        return [{ key, input: { launch: locator } }];
+        const email = await this.resolveAccountEmail(locator, launch);
+        const key = accountKey(launch.env, email);
+        return [{ key, ...(email ? { label: email } : {}), input: { launch: locator } }];
       },
       fetch: async (value) => {
         const { launch: locator } = input.parse(value);
         const launch = this.launches.get(locator);
         if (!launch) throw new Error("Antigravity launch no longer exists");
+        this.emailCache.delete(locator);
         const acpIndex = launch.args.indexOf("acp");
         if (acpIndex < 0) throw new Error("Antigravity launch does not contain the acp subcommand");
         let result;
         try {
           result = await execCommand(
             launch.command,
-            [...launch.args.slice(0, acpIndex), "-p", "/usage", "--output-format", "json"],
+            [...launch.args.slice(0, acpIndex), "usage", "--json"],
             {
               env: launch.env,
+              shell: false,
               timeout: 18_000,
               maxBuffer: 1024 * 1024,
             },
@@ -156,7 +244,10 @@ export class Usage {
         const includeGroup = groups.length > 1;
         const windows = groups.flatMap((group) => {
           const groupLabel = formatGroupLabel(group.name);
-          return group.buckets.flatMap((bucket) => {
+          const buckets = [...group.buckets].sort(
+            (left, right) => windowSortOrder(left.window) - windowSortOrder(right.window),
+          );
+          return buckets.flatMap((bucket) => {
             if (!bucket.disabled && bucket.remaining_fraction == null) return [];
             const used = bucket.disabled ? null : (1 - bucket.remaining_fraction!) * 100;
             return [

@@ -8,7 +8,10 @@
 NS_ASSUME_NONNULL_BEGIN
 
 #if !TARGET_OS_OSX
-typedef UIButton ENRMHeaderCopyButton;
+@interface ENRMHeaderCopyButton : UIButton
+- (void)showCopyFeedback;
+- (void)resetCopyFeedback;
+@end
 #else
 typedef NSButton ENRMHeaderCopyButton;
 #endif
@@ -20,8 +23,8 @@ typedef void (^ENRMCodeBlockPressBlock)(NSString *code, NSString *language);
 
 - (instancetype)initWithConfig:(StyleConfig *)config;
 
-// The header band and its copy control. Quotes show the same control, so the band
-// height, hit box, glyph and placement live here for both.
+// Code blocks and quotes share the header metrics and copy control. On iOS
+// quotes give the control a full touch target within their top inset.
 + (CGFloat)headerCopyBandHeightForConfig:(StyleConfig *)config;
 + (ENRMHeaderCopyButton *)headerCopyButtonForConfig:(StyleConfig *)config target:(id)target action:(SEL)action;
 + (void)layoutHeaderCopyButton:(ENRMHeaderCopyButton *)button width:(CGFloat)width config:(StyleConfig *)config;

@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { brand } from "@/brand.generated";
 import { getElectronHost } from "@/desktop/electron/host";
 import type { BrowserKeyboardPolicy } from "@/keyboard";
 import type { IdentityColorName } from "@/styles/identity-colors";
@@ -266,6 +267,9 @@ export interface DesktopHostBridge {
   ) => Promise<string | null>;
   platform?: string;
   windowChromeMode?: string;
+  /** "local" for a build made on its own machine. It is named apart from an installed release and never updates itself. */
+  buildVariant?: string;
+  appName?: string;
   browserHostLabel?: string;
   browserHostInstanceId?: string;
   invoke?: DesktopInvokeBridge["invoke"];
@@ -297,6 +301,15 @@ export function getDesktopHost(): DesktopHostBridge | null {
 
 export function isElectronRuntime(): boolean {
   return getDesktopHost() !== null;
+}
+
+export function isLocalDesktopBuild(): boolean {
+  return getDesktopHost()?.buildVariant === "local";
+}
+
+/** The name the desktop build runs under. A local one is named apart from the installed release. */
+export function getDesktopAppName(): string {
+  return getDesktopHost()?.appName ?? brand.name;
 }
 
 export function isElectronRuntimeMac(): boolean {

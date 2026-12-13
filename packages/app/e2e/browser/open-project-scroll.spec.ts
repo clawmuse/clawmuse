@@ -20,7 +20,7 @@ async function expectHomeActionsReachable(page: Page) {
   const accountBounds = await account.boundingBox();
   expect(providerBounds).not.toBeNull();
   expect(accountBounds).not.toBeNull();
-  expect(accountBounds!.y).toBeGreaterThanOrEqual(providerBounds!.y + providerBounds!.height);
+  expect(providerBounds!.y).toBeGreaterThanOrEqual(accountBounds!.y + accountBounds!.height);
 }
 
 test("home actions remain reachable on a short phone screen", async ({ page }, testInfo) => {

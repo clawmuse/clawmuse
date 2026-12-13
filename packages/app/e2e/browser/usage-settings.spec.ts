@@ -91,9 +91,13 @@ test.describe("usage settings", () => {
     await openSettingsHostSection(page, serverId, "usage");
     await usage.waitForListRequests(1);
 
-    const card = page.getByTestId("usage-card");
+    const section = page.getByTestId("usage-card");
+    await expect(section.getByTestId("usage-widget-overview")).toBeVisible();
+    const card = section.getByTestId("usage-list");
     await expect(card.getByText("Alpha plan", { exact: true })).toBeVisible({ timeout: 10_000 });
-    await expect(card.getByText("dev@example.com", { exact: true })).toBeVisible();
+    await expect(
+      card.getByTestId("usage-report-alpha:account").getByText("dev@example.com", { exact: true }),
+    ).toBeVisible();
     await expect(card.getByText("Beta plan", { exact: true })).toBeVisible();
     await expect(card.getByText("70% used")).toBeVisible();
     await expect(card.getByText("1,234 left", { exact: true })).toBeVisible();

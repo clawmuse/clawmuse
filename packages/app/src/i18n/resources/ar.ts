@@ -302,6 +302,8 @@ export const ar: TranslationResources = {
       dropFilesHere: "Drop files here",
       openImage: "فتح مرفق الصورة",
       removeAttachment: "إزالة المرفق",
+      uploadingImage: "جارٍ رفع الصورة…",
+      uploadingImages: "جارٍ رفع الصور ({{current}}/{{total}})…",
       removeImage: "إزالة مرفق الصورة",
       removeFile: "Remove file attachment",
       openGithub: "افتح {{kind}} {{number}}",
@@ -309,6 +311,10 @@ export const ar: TranslationResources = {
       element: "عنصر",
       openBrowserElement: "افتح مرفق عنصر المتصفح",
       removeBrowserElement: "إزالة مرفق عنصر المتصفح",
+      openContext: "فتح مرفق السياق",
+      removeContext: "إزالة مرفق السياق",
+      openChatHistory: "فتح مرفق سجل المحادثة",
+      removeChatHistory: "إزالة مرفق سجل المحادثة",
       openReview: "فتح مرفق المراجعة",
       removeReview: "إزالة مرفق المراجعة",
     },
@@ -500,8 +506,12 @@ export const ar: TranslationResources = {
       imagePreviewUnavailable: "معاينة الصورة غير متاحة.",
       imagePreviewLoadFailed: "غير قادر على تحميل معاينة الصورة.",
       review: "مراجعة",
+      comment: "تعليق",
+      checkLogs: "سجلات الفحص",
       commentsOne: "تعليق واحد",
       commentsMany: "{{count}} تعليقات",
+      chatHistory: "سجل المحادثة",
+      previousConversation: "المحادثة السابقة",
       textAttachment: "مرفق النص",
       text: "نص",
       file: "ملف",
@@ -1549,12 +1559,6 @@ export const ar: TranslationResources = {
       search: "بحث",
       schedules: "الجداول",
       goals: "الأهداف",
-    },
-    worktreeSetup: {
-      title: "إعداد البرامج النصية لشجرة العمل",
-      description:
-        "أضف أوامر الإعداد حتى تتمكن أشجار العمل الجديدة من تثبيت التبعيات وإعداد نفسها تلقائيًا.",
-      openProjectSettings: "افتح إعدادات المشروع",
     },
     project: {
       actions: {
@@ -2810,6 +2814,8 @@ export const ar: TranslationResources = {
     displayAs: "النسب المئوية",
     displayUsed: "المستخدم",
     displayRemaining: "المتبقي",
+    hideEmail: "إخفاء البريد",
+    showEmail: "إظهار البريد",
     showInSidebar: "ملخص في الشريط الجانبي",
     showInSidebarHint: "تظهر الفترات المثبتة في أسفل الشريط الجانبي",
     runToRefresh: "شغّل {{command}} للتحديث.",
@@ -2839,8 +2845,11 @@ export const ar: TranslationResources = {
     clientUnavailable: "اتصال المضيف غير جاهز",
     retry: "حاول مرة أخرى",
     tooltipLoading: "جارٍ تحميل استخدام الخطة...",
+    antigravityAcpRequired:
+      "فعّل ACP في إعدادات تشغيل Antigravity على هذا المضيف، ثم حدّث بيانات الاستخدام.",
+    fetchTimedOut: "استغرقت قراءة بيانات الاستخدام وقتًا طويلًا. جرّب التحديث بعد قليل.",
     status: {
-      error: "خطأ",
+      readFailed: "تعذّرت قراءة الاستخدام",
       unavailable: "غير متاح",
     },
     values: {

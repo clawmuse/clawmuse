@@ -1,4 +1,4 @@
-import React, { act } from "react";
+import React, { act, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { within } from "@testing-library/dom";
@@ -47,6 +47,7 @@ let root: Root;
 let container: HTMLDivElement;
 beforeEach(async () => {
   vi.stubGlobal("React", React);
+  vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 10, 11, 12).getTime());
   await i18n.changeLanguage("en");
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -57,6 +58,7 @@ afterEach(async () => {
   container.remove();
   await i18n.changeLanguage("en");
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 async function mount30dCard() {
@@ -74,22 +76,32 @@ async function mount30dCard() {
   return { view, bar, detail, noDetail, click };
 }
 
-it("defaults to Today without rendering a single-bar chart, and switches to 30d", async () => {
+it("opens with 30 daily bars and selects yesterday by local calendar date", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 9, 21, 0, 5).getTime());
   await i18n.changeLanguage("zh-CN");
   act(() => root.render(<UsageHistoryCard histories={[buildHistory()]} scope="local" />));
   const view = within(container);
-  expect(view.getByTestId("usage-history-range-1").getAttribute("aria-selected")).toBe("true");
-  expect(view.getByTestId("usage-history-scope").textContent).toContain("今天");
-  expect(view.getByTestId("usage-history-today-tokens").textContent).toBe("30M");
-  expect(view.queryByTestId("usage-history-bars")).toBeNull();
-  expect(view.queryByTestId("usage-history-month-tokens")).toBeNull();
-
-  await act(async () => {
-    view.getByTestId("usage-history-range-30").click();
-  });
   expect(view.getByTestId("usage-history-range-30").getAttribute("aria-selected")).toBe("true");
-  expect(view.getByTestId("usage-history-bars")).toBeTruthy();
-  expect(view.getByTestId("usage-history-month-tokens").textContent).toBeTruthy();
+  expect(view.getAllByTestId("usage-history-bars")).toHaveLength(1);
+  await act(async () => view.getByTestId("usage-history-range-yesterday").click());
+  expect(view.getByTestId("usage-history-scope").textContent).toContain("昨天");
+  expect(view.getByTestId("usage-history-today-tokens").textContent).toBe("180M");
+  expect(view.getAllByTestId(/^usage-history-bar-/)).toHaveLength(1);
+  await act(async () => view.getByTestId("usage-history-bar-" + SPIKE_DAY).click());
+  expect(view.getByTestId("usage-history-day-detail").textContent).toContain(SPIKE_DAY);
+  await act(async () => view.getByTestId("usage-history-range-1").click());
+  expect(view.getByTestId("usage-history-today-tokens").textContent).toBe("30M");
+  expect(view.getByTestId("usage-history-bar-" + DAY_AFTER_SPIKE)).toBeTruthy();
+});
+
+it("keeps an unreported yesterday empty across a month boundary", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 11, 1, 0, 5).getTime());
+  act(() => root.render(<UsageHistoryCard histories={[buildHistory()]} scope="local" />));
+  const view = within(container);
+  await act(async () => view.getByTestId("usage-history-range-yesterday").click());
+  expect(view.getByText("Yesterday · 2026-11-30")).toBeTruthy();
+  expect(view.getByTestId("usage-history-today-tokens").textContent).toBe("—");
+  expect(view.queryAllByTestId(/^usage-history-bar-/)).toHaveLength(0);
 });
 
 it("opens a tapped day's tokens, cost, and model mix, then closes", async () => {
@@ -159,6 +171,7 @@ it("switches time ranges, filters by computer/model/tool, and displays token com
     days.push(new Date(start + i * 86_400_000).toISOString().slice(0, 10));
   }
   const lastDay = days[days.length - 1]!;
+  vi.spyOn(Date, "now").mockReturnValue(new Date(lastDay + "T12:00:00").getTime());
   const macHistory: UsageDailyHistory = {
     days,
     daily: days.map((d) =>
@@ -247,10 +260,11 @@ it("switches time ranges, filters by computer/model/tool, and displays token com
     });
   };
 
-  // Initial Today (1d) combined view shows composition strip, host sub-filter chips, and today's breakdown
+  await click(view.getByTestId("usage-history-range-1"));
+  // The Today (1d) combined view shows composition strip, host sub-filter chips, and today's breakdown
   expect(view.getByTestId("usage-history-range-1").getAttribute("aria-selected")).toBe("true");
   expect(view.getByTestId("usage-history-composition").textContent).toContain("Cache read");
-  expect(view.queryByTestId("usage-history-bars")).toBeNull();
+  expect(view.getByTestId("usage-history-bars")).toBeTruthy();
   expect(view.getByTestId("usage-history-models").textContent).toContain("Gemini 4 Neon");
   expect(view.getByTestId("usage-history-models").textContent).not.toContain("(XHigh)");
   expect(view.getByTestId("usage-history-host-chips").textContent).toContain("MacBook Pro");
@@ -303,6 +317,8 @@ const stubDisplay: UsageDisplay = {
   arrangeCards: () => {},
   isCardOn: () => true,
   setCardOn: () => {},
+  showAccountEmail: true,
+  setShowAccountEmail: () => {},
 };
 const readyQuotaView: UsageView = {
   kind: "ready",
@@ -324,6 +340,8 @@ const readyQuotaView: UsageView = {
 };
 
 it("splits quota cards and token usage into separate tabs", async () => {
+  container.style.width = "340px";
+  vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 10, 11, 12).getTime());
   await i18n.changeLanguage("zh-CN");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -343,6 +361,15 @@ it("splits quota cards and token usage into separate tabs", async () => {
   );
 
   const view = within(container);
+  const overview = view.getByTestId("usage-widget-overview");
+  expect(overview.textContent).toContain("69%");
+  expect(within(overview).queryByTestId("usage-overview-range")).toBeNull();
+  expect(overview.textContent).not.toContain("token");
+  expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
+  expect(
+    overview.compareDocumentPosition(view.getByTestId("usage-view-tabs")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   const quotaTab = view.getByTestId("usage-view-tab-quota");
   const usageTab = view.getByTestId("usage-view-tab-usage");
   expect(quotaTab.textContent).toBe("额度");
@@ -350,14 +377,48 @@ it("splits quota cards and token usage into separate tabs", async () => {
   expect(quotaTab.getAttribute("aria-selected")).toBe("true");
   expect(view.getByTestId("usage-report-claude:default")).toBeTruthy();
   expect(view.queryByTestId("usage-history-card")).toBeNull();
+  expect(view.queryByTestId("usage-history-bars")).toBeNull();
 
   await act(async () => {
     usageTab.click();
   });
+  expect(view.getByTestId("usage-widget-overview")).toBe(overview);
   expect(usageTab.getAttribute("aria-selected")).toBe("true");
   expect(view.queryByTestId("usage-report-claude:default")).toBeNull();
   expect(view.getByTestId("usage-history-card")).toBeTruthy();
-  expect(view.getByTestId("usage-history-range-1").getAttribute("aria-selected")).toBe("true");
+  expect(view.getAllByTestId("usage-history-bars")).toHaveLength(1);
+  expect(view.getByTestId("usage-history-range-30").getAttribute("aria-selected")).toBe("true");
+});
+
+const emptyQuotaView: UsageView = {
+  kind: "ready",
+  reports: [],
+  isRefreshing: false,
+  refreshFailed: false,
+};
+
+it("shows history in the usage tab without an empty quota overview", async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <UsageSection
+          serverId="local"
+          title="Usage"
+          view={emptyQuotaView}
+          dailyUsage={buildHistory()}
+          display={stubDisplay}
+          onRefresh={noopRefresh}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  const view = within(container);
+  expect(view.queryByTestId("usage-widget-overview")).toBeNull();
+  await act(async () => view.getByTestId("usage-view-tab-usage").click());
+  expect(view.getByTestId("usage-history-card")).toBeTruthy();
+  expect(view.getAllByTestId("usage-history-bars")).toHaveLength(1);
+  expect(view.queryByTestId("usage-widget-overview")).toBeNull();
 });
 
 function makeMobileHost(modelTokens: number[]): UsageDailyHistory {
@@ -396,6 +457,7 @@ const mobileHostHistories = [
 ];
 
 it("displays full model names, tool badges, host lists, and Chinese unit hints without truncation on a 340px mobile card", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 10, 30, 12).getTime());
   await i18n.changeLanguage("zh-CN");
   container.style.width = "340px";
 
@@ -417,4 +479,256 @@ it("displays full model names, tool badges, host lists, and Chinese unit hints w
     (node) => node.childElementCount === 0 && node.scrollWidth > node.clientWidth + 1,
   );
   expect(clippedNodes).toEqual([]);
+});
+
+const multiWindowNowMs = new Date(2026, 11, 13, 15, 0).getTime();
+
+const multiWindowView: UsageView = {
+  kind: "ready",
+  isRefreshing: false,
+  refreshFailed: false,
+  reports: [
+    {
+      id: "antigravity:default",
+      sourceId: "antigravity",
+      sourceLabel: "Antigravity",
+      account: {},
+      fetchedAt: new Date(multiWindowNowMs - 30_000).toISOString(),
+      successfulAt: new Date(multiWindowNowMs - 30_000).toISOString(),
+      report: {
+        status: "available",
+        windows: [
+          {
+            id: "gemini-weekly",
+            label: "Gemini · Weekly",
+            shortLabel: "Gemini wk",
+            durationSeconds: 604_800,
+            remainingPct: 35,
+            resetsAt: new Date(multiWindowNowMs + 68 * 3_600_000).toISOString(),
+          },
+          {
+            id: "gemini-5h",
+            label: "Gemini · 5h",
+            shortLabel: "Gemini 5h",
+            durationSeconds: 18_000,
+            remainingPct: 93,
+            resetsAt: new Date(multiWindowNowMs + 3.4 * 3_600_000).toISOString(),
+          },
+          {
+            id: "3p-weekly",
+            label: "Claude and GPT · Weekly",
+            shortLabel: "Claude and GPT wk",
+            durationSeconds: 604_800,
+            remainingPct: 75,
+            resetsAt: new Date(multiWindowNowMs + 81 * 3_600_000).toISOString(),
+          },
+        ],
+      },
+    },
+    {
+      id: "codex:default",
+      sourceId: "codex",
+      sourceLabel: "Codex",
+      account: { label: "dev@example.com" },
+      fetchedAt: new Date(multiWindowNowMs - 30_000).toISOString(),
+      successfulAt: new Date(multiWindowNowMs - 30_000).toISOString(),
+      report: {
+        status: "available",
+        planLabel: "pro",
+        windows: [
+          { id: "five_hour", label: "Session", remainingPct: 62 },
+          { id: "weekly", label: "Weekly", remainingPct: 78 },
+          {
+            id: "review:weekly",
+            label: "Review weekly",
+            shortLabel: "Review wk",
+            remainingPct: 11,
+          },
+        ],
+      },
+    },
+  ],
+};
+
+it("splits Antigravity pools into two rows with 5h before weekly and renders rings for every window on a 340px card", async () => {
+  container.style.width = "340px";
+  vi.spyOn(Date, "now").mockReturnValue(multiWindowNowMs);
+  await i18n.changeLanguage("zh-CN");
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <UsageSection
+          serverId="local"
+          title="套餐用量"
+          view={multiWindowView}
+          dailyUsage={buildHistory()}
+          display={stubDisplay}
+          onRefresh={noopRefresh}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+
+  const overview = within(container).getByTestId("usage-widget-overview");
+  const text = overview.textContent ?? "";
+  expect(text).toContain("Gemini");
+  expect(text).toContain("Claude/GPT");
+  expect(text).not.toContain("Claude and GPT");
+  expect(text.indexOf("会话 93%")).toBeGreaterThan(-1);
+  expect(text.indexOf("每周 35%")).toBeGreaterThan(text.indexOf("会话 93%"));
+  expect(text).toContain("每周 75%");
+  expect(text).toContain("Review wk 11%");
+  // Every window across all three rows (2 + 1 + 3 = 6 windows) renders a progress ring.
+  expect(within(overview).getAllByTestId("usage-overview-ring")).toHaveLength(6);
+  // Server names are displayed alongside each row's metadata.
+  expect(text).toContain("Gemini · local");
+  expect(text).toContain("Claude/GPT · local");
+  expect(text).toContain("pro · local");
+  expect(text).toContain("dev@example.com");
+  // Weekly readings align on the right rail across 1-window and 2-window rows.
+  const pairWeeklyRect = within(overview).getByText("每周 35%").getBoundingClientRect();
+  const singleWeeklyRect = within(overview).getByText("每周 75%").getBoundingClientRect();
+  expect(Math.abs(singleWeeklyRect.left - pairWeeklyRect.left)).toBeLessThanOrEqual(2);
+  // The third Codex window wraps onto a second line on a 340px card instead of squeezing into 3 columns.
+  const sessionRect = within(overview).getByText("会话 62%").getBoundingClientRect();
+  const reviewRect = within(overview).getByText("Review wk 11%").getBoundingClientRect();
+  expect(reviewRect.top).toBeGreaterThan(sessionRect.bottom);
+  expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
+});
+
+it("toggles account email visibility from the overview button while preserving server names", async () => {
+  container.style.width = "340px";
+  vi.spyOn(Date, "now").mockReturnValue(multiWindowNowMs);
+  await i18n.changeLanguage("zh-CN");
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  function InteractiveOverview() {
+    const [showAccountEmail, setShowAccountEmail] = useState(true);
+    const display = useMemo<UsageDisplay>(
+      () => ({
+        ...stubDisplay,
+        showAccountEmail,
+        setShowAccountEmail,
+      }),
+      [showAccountEmail],
+    );
+    return (
+      <QueryClientProvider client={queryClient}>
+        <UsageSection
+          serverId="mac-studio"
+          title="套餐用量"
+          view={multiWindowView}
+          dailyUsage={buildHistory()}
+          display={display}
+          onRefresh={noopRefresh}
+        />
+      </QueryClientProvider>
+    );
+  }
+
+  act(() => root.render(<InteractiveOverview />));
+  const view = within(container);
+  const overview = view.getByTestId("usage-widget-overview");
+  const toggle = within(overview).getByTestId("usage-overview-email-toggle");
+
+  // Default state shows emails and offers the hide-email button.
+  expect(toggle.textContent).toContain("隐藏邮箱");
+  expect(overview.textContent).toContain("dev@example.com");
+  expect(overview.textContent).toContain("pro · mac-studio");
+  expect(view.getByTestId("usage-report-codex:default").textContent).toContain("dev@example.com");
+
+  await act(async () => {
+    toggle.click();
+  });
+  expect(toggle.textContent).toContain("显示邮箱");
+  expect(overview.textContent).not.toContain("dev@example.com");
+  expect(overview.textContent).toContain("Codex");
+  expect(overview.textContent).toContain("pro · mac-studio");
+  expect(view.getByTestId("usage-report-codex:default").textContent).not.toContain(
+    "dev@example.com",
+  );
+  expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
+});
+
+const resetOrderView: UsageView = {
+  kind: "ready",
+  isRefreshing: false,
+  refreshFailed: false,
+  reports: [
+    {
+      id: "codex:late",
+      sourceId: "codex",
+      sourceLabel: "Codex",
+      account: { label: "late@example.com" },
+      fetchedAt: new Date(multiWindowNowMs - 30_000).toISOString(),
+      successfulAt: new Date(multiWindowNowMs - 30_000).toISOString(),
+      report: {
+        status: "available",
+        planLabel: "pro",
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            remainingPct: 98,
+            resetsAt: new Date(multiWindowNowMs + 158 * 3_600_000).toISOString(),
+          },
+        ],
+      },
+    },
+    {
+      id: "claude:soon",
+      sourceId: "claude",
+      sourceLabel: "Claude",
+      account: { label: "soon@example.com" },
+      fetchedAt: new Date(multiWindowNowMs - 30_000).toISOString(),
+      successfulAt: new Date(multiWindowNowMs - 30_000).toISOString(),
+      report: {
+        status: "available",
+        planLabel: "Pro",
+        windows: [
+          {
+            id: "five_hour",
+            label: "Session",
+            remainingPct: 0,
+            resetsAt: new Date(multiWindowNowMs + 2.5 * 3_600_000).toISOString(),
+          },
+          {
+            id: "weekly",
+            label: "Weekly",
+            remainingPct: 61,
+            resetsAt: new Date(multiWindowNowMs + 16 * 3_600_000).toISOString(),
+          },
+        ],
+      },
+    },
+  ],
+};
+
+it("sorts the quota overview by soonest weekly reset time by default", async () => {
+  container.style.width = "340px";
+  vi.spyOn(Date, "now").mockReturnValue(multiWindowNowMs);
+  await i18n.changeLanguage("zh-CN");
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <UsageSection
+          serverId="mac"
+          title="套餐用量"
+          view={resetOrderView}
+          dailyUsage={buildHistory()}
+          display={stubDisplay}
+          onRefresh={noopRefresh}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+
+  const overview = within(container).getByTestId("usage-widget-overview");
+  const text = overview.textContent ?? "";
+  expect(text.indexOf("soon@example.com")).toBeGreaterThan(-1);
+  expect(text.indexOf("late@example.com")).toBeGreaterThan(text.indexOf("soon@example.com"));
 });

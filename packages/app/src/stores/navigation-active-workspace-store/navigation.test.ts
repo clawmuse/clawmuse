@@ -71,6 +71,21 @@ function createLastSelectionDeps(
 }
 
 describe("workspace navigation", () => {
+  it("starts local history before routing and skips the list-only destination", () => {
+    const order: string[] = [];
+    const { deps } = createFakeDeps({
+      prepareLocalHistory: (serverId, key, target) =>
+        order.push([serverId, key, target?.kind].join("/")),
+      navigateToRoute: () => order.push("route"),
+    });
+    navigateToWorkspace(
+      { serverId: "a", workspaceId: "w", target: { kind: "agent", agentId: "one" } },
+      deps,
+    );
+    navigateToWorkspace({ serverId: "a", workspaceId: "w", surface: "sidebar" }, deps);
+    expect(order).toEqual(["a/a:w/agent", "route", "route"]);
+  });
+
   it("reveals even a current workspace without agents", () => {
     const { deps, revealed } = createFakeDeps();
     navigateToWorkspace({ serverId: "server", workspaceId: "workspace" }, deps);

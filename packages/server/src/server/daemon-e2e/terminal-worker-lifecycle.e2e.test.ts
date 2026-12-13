@@ -1,15 +1,9 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { spawn, type ChildProcess } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { createServer } from "node:net";
+import { createHash } from "node:crypto";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { createServer, type AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -93,7 +87,12 @@ async function getAvailablePort(): Promise<number> {
 }
 
 async function startSupervisor(
-  options: { home?: string; port?: number; pathPrefix?: string } = {},
+  options: {
+    home?: string;
+    port?: number;
+    pathPrefix?: string;
+    extraEnv?: Record<string, string>;
+  } = {},
 ): Promise<Harness> {
   const home = options.home ?? mkdtempSync(path.join(tmpdir(), "tw-life-"));
   const workDir = path.join(home, "work");
@@ -111,6 +110,7 @@ async function startSupervisor(
     PASEO_DICTATION_ENABLED: "0",
     PASEO_VOICE_MODE_ENABLED: "0",
     CI: "true",
+    ...options.extraEnv,
   };
   if (options.pathPrefix) {
     env.PATH = `${options.pathPrefix}${path.delimiter}${env.PATH ?? ""}`;
@@ -408,50 +408,91 @@ describe("terminals across daemon restarts", { timeout: 240_000 }, () => {
   });
 
   test("daemon.update.request restarts the daemon and keeps the terminal", async () => {
-    // Fake npm only: `ls` reports this checkout as the global install at the daemon's
-    // version, `install -g` does nothing, and anything else fails so real npm never runs.
-    const fakeBin = mkdtempSync(path.join(tmpdir(), "tw-npm-"));
-    extraDirs.push(fakeBin);
-    const listing = JSON.stringify({
-      path: path.join(fakeBin, "global"),
-      dependencies: {
-        "@getpaseo/cli": {
-          version: resolveDaemonVersion(import.meta.url),
-          path: SERVER_ROOT,
+    const workDir = mkdtempSync(path.join(tmpdir(), "tw-feed-"));
+    extraDirs.push(workDir);
+    const version = resolveDaemonVersion(import.meta.url);
+    const channel = version.includes("-") ? "beta" : "latest";
+    const targetKey = `${process.platform}-${process.arch}`;
+    const targetAppDir = path.join(workDir, "target-app");
+    mkdirSync(path.join(targetAppDir, "node_modules"), { recursive: true });
+
+    const bundleSrc = path.join(workDir, "bundle-src");
+    const bundleServerDir = path.join(bundleSrc, "node_modules", "@getpaseo", "server");
+    const bundleCliDir = path.join(bundleSrc, "node_modules", "@getpaseo", "cli");
+    mkdirSync(path.join(bundleServerDir, "dist", "server", "server"), { recursive: true });
+    mkdirSync(path.join(bundleCliDir, "bin"), { recursive: true });
+    writeFileSync(
+      path.join(bundleServerDir, "package.json"),
+      JSON.stringify({ name: "@getpaseo/server", version }),
+    );
+    writeFileSync(
+      path.join(bundleServerDir, "dist", "server", "server", "daemon-worker.js"),
+      "export {};\n",
+    );
+    writeFileSync(
+      path.join(bundleCliDir, "package.json"),
+      JSON.stringify({ name: "@getpaseo/cli", version }),
+    );
+    writeFileSync(path.join(bundleCliDir, "bin", "paseo"), "#!/usr/bin/env node\n");
+
+    const archiveName = `clawmuse-daemon-${version}-${targetKey}.tar.gz`;
+    const archivePath = path.join(workDir, archiveName);
+    const tarCmd = process.platform === "win32" ? "tar.exe" : "tar";
+    execFileSync(tarCmd, ["-czf", archivePath, "-C", bundleSrc, "node_modules"]);
+    const archiveBytes = readFileSync(archivePath);
+    const manifest = {
+      schemaVersion: 1,
+      channel,
+      version,
+      publishedAt: new Date().toISOString(),
+      targets: {
+        [targetKey]: {
+          url: `releases/${version}/${archiveName}`,
+          sha256: createHash("sha256").update(archiveBytes).digest("hex"),
+          size: archiveBytes.length,
         },
       },
+    };
+    const feedServer = http.createServer((req, res) => {
+      const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+      if (pathname === `/updates/daemon/${channel}.json`) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(manifest));
+        return;
+      }
+      if (pathname === `/updates/daemon/releases/${version}/${archiveName}`) {
+        res.writeHead(200, { "Content-Type": "application/gzip" });
+        res.end(archiveBytes);
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not found");
     });
-    const fakeNpm = path.join(fakeBin, "fake-npm.cjs");
-    writeFileSync(
-      fakeNpm,
-      `const args = process.argv.slice(2);
-const has = (...tokens) => tokens.every((token) => args.includes(token));
-if (has("-g", "ls", "@getpaseo/cli", "--json", "--depth=0", "--long")) {
-  process.stdout.write(${JSON.stringify(listing)} + "\\n");
-} else if (args[0] === "install" && has("-g", "@getpaseo/cli@latest")) {
-  // The installed version is already the running one: nothing to do.
-} else {
-  process.stderr.write("unexpected npm call: " + args.join(" ") + "\\n");
-  process.exit(1);
-}
-`,
-    );
-    const npmScript = path.join(fakeBin, "npm");
-    writeFileSync(npmScript, `#!/bin/sh\nexec "${process.execPath}" "${fakeNpm}" "$@"\n`);
-    chmodSync(npmScript, 0o755);
-    writeFileSync(path.join(fakeBin, "npm.cmd"), `@"${process.execPath}" "${fakeNpm}" %*\r\n`);
-    const harness = await startSupervisor({ pathPrefix: fakeBin });
-    let client = await connect(harness);
-    const workspaceId = await createWorkspace(client, harness);
-    const terminal = await createMarkedTerminal(client, harness, workspaceId, "MARKER-UPDATE");
-    const daemonPid = await daemonWorkerPid(client);
+    await new Promise<void>((resolve) => feedServer.listen(0, "127.0.0.1", resolve));
+    const feedAddress = feedServer.address() as AddressInfo;
+    const feedBaseUrl = `http://127.0.0.1:${feedAddress.port}/updates/daemon/`;
 
-    const update = await client.updateDaemon();
-    expect(update).toMatchObject({ success: true });
-    await client.close();
-    client = await waitForReplacement(harness, daemonPid);
-    await expectKept(client, terminal, "MARKER-UPDATE", "update");
-    await client.close();
+    try {
+      const harness = await startSupervisor({
+        extraEnv: {
+          CLAWMUSE_DAEMON_UPDATE_URL: feedBaseUrl,
+          CLAWMUSE_DAEMON_UPDATE_TARGET_DIR: targetAppDir,
+        },
+      });
+      let client = await connect(harness);
+      const workspaceId = await createWorkspace(client, harness);
+      const terminal = await createMarkedTerminal(client, harness, workspaceId, "MARKER-UPDATE");
+      const daemonPid = await daemonWorkerPid(client);
+
+      const update = await client.updateDaemon();
+      expect(update).toMatchObject({ success: true, newVersion: version });
+      await client.close();
+      client = await waitForReplacement(harness, daemonPid);
+      await expectKept(client, terminal, "MARKER-UPDATE", "update");
+      await client.close();
+    } finally {
+      await new Promise<void>((resolve) => feedServer.close(() => resolve()));
+    }
   });
 
   test.skipIf(!POSIX)(

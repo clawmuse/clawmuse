@@ -3,7 +3,6 @@ protectConsoleStreams();
 
 import { registerClawMuseAccount } from "./features/clawmuse-account.js";
 import { registerClawMuseStatusVault } from "./features/clawmuse-status-vault.js";
-import { brand } from "./brand.generated.js";
 process.emitWarning = (() => {}) as typeof process.emitWarning;
 
 import log from "electron-log/main";
@@ -15,7 +14,7 @@ import { inheritLoginShellEnv } from "./login-shell-env.js";
 import { createBrowserProfileCatalog } from "./features/browser-profile-catalog.js";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
-import { hostname } from "node:os";
+import { hostname, homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -35,6 +34,13 @@ import {
   shell,
   webContents,
 } from "electron";
+import {
+  desktopBuildArguments,
+  getDesktopBuildIdentity,
+  readDesktopBuildMetadata,
+  resolveDesktopBuildIdentity,
+  setDesktopBuildIdentity,
+} from "./build-variant.js";
 import { registerDaemonManager } from "./daemon/daemon-manager.js";
 import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
 import { closeAllTransportSessions } from "./daemon/local-transport.js";
@@ -140,7 +146,14 @@ const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
 const APP_SCHEME = "paseo";
 const PASEO_DEBUG = process.env.PASEO_DEBUG === "1";
 const DISABLE_SINGLE_INSTANCE_LOCK = process.env.PASEO_DISABLE_SINGLE_INSTANCE_LOCK === "1";
-const APP_NAME = process.env.PASEO_TEST_APP_NAME?.trim() || brand.name;
+// An unpackaged checkout behaves as a release: only a packaged local build carries the metadata.
+setDesktopBuildIdentity(
+  resolveDesktopBuildIdentity(
+    app.isPackaged ? readDesktopBuildMetadata(path.join(app.getAppPath(), "package.json")) : null,
+  ),
+);
+const buildIdentity = getDesktopBuildIdentity();
+const APP_NAME = process.env.PASEO_TEST_APP_NAME?.trim() || buildIdentity.productName;
 const DESKTOP_WINDOW_CHROME_MODE = resolveDesktopWindowChromeMode({
   platform: process.platform,
   override: process.env.PASEO_DESKTOP_WINDOW_CONTROLS,
@@ -162,7 +175,12 @@ let bootstrapIsComplete = false;
 app.setName(APP_NAME);
 // Preserve the existing installation identity across a public brand change.
 if (!process.env.PASEO_TEST_APP_NAME?.trim()) {
-  app.setPath("userData", path.join(app.getPath("appData"), "Paseo"));
+  app.setPath("userData", path.join(app.getPath("appData"), buildIdentity.userDataDir));
+}
+// A local build gets its own daemon home. Sharing the release's would let its version-mismatch
+// restart replace the installed release's daemon, which is running the user's agents.
+if (buildIdentity.daemonHomeDir && !process.env.PASEO_HOME?.trim()) {
+  process.env.PASEO_HOME = path.join(homedir(), buildIdentity.daemonHomeDir);
 }
 log.info("[desktop] app startup", {
   version: app.getVersion(),
@@ -389,8 +407,10 @@ if (electronFlags) {
 
 if (process.platform === "linux") {
   // Keep the desktop/dock identity independent of the wrapped Electron filename.
-  app.setDesktopName(`${brand.name}.desktop`);
-  if (!app.commandLine.hasSwitch("class")) app.commandLine.appendSwitch("class", brand.name);
+  app.setDesktopName(buildIdentity.linuxDesktopName);
+  if (!app.commandLine.hasSwitch("class")) {
+    app.commandLine.appendSwitch("class", buildIdentity.linuxDesktopName.replace(/\.desktop$/, ""));
+  }
   log.info("[linux-sandbox]", {
     enabled: !app.commandLine.hasSwitch("no-sandbox"),
     reason: process.env.PASEO_DESKTOP_SANDBOX_REASON ?? "Chromium default",
@@ -847,6 +867,7 @@ async function createWindow(
       preload: getPreloadPath(),
       additionalArguments: [
         windowChromeModeArgument(DESKTOP_WINDOW_CHROME_MODE),
+        ...desktopBuildArguments(buildIdentity.variant, APP_NAME),
         `--paseo-browser-host-label=${browserHostLabel}`,
         `--paseo-browser-host-instance-id=${randomUUID()}`,
       ],

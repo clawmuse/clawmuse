@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { appendFile, mkdir, open, realpath, rm, writeFile } from "node:fs/promises";
+import { type FileHandle, mkdir, open, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
 
 import { FileTransferOpcode, type FileTransferFrame } from "@getpaseo/protocol/binary-frames/index";
@@ -117,6 +117,7 @@ interface PendingUpload {
   path: string;
   receivedBytes: number;
   started: boolean;
+  handle?: FileHandle;
   staleTimeout: ReturnType<typeof setTimeout>;
   queue: Promise<void>;
   cleanup?: Promise<void>;
@@ -218,12 +219,13 @@ export class FileUploadStore {
 
   private async startWriting(upload: PendingUpload): Promise<void> {
     await mkdir(join(this.paseoHome, "uploads", upload.id), { recursive: true });
-    await writeFile(upload.path, new Uint8Array());
+    await closeUploadHandleSafely(upload);
+    upload.handle = await open(upload.path, "w");
     upload.started = true;
   }
 
   private async writeChunk(upload: PendingUpload, bytes: Uint8Array): Promise<void> {
-    if (!upload.started) {
+    if (!upload.started || !upload.handle) {
       throw new Error("Upload chunks arrived before file begin.");
     }
     const nextReceivedBytes = upload.receivedBytes + bytes.byteLength;
@@ -232,12 +234,17 @@ export class FileUploadStore {
         `Upload exceeded declared size: expected ${upload.size}, received ${nextReceivedBytes}.`,
       );
     }
-    await appendFile(upload.path, bytes);
+    await writeAll(upload.handle, bytes);
     upload.receivedBytes += bytes.byteLength;
   }
 
   private async completeUpload(upload: PendingUpload): Promise<FileUploadResponse> {
     this.clearPendingUpload(upload);
+    const handle = upload.handle;
+    upload.handle = undefined;
+    if (handle) {
+      await handle.close();
+    }
     if (upload.receivedBytes !== upload.size) {
       await this.removeUploadDirectory(upload);
       return buildUploadResponse(
@@ -270,6 +277,7 @@ export class FileUploadStore {
     if (upload.cleanup) return upload.cleanup;
     this.clearPendingUpload(upload);
     upload.cleanup = upload.queue.then(async () => {
+      await closeUploadHandleSafely(upload);
       if (!upload.completed) await this.removeUploadDirectory(upload);
       return undefined;
     });
@@ -286,11 +294,34 @@ export class FileUploadStore {
 
   private async removeFailedUpload(upload: PendingUpload): Promise<void> {
     this.clearPendingUpload(upload);
+    await closeUploadHandleSafely(upload);
     await this.removeUploadDirectory(upload);
   }
 
   private async removeUploadDirectory(upload: PendingUpload): Promise<void> {
     await rm(join(this.paseoHome, "uploads", upload.id), { recursive: true, force: true });
+  }
+}
+
+async function writeAll(handle: FileHandle, bytes: Uint8Array): Promise<void> {
+  let offset = 0;
+  while (offset < bytes.byteLength) {
+    const { bytesWritten } = await handle.write(bytes, offset, bytes.byteLength - offset);
+    if (bytesWritten <= 0) {
+      throw new Error("Short write while saving uploaded file.");
+    }
+    offset += bytesWritten;
+  }
+}
+
+async function closeUploadHandleSafely(upload: PendingUpload): Promise<void> {
+  const handle = upload.handle;
+  if (!handle) return;
+  upload.handle = undefined;
+  try {
+    await handle.close();
+  } catch {
+    // Ignore close errors while cleaning up a failed or cancelled upload.
   }
 }
 

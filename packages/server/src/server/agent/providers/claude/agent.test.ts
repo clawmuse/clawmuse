@@ -3771,6 +3771,44 @@ describe("ClaudeAgentSession context window usage", () => {
     }
   });
 
+  test("surfaces failed MCP server connections from system init once per server", async () => {
+    const session = await createSessionForTurns([
+      [
+        {
+          ...createInitMessage(),
+          mcp_servers: [
+            { name: "paseo", status: "failed" },
+            { name: "healthy", status: "connected" },
+          ],
+        },
+        createSuccessResult(),
+      ],
+      [
+        {
+          ...createInitMessage(),
+          mcp_servers: [{ name: "paseo", status: "failed" }],
+        },
+        createSuccessResult({ uuid: "result-2" }),
+      ],
+    ]);
+
+    try {
+      const first = await session.run("first turn");
+      expect(first.timeline).toEqual([
+        {
+          type: "notification",
+          level: "error",
+          message: 'MCP server "paseo" failed to connect',
+        },
+      ]);
+
+      const second = await session.run("second turn");
+      expect(second.timeline).toEqual([]);
+    } finally {
+      await session.close();
+    }
+  });
+
   test("does not probe current context usage after an Agent subagent runs", async () => {
     const getContextUsage = vi.fn(async () => {
       throw new Error("getContextUsage should not be called during result handling");

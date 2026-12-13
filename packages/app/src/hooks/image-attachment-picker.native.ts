@@ -11,11 +11,13 @@ export type {
   ExpoImagePickerAssetLike,
   PickedImageAttachmentInput,
   PickedImageSource,
+  ReadPickedImageFileSize,
   ReadPickedImageHeader,
   RenderPickedImage,
 } from "./picked-image-normalizer";
 
-const HEADER_SNIFF_BYTES = 12;
+// 26 bytes covers container signatures (12 bytes) plus PNG IHDR dimensions/color type.
+const HEADER_SNIFF_BYTES = 26;
 
 async function readPickedImageHeader(uri: string): Promise<Uint8Array | null> {
   try {
@@ -25,6 +27,15 @@ async function readPickedImageHeader(uri: string): Promise<Uint8Array | null> {
     } finally {
       handle.close();
     }
+  } catch {
+    return null;
+  }
+}
+
+async function readPickedImageFileSize(uri: string): Promise<number | null> {
+  try {
+    const size = new File(uri).size;
+    return typeof size === "number" && Number.isFinite(size) && size > 0 ? size : null;
   } catch {
     return null;
   }
@@ -54,7 +65,12 @@ async function renderPickedImage(uri: string, options: RenderPickedImageOptions)
 export async function normalizePickedImageAssets(
   assets: readonly ExpoImagePickerAssetLike[],
 ): Promise<PickedImageAttachmentInput[]> {
-  return normalizePickedImageAssetsWith(assets, renderPickedImage, readPickedImageHeader);
+  return normalizePickedImageAssetsWith(
+    assets,
+    renderPickedImage,
+    readPickedImageHeader,
+    readPickedImageFileSize,
+  );
 }
 
 export async function pickImagesWithDesktopDialog(

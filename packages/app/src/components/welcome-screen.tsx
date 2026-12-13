@@ -1,69 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Text, View, ScrollView, type LayoutChangeEvent } from "react-native";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
+import { useEarliestOnlineHostServerId, useHosts } from "@/runtime/host-runtime";
 import {
   SavedHostConnectionNotice,
+  SavedHostRecoveryNotice,
   useSavedHostConnections,
 } from "@/components/saved-host-connection-notice";
+import { isPublicWebApp } from "@/constants/public-web-app";
+import { useClawMuseAccount } from "@/clawmuse/account-provider";
 import { ClawMuseAccountPanel } from "@/clawmuse/account-panel";
 import { ClawMuseLogo } from "@/components/icons/clawmuse-logo";
 import { resolveAppVersion } from "@/utils/app-version";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
-import { buildOpenProjectRoute } from "@/utils/host-routes";
+import { buildClientHostSettingsRoute, buildOpenProjectRoute } from "@/utils/host-routes";
 import { densityText } from "@/styles/density";
 import { welcomeContentJustification } from "@/components/welcome-host-failures";
-
-function useAnyHostOnline(serverIds: string[]): string | null {
-  const runtime = getHostRuntimeStore();
-  return useSyncExternalStore(
-    (onStoreChange) => runtime.subscribeAll(onStoreChange),
-    () => {
-      let firstOnlineServerId: string | null = null;
-      let firstOnlineAt: string | null = null;
-      for (const serverId of serverIds) {
-        const snapshot = runtime.getSnapshot(serverId);
-        const lastOnlineAt = snapshot?.lastOnlineAt ?? null;
-        if (!isHostRuntimeConnected(snapshot) || !lastOnlineAt) {
-          continue;
-        }
-        if (!firstOnlineAt || lastOnlineAt < firstOnlineAt) {
-          firstOnlineAt = lastOnlineAt;
-          firstOnlineServerId = serverId;
-        }
-      }
-      return firstOnlineServerId;
-    },
-    () => {
-      let firstOnlineServerId: string | null = null;
-      let firstOnlineAt: string | null = null;
-      for (const serverId of serverIds) {
-        const snapshot = runtime.getSnapshot(serverId);
-        const lastOnlineAt = snapshot?.lastOnlineAt ?? null;
-        if (!isHostRuntimeConnected(snapshot) || !lastOnlineAt) {
-          continue;
-        }
-        if (!firstOnlineAt || lastOnlineAt < firstOnlineAt) {
-          firstOnlineAt = lastOnlineAt;
-          firstOnlineServerId = serverId;
-        }
-      }
-      return firstOnlineServerId;
-    },
-  );
-}
 
 export function WelcomeScreen() {
   const { t } = useTranslation();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const hosts = useHosts();
-  const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
-  const onlineId = useAnyHostOnline(serverIds);
+  const onlineId = useEarliestOnlineHostServerId();
+  const { state } = useClawMuseAccount();
+  const waitingForAccount = isPublicWebApp() && !state.initialized && !state.account;
   const failures = useSavedHostConnections(hosts);
+  const manageHost = useCallback(
+    (serverId: string) => router.push(buildClientHostSettingsRoute(serverId)),
+    [router],
+  );
   const [justifyContent, setJustifyContent] = useState<"center" | "flex-start">("center");
   const viewportHeight = useRef(0);
   const contentHeight = useRef(0);
@@ -93,8 +62,8 @@ export function WelcomeScreen() {
     [syncJustification],
   );
   useEffect(() => {
-    if (onlineId) router.replace(buildOpenProjectRoute());
-  }, [onlineId, router]);
+    if (onlineId && !waitingForAccount) router.replace(buildOpenProjectRoute());
+  }, [onlineId, waitingForAccount, router]);
   return (
     <ScrollView
       style={styles.root}
@@ -107,17 +76,39 @@ export function WelcomeScreen() {
       keyboardShouldPersistTaps="handled"
     >
       <View style={styles.content} onLayout={handleContentLayout}>
-        <ClawMuseLogo size={80} />
-        <Text style={styles.title}>ClawMuse</Text>
-        <Text style={styles.subtitle}>{t("onboarding.tagline")}</Text>
-        {failures.map((failure) => (
-          <SavedHostConnectionNotice
-            key={failure.serverId}
-            failure={failure}
-            testID={`welcome-host-failure-${failure.serverId}`}
-          />
-        ))}
-        <ClawMuseAccountPanel />
+        {state.account ? (
+          <>
+            <ClawMuseLogo size={80} />
+            <Text style={styles.title}>ClawMuse</Text>
+            <Text style={styles.subtitle}>{t("onboarding.tagline")}</Text>
+          </>
+        ) : (
+          <View style={styles.signInHeader}>
+            <ClawMuseLogo size={36} />
+            <Text accessibilityRole="header" style={styles.title}>
+              {t("clawmuseAccount.signIn")}
+            </Text>
+          </View>
+        )}
+        <ClawMuseAccountPanel showTitle={!!state.account} />
+        {state.account &&
+          failures.map((failure) => (
+            <SavedHostConnectionNotice
+              key={failure.serverId}
+              failure={failure}
+              testID={`welcome-host-failure-${failure.serverId}`}
+            />
+          ))}
+        {!state.account &&
+          state.initialized &&
+          hosts.map((host) => (
+            <SavedHostRecoveryNotice
+              key={host.serverId}
+              host={host}
+              manageOnly
+              onManageHost={manageHost}
+            />
+          ))}
         <Text style={styles.subtitle}>{formatVersionWithPrefix(resolveAppVersion())}</Text>
       </View>
     </ScrollView>
@@ -132,6 +123,12 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[6],
     gap: theme.spacing[6],
     alignItems: "center",
+  },
+  signInHeader: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[3],
   },
   title: {
     color: theme.colors.foreground,

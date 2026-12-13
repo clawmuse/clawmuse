@@ -12,6 +12,16 @@ import {
 import { useHostsUsage } from "./queries";
 
 const { listUsageReports } = vi.hoisted(() => ({ listUsageReports: vi.fn() }));
+vi.mock("@react-native-async-storage/async-storage", () => {
+  const values = new Map<string, string>();
+  return {
+    default: {
+      getItem: async (key: string) => values.get(key) ?? null,
+      setItem: async (key: string, value: string) => values.set(key, value),
+      removeItem: async (key: string) => values.delete(key),
+    },
+  };
+});
 // Only host transport/settings are adapters; React and Query cache/observers run unchanged.
 vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({ getClient: () => ({ listUsageReports }) }),
@@ -81,6 +91,56 @@ it("refreshes history with unchanged quota, clears unsupported history, and scop
     await finish();
     expect(container.textContent).toBe("unavailable");
     expect(queries.getQueryData(["usage", "host-a", "dailyHistory"])).toEqual(history(250));
+  } finally {
+    await act(async () => root.unmount());
+    queries.clear();
+    vi.useRealTimers();
+  }
+});
+
+it("restores each offline computer after restart and replaces its history on reconnect", async () => {
+  vi.useFakeTimers();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const queries = new QueryClient();
+  const history = (tokens: number) => ({
+    days: ["2026-12-11"],
+    daily: [{ money: [], paid: 0, tokens: [0, tokens, 0, 0] }],
+  });
+  listUsageReports.mockReset();
+  function Reading({ online }: { online: boolean }) {
+    const { views } = useHostsUsage([
+      { serverId: "win", label: "Win", isConnected: online, supportsUsage: online },
+      { serverId: "mac", label: "Mac", isConnected: false, supportsUsage: false },
+    ]);
+    return <>{views.map(({ dailyUsage }) => dailyUsage?.daily[0]?.tokens[1] ?? "-").join(",")}</>;
+  }
+  async function render(online: boolean) {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Reading online={online} />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+  try {
+    listUsageReports.mockResolvedValueOnce({ reports: [], dailyUsage: history(100) });
+    await render(true);
+    expect(container.textContent).toBe("100,-");
+    await act(async () => root.render(null));
+    queries.clear();
+    await render(false);
+    expect(container.textContent).toBe("100,-");
+    expect(listUsageReports).toHaveBeenCalledTimes(1);
+    listUsageReports.mockResolvedValueOnce({ reports: [], dailyUsage: history(125) });
+    await render(true);
+    expect(container.textContent).toBe("125,-");
+    await render(false);
+    expect(container.textContent).toBe("125,-");
   } finally {
     await act(async () => root.unmount());
     queries.clear();

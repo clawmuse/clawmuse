@@ -1,3 +1,7 @@
+import {
+  buildSidebarProjectRows,
+  sidebarProjectRowKey,
+} from "@/components/sidebar/sidebar-group-visibility";
 import { describe, expect, it } from "vitest";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { WorkspaceStructureProject } from "@/projects/workspace-structure";
@@ -10,6 +14,7 @@ import {
   buildSidebarProjectsFromStructure,
   computeSidebarOrderUpdates,
   createSidebarWorkspacePlacementSelector,
+  createSidebarEntriesSelector,
   createSidebarWorkspaceEntry,
   deriveProjectStatusBucket,
   deriveSidebarHostActivity,
@@ -1120,4 +1125,59 @@ it("prepends newly discovered manual workspaces without dropping filtered saved 
   expect(
     computeSidebarOrderUpdates({ projects, persistedProjectOrder: ["p"] }).workspaceOrders,
   ).toEqual([]);
+});
+
+it("reuses an offline host on return, but refreshes changed rows and sort order", () => {
+  const select = createSidebarWorkspacePlacementSelector();
+  const entries = createSidebarEntriesSelector();
+  const a = [project({ projectKey: "a", workspaceKeys: ["srv:one"] })];
+  const b = [project({ projectKey: "b", workspaceKeys: ["b:two"] })];
+  const model = select(a);
+  const one = workspace({ id: "one", name: "one", projectId: "a", projectDisplayName: "A" });
+  const session = {
+    serverId: "srv",
+    workspaces: new Map([["one", one]]),
+    workspaceAgentActivity: new Map(),
+  };
+  const input = { placements: model.workspaces, sessions: [session] };
+  const initial = entries(input);
+  entries({ placements: select(b).workspaces, sessions: [] });
+  expect(select(a)).toBe(model);
+  expect(entries({ ...input, sessions: [{ ...session }] })).toBe(initial);
+  const changed = entries({
+    ...input,
+    sessions: [{ ...session, workspaces: new Map([["one", { ...one, name: "updated" }]]) }],
+  });
+  expect(changed.get("srv:one")?.name).toBe("updated");
+  expect(select([a[0], { ...b[0], lastRunAt: 1 }]).projects[0].viewKey).toBe("b");
+});
+
+it("windows long projects by row and keeps the selected workspace and following headers", () => {
+  const select = createSidebarWorkspacePlacementSelector();
+  const { projects } = select([
+    project({ projectKey: "a", workspaceKeys: Array.from({ length: 1000 }, (_, i) => "srv:" + i) }),
+    project({ projectKey: "b", workspaceKeys: ["srv:other"] }),
+  ]);
+  const input = {
+    projects,
+    entries: new Map(),
+    collapsed: new Set<string>(),
+    expanded: new Set<string>(),
+    selection: { serverId: "srv", workspaceId: "900" },
+  };
+  const rows = buildSidebarProjectRows(input);
+  expect(rows.map(sidebarProjectRowKey)).toEqual([
+    "project:a",
+    "workspace:srv:900",
+    ...Array.from({ length: 7 }, (_, i) => "workspace:srv:" + i),
+    "toggle:a",
+    "project:b",
+    "workspace:srv:other",
+  ]);
+  const expanded = buildSidebarProjectRows({ ...input, expanded: new Set(["a"]) });
+  expect(expanded).toHaveLength(1004);
+  expect(new Set(expanded.map(sidebarProjectRowKey)).size).toBe(expanded.length);
+  expect(
+    buildSidebarProjectRows({ ...input, collapsed: new Set(["a"]) }).map(sidebarProjectRowKey),
+  ).toEqual(["project:a", "project:b", "workspace:srv:other"]);
 });

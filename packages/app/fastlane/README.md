@@ -54,6 +54,22 @@ Wait for and distribute an uploaded build to external TestFlight testers
 
 Submit the latest TestFlight build to App Store Review
 
+### ios review_status
+
+```sh
+[bundle exec] fastlane ios review_status
+```
+
+Print live App Store version, active/pending versions, review submissions, and recent TestFlight builds
+
+### ios cancel_review
+
+```sh
+[bundle exec] fastlane ios cancel_review
+```
+
+Cancel the active in-flight iOS App Store review submission
+
 ---
 
 ## Android

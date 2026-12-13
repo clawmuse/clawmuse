@@ -181,15 +181,29 @@ export function createStatusProbe(options: StatusProbeOptions = {}): StatusProbe
   };
 }
 
-export function resolveLegacyModel(model: string | undefined, catalog: ProviderCatalog) {
-  if (!model || catalog.models.some((option) => option.id === model)) return { model };
-  const parts = /^(.*)-(xhigh|high|medium|low|minimal)$/.exec(model);
-  const base = parts ? catalog.models.find((option) => option.id === parts[1]) : undefined;
-  if (!base || !parts) return { model };
-  const thinkingOption = base.thinkingOptions?.some((option) => option.id === parts[2])
-    ? parts[2]
+export function splitModelEffort(model: string) {
+  const match = /^(.*)-(xhigh|high|medium|low|minimal)$/.exec(model);
+  return match ? { model: match[1], effort: match[2] } : null;
+}
+
+export function resolveModelSelection(
+  model: string | undefined,
+  thinkingOption: string | undefined,
+  catalog: ProviderCatalog,
+) {
+  if (!model || catalog.models.some((option) => option.id === model))
+    return { model, thinkingOption };
+  // ACP exposes model and effort separately. The CLI fallback lists the same pair as one ID.
+  const combined =
+    thinkingOption && catalog.models.find((option) => option.id === model + "-" + thinkingOption);
+  if (combined) return { model: combined.id, thinkingOption: undefined };
+  const parts = splitModelEffort(model);
+  const base = parts ? catalog.models.find((option) => option.id === parts.model) : undefined;
+  if (!base || !parts) return { model, thinkingOption };
+  const legacyEffort = base.thinkingOptions?.some((option) => option.id === parts.effort)
+    ? parts.effort
     : undefined;
-  return { model: base.id, thinkingOption };
+  return { model: base.id, thinkingOption: thinkingOption ?? legacyEffort };
 }
 
 export function validateSelection(

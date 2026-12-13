@@ -27,6 +27,7 @@ test.describe("Sidebar host filter (multi-select)", () => {
 
   test("uses the desktop selection background height in the compact sidebar", async ({ page }) => {
     await gotoAppShell(page);
+    await expect(page.getByTestId("sidebar-project-workspace-list-scroll")).toBeVisible();
     await addOfflineHostAndReload(page, { serverId: SECONDARY_HOST_ID, label: "Secondary Host" });
     const chip = page.getByTestId(`sidebar-host-strip-chip-${getServerId()}`);
     const all = page.getByTestId("sidebar-host-strip-all");
@@ -38,10 +39,21 @@ test.describe("Sidebar host filter (multi-select)", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
+    // The mobile home has a separate list behind the drawer.
+    const list = page
+      .locator('[id^="agent-list-gesture-host-"]')
+      .getByTestId("sidebar-project-workspace-list-scroll");
+    await expect(list).toHaveCount(1);
+    const secondary = page.getByTestId(`sidebar-host-strip-chip-${SECONDARY_HOST_ID}`);
+    await secondary.click();
+    const away = list.getByTestId("sidebar-host-away-empty-state");
+    await expect(away).toContainText("Secondary Host");
     // The top of the touch target is above the centered selection background.
     await chip.click({ position: { x: 12, y: 2 } });
+    await expect(away).toHaveCount(0);
     await page.mouse.move(2, 2);
     await expect.poll(() => selectionHeight(chip)).toBe(26);
+    await expect(list).toHaveCount(1);
     expect(await chip.evaluate((button) => button.getBoundingClientRect().height)).toBe(44);
 
     await all.click();
@@ -59,7 +71,10 @@ test.describe("Sidebar host filter (multi-select)", () => {
     try {
       // A second (offline) host is enough to surface the host filter without a second daemon.
       await gotoAppShell(page);
+      // Let primary host hydration finish before replacing the persisted registry.
+      await expect(workspaceRow).toBeVisible({ timeout: 30_000 });
       await addOfflineHostAndReload(page, { serverId: SECONDARY_HOST_ID, label: "Secondary Host" });
+      await expect(page.getByTestId(`sidebar-host-strip-chip-${SECONDARY_HOST_ID}`)).toBeVisible();
       await expect(workspaceRow).toBeVisible({ timeout: 30_000 });
 
       await openSidebarHostFilter(page);

@@ -395,6 +395,9 @@ function applyCodexMetaOrContext(
   state: CodexParserState,
 ): boolean {
   if (parsed.type === "session_meta") {
+    // A spawned thread can replay its ancestors' headers. Only the rollout's own
+    // first header identifies the session and the cutoff for inherited events.
+    if (state.sessionId) return true;
     const sid = nonEmptyTrimmedString(payload.id);
     if (sid) state.sessionId = sid;
     const forked = nonEmptyTrimmedString(payload.forked_from_id);

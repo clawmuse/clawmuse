@@ -1,5 +1,6 @@
 import { brand } from "@/brand.generated";
 import { i18n } from "@/i18n/i18next";
+import type { TFunction } from "i18next";
 
 // Rebrand standalone product names, preserving paths, URLs and technical identifiers.
 export function formatErrorMessage(message: string): string {
@@ -30,4 +31,15 @@ export function toErrorMessage(error: unknown): string {
       ? error.userMessage
       : error.message;
   return formatErrorMessage(message);
+}
+
+export function formatUsageErrorMessage(message: string, t: TFunction): string {
+  switch (message.trim()) {
+    case "Antigravity launch does not contain the acp subcommand":
+      return t("providerUsage.antigravityAcpRequired");
+    case "Usage fetch timed out":
+      return t("providerUsage.fetchTimedOut");
+    default:
+      return message;
+  }
 }

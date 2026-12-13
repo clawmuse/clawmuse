@@ -140,8 +140,19 @@ export interface ProviderInstallationLaunch extends ProviderLaunch {
 }
 
 export const ProviderInspectionSchema = z.discriminatedUnion("status", [
-  /** `version` is shown as written and passed to `checkForUpdates`; Paseo does not parse it. */
-  z.object({ status: z.literal("installed"), version: z.string().optional() }).strip(),
+  /**
+   * `version` is shown as written and passed to `checkForUpdates`; Paseo does not parse it.
+   * Set `canUpdate: false` when this installation is managed externally (such as a desktop app
+   * bundle) so Paseo does not offer a broken Update button even though the provider declares
+   * `update`.
+   */
+  z
+    .object({
+      status: z.literal("installed"),
+      version: z.string().optional(),
+      canUpdate: z.boolean().optional(),
+    })
+    .strip(),
   z.object({ status: z.literal("not_installed") }).strip(),
 ]);
 

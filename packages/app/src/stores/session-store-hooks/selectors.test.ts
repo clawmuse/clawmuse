@@ -335,6 +335,58 @@ describe("selectWorkspaceFields", () => {
 });
 
 describe("workspace structure composition", () => {
+  it("reuses an unchanged host directory across switches and invalidates it on edits", () => {
+    const workspace = createWorkspace({ id: "workspace-a" });
+    const project = projectDescriptorFromTestWorkspace(workspace);
+    const directory = {
+      workspaces: new Map([[workspace.id, workspace]]),
+      projects: new Map([[project.projectId, project]]),
+    };
+    const state = {
+      sessions: { a: directory, b: { ...directory, workspaces: new Map(directory.workspaces) } },
+    };
+    // The hook creates a fresh selector each time the selected hosts change.
+    const select = (host: string) =>
+      createWorkspaceStructureProjectsSelector([host], "lastPrompt")(state);
+    const first = select("a");
+    expect(select("b")[0].workspaceKeys).toEqual(["b:workspace-a"]);
+    expect(select("a")).toBe(first);
+
+    directory.projects = new Map([
+      [project.projectId, { ...project, projectCustomName: "Renamed" }],
+    ]);
+    expect(select("a")[0].projectName).toBe("Renamed");
+    directory.workspaces = new Map();
+    expect(select("a")[0].workspaceKeys).toEqual([]);
+    expect(select("b")[0].workspaceKeys).toEqual(["b:workspace-a"]);
+  });
+
+  it("keeps host identity and sort order separate for the same directory snapshot", () => {
+    const a = {
+      ...createWorkspace({ id: "a" }),
+      createdAt: new Date(1),
+      lastUserMessageAt: new Date(3),
+    };
+    const b = { ...createWorkspace({ id: "b" }), createdAt: new Date(2) };
+    const directory = {
+      workspaces: new Map([
+        [a.id, a],
+        [b.id, b],
+      ]),
+      projects: new Map([[a.projectId, projectDescriptorFromTestWorkspace(a)]]),
+    };
+    const state = { sessions: { x: directory, y: directory } };
+    expect(
+      createWorkspaceStructureProjectsSelector(["x"], "lastPrompt")(state)[0].workspaceKeys,
+    ).toEqual(["x:a", "x:b"]);
+    expect(
+      createWorkspaceStructureProjectsSelector(["x"], "created")(state)[0].workspaceKeys,
+    ).toEqual(["x:b", "x:a"]);
+    expect(
+      createWorkspaceStructureProjectsSelector(["y"], "created")(state)[0].workspaceKeys,
+    ).toEqual(["y:b", "y:a"]);
+  });
+
   it("reuses structure when unrelated session state changes", () => {
     const workspace = createWorkspace({ id: "workspace-a" });
     const workspaces = new Map([[workspace.id, workspace]]);
@@ -627,9 +679,10 @@ it("applies manual order only when requested without mutating the automatic base
       workspaceOrderByProject: { p: ["h:filtered", "h:a", "h:b"] },
     }).projects[0].workspaceKeys,
   ).toEqual(["h:new", "h:a", "h:b"]);
-  expect(composeWorkspaceStructure(input).projects[0].workspaceKeys).toEqual([
-    "h:new",
-    "h:b",
-    "h:a",
-  ]);
+  const automatic = composeWorkspaceStructure(input);
+  expect(composeWorkspaceStructure({ ...input })).toBe(automatic);
+  expect(
+    composeWorkspaceStructure({ ...input, workspaceOrderByProject: { p: ["h:a", "h:b"] } }),
+  ).not.toBe(automatic);
+  expect(automatic.projects[0].workspaceKeys).toEqual(["h:new", "h:b", "h:a"]);
 });

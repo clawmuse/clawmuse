@@ -1,7 +1,7 @@
 {
   "id": "usage-auto-resume",
   "name": "Usage Auto Resume",
-  "description": "额度恢复后继续原任务，再逐条处理已保存的补充消息",
+  "description": "Claude、Codex 或 Antigravity 的额度重置后自动继续原任务，再逐条处理补充消息",
   "requirements": {
     "paseo": ">=0.12.0"
   },

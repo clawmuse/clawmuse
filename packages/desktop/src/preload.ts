@@ -39,6 +39,11 @@ function readArgValue(prefix: string): string | undefined {
   return process.argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length);
 }
 
+function readBuildVariant(): "release" | "local" | undefined {
+  const value = readArgValue("--paseo-desktop-build-variant=");
+  return value === "release" || value === "local" ? value : undefined;
+}
+
 function readWindowChromeMode(): DesktopWindowChromeMode {
   const prefix = "--paseo-window-chrome-mode=";
   const value = process.argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length);
@@ -65,6 +70,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
   ) => invoke("clawmuse:status-vault", input) as Promise<string | null>,
   platform: process.platform,
   windowChromeMode: readWindowChromeMode(),
+  buildVariant: readBuildVariant(),
+  appName: readArgValue("--paseo-app-name="),
   browserHostLabel: readArgValue("--paseo-browser-host-label="),
   browserHostInstanceId: readArgValue("--paseo-browser-host-instance-id="),
   invoke: (command: string, args?: Record<string, unknown>) =>

@@ -1,4 +1,5 @@
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
+import { sortProjectsByLastRun } from "@/projects/workspace-structure";
 import equal from "fast-deep-equal";
 import type { PrHint } from "@/git/pr-hint";
 import { selectPrHintFromStatus } from "@/git/pr-hint";
@@ -231,13 +232,19 @@ export function deriveSidebarHostActivity(input: {
   return { running, needsInput };
 }
 
-/** One bounded projection per sidebar; unchanged placements survive project reordering. */
+/** Reuse the sorted placement model while the immutable directory snapshot is alive. */
 export function createSidebarWorkspacePlacementSelector(): (
   projects: readonly HostProjectListItem[],
 ) => SidebarWorkspacePlacementModel {
+  const models = new WeakMap<readonly HostProjectListItem[], SidebarWorkspacePlacementModel>();
   let previous: SidebarWorkspacePlacementModel | null = null;
   return (projects) => {
-    const next = buildSidebarWorkspacePlacementModel({ projects });
+    const cached = models.get(projects);
+    if (cached) {
+      previous = cached;
+      return cached;
+    }
+    const next = buildSidebarWorkspacePlacementModel({ projects: sortProjectsByLastRun(projects) });
     const previousProjects = new Map(
       previous?.projects.map((project) => [project.viewKey, project]),
     );
@@ -254,6 +261,7 @@ export function createSidebarWorkspacePlacementSelector(): (
       return project;
     });
     next.workspaces = next.projects.flatMap((project) => project.workspaces);
+    models.set(projects, next);
     previous = next;
     return next;
   };
@@ -295,6 +303,17 @@ function createStructuralWorkspaceEntry(input: {
   };
 }
 
+const hostsByPrefix = new WeakMap<HostProjectListItem["hosts"], HostProjectListItem["hosts"]>();
+
+function orderedHosts(hosts: HostProjectListItem["hosts"]) {
+  if (hosts.length < 2) return hosts;
+  const cached = hostsByPrefix.get(hosts);
+  if (cached) return cached;
+  const sorted = [...hosts].sort((left, right) => right.serverId.length - left.serverId.length);
+  hostsByPrefix.set(hosts, sorted);
+  return sorted;
+}
+
 function resolveStructuralWorkspaceIdentity(input: {
   project: HostProjectListItem;
   workspaceKey: string;
@@ -303,9 +322,7 @@ function resolveStructuralWorkspaceIdentity(input: {
   serverId: string;
   workspaceId: string;
 } {
-  const hostsByLongestPrefix = [...input.project.hosts].sort(
-    (left, right) => right.serverId.length - left.serverId.length,
-  );
+  const hostsByLongestPrefix = orderedHosts(input.project.hosts);
 
   for (const host of hostsByLongestPrefix) {
     const prefix = `${host.serverId}:`;
@@ -333,6 +350,38 @@ function resolveStructuralWorkspaceIdentity(input: {
     workspaceKey: `${serverId}:${input.workspaceKey}`,
     serverId,
     workspaceId: input.workspaceKey,
+  };
+}
+
+// Placements are stable across host switches. Live activity, workspace changes and
+// create attempts must still invalidate the displayed status, including while offline.
+export function createSidebarEntriesSelector() {
+  const snapshots = new WeakMap<
+    readonly SidebarWorkspacePlacement[],
+    {
+      sessions: SidebarWorkspaceSession[];
+      pendingCreateAttempts?: Record<string, PendingCreateAttempt>;
+      entries: ReadonlyMap<string, SidebarWorkspaceEntry>;
+    }
+  >();
+  return (input: Parameters<typeof buildSidebarWorkspaceEntries>[0]) => {
+    const cached = snapshots.get(input.placements);
+    if (
+      cached &&
+      cached.pendingCreateAttempts === input.pendingCreateAttempts &&
+      areSidebarWorkspaceSessionsEqual(cached.sessions, input.sessions)
+    )
+      return cached.entries;
+    const entries = buildSidebarWorkspaceEntries({
+      ...input,
+      previousEntries: cached?.entries ?? input.previousEntries,
+    });
+    snapshots.set(input.placements, {
+      sessions: input.sessions,
+      pendingCreateAttempts: input.pendingCreateAttempts,
+      entries,
+    });
+    return entries;
   };
 }
 

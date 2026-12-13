@@ -27,6 +27,14 @@ export interface DriverProcessHandlers {
   onExit: (error: AntigravityError) => void;
 }
 
+export function acpStdioArgs(configured: readonly string[]): string[] {
+  return [
+    ...configured,
+    ...(configured.includes("acp") ? [] : ["acp"]),
+    ...(configured.includes("--stdio") ? [] : ["--stdio"]),
+  ];
+}
+
 export class DriverProcess {
   readonly skipPermissions: boolean;
   private readonly child: ChildProcessWithoutNullStreams;
@@ -49,11 +57,8 @@ export class DriverProcess {
     private readonly handlers: DriverProcessHandlers,
   ) {
     this.skipPermissions = Boolean(options.skipPermissions);
-    const configured = options.launch.args;
     const args = [
-      ...configured,
-      ...(configured.includes("acp") ? [] : ["acp"]),
-      ...(configured.includes("--stdio") ? [] : ["--stdio"]),
+      ...acpStdioArgs(options.launch.args),
       ...(this.skipPermissions ? ["--dangerously-skip-permissions"] : []),
       "--add-dir",
       options.cwd,

@@ -3,6 +3,7 @@ import { Import, Plus, RefreshCcw } from "@/components/icons/app-icons";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useClawMuseAccount } from "@/clawmuse/account-provider";
 import { useClawMuseDeviceLabel } from "@/clawmuse/device-label";
 import { Button } from "@/components/ui/button";
 import {
@@ -213,6 +214,7 @@ function SidebarHostAwayEmptyState({
   onRefresh?: () => void;
 }) {
   const { t } = useTranslation();
+  const { state: accountState } = useClawMuseAccount();
   const visibleHosts = useVisibleHosts();
   const awayIds = useMemo(() => new Set(hosts.map((host) => host.serverId)), [hosts]);
   const awayHosts = useMemo(
@@ -228,6 +230,7 @@ function SidebarHostAwayEmptyState({
     onRefresh?.();
   }, [onRefresh]);
 
+  if (!accountState.account) return null;
   const [only] = hosts;
   const onlyFailure =
     hosts.length === 1 && only

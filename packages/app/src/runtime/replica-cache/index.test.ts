@@ -875,6 +875,23 @@ describe("ReplicaCache", () => {
     expect(storage.reads.length).toBeLessThanOrEqual(1);
   });
 
+  it("opens a stored chat offline without serializing pending directories or another chat", async () => {
+    const storage = new MemoryStorage();
+    const cache = new ReplicaCache(storage, noLegacyCleanup);
+    cache.setHosts([SERVER_ID, "other-host"]);
+    cache.commitTimeline(SERVER_ID, "agent-1", timeline());
+    await cache.flush();
+    const writes = storage.writes;
+    commitDirectory(cache, "other-host", directory());
+    commitDirectory(cache, SERVER_ID, directory());
+    cache.commitTimeline(SERVER_ID, "agent-2", { ...timeline("new"), agentId: "agent-2" });
+
+    expect(await cache.readTimeline(SERVER_ID, "agent-1")).toEqual(timeline());
+    expect(storage.writes).toBe(writes);
+    expect((await cache.readTimeline(SERVER_ID, "agent-2"))?.items).toEqual(timeline("new").items);
+    expect(storage.writes).toBe(writes + 1);
+  });
+
   it("still reads a host whose rows are stored when another host's write is rejected", async () => {
     const storage = new MemoryStorage();
     const cache = new ReplicaCache(storage, noLegacyCleanup);
@@ -1170,6 +1187,33 @@ describe("ReplicaCache", () => {
       expect([...cachedHosts].sort()).toEqual(retained);
     },
   );
+
+  it("keeps offline directories and their checkpoints when a newer chat displaces an old chat", async () => {
+    const storage = new MemoryStorage();
+    const warm = new ReplicaCache(storage, noLegacyCleanup);
+    warm.setHosts([SERVER_ID, "other-host"]);
+    commitDirectory(warm, SERVER_ID, directory());
+    commitDirectory(warm, "other-host", directory());
+    warm.commitTimeline(SERVER_ID, "agent-1", timeline("old"));
+    await warm.flush();
+    const maxBytes = [...storage.rows.values()].reduce(
+      (sum, row) => sum + Buffer.byteLength(row.payload),
+      0,
+    );
+    const cache = new ReplicaCache(storage, { ...noLegacyCleanup, maxBytes });
+    cache.setHosts([SERVER_ID, "other-host"]);
+    cache.commitTimeline("other-host", "agent-1", timeline("new"));
+    await cache.flush();
+    const offline = new ReplicaCache(storage, noLegacyCleanup);
+    offline.setHosts([SERVER_ID, "other-host"]);
+    expect(await offline.readTimeline(SERVER_ID, "agent-1")).toBeUndefined();
+    expect(await offline.readTimeline("other-host", "agent-1")).toEqual(timeline("new"));
+    for (const id of [SERVER_ID, "other-host"]) {
+      const restored = await offline.readDirectory(id);
+      expect(restored.checkpoint).toEqual(directory().checkpoint);
+      expect(restored.workspaces.size).toBe(1);
+    }
+  });
 
   it("removes a targeted corrupt row from eviction bookkeeping", async () => {
     const otherServerId = "other-host";
@@ -1517,7 +1561,8 @@ describe("ReplicaCache", () => {
         const { cache, expectReads } = await streamingCache();
 
         expect((await cache.readWorkspace(SERVER_ID, "workspace-1"))?.workspace.name).toBe("main");
-        expectReads(2, 1);
+        // Reading the project after its workspace must not flush another stream.
+        expectReads(2, 0);
         await cache.flush();
       });
 

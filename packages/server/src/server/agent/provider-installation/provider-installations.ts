@@ -13,6 +13,7 @@ import {
   ProviderUpdateCheckSchema,
   ProviderUpdateReportSchema,
   ProviderUpdateResultSchema,
+  type ProviderInspection,
   type ProviderUpdateResult,
 } from "@getpaseo/plugin/server/provider";
 import type {
@@ -63,6 +64,17 @@ interface ProviderCallResult {
   status: string;
 }
 
+type CachedProviderInspection = ProviderInspection | { status: "error"; message: string };
+
+function toWireInspection(inspection: CachedProviderInspection): ProviderInstallationInspection {
+  if (inspection.status === "installed") {
+    return inspection.version !== undefined
+      ? { status: "installed", version: inspection.version }
+      : { status: "installed" };
+  }
+  return inspection;
+}
+
 interface ProviderCall<T extends ProviderCallResult> {
   name: string;
   /** A cached result is reused only for the same key. */
@@ -74,12 +86,14 @@ interface ProviderCall<T extends ProviderCallResult> {
   cacheMs(result: T): number;
   run(context: AgentClientInstallationContext): Promise<unknown>;
   failed(message: string): T;
+  onSettled?(result: T): void;
 }
 
 interface CachedRead<T> {
   key: string | undefined;
   promise: Promise<T>;
   settledAt: number | null;
+  value?: T;
   cacheMs: number;
 }
 
@@ -101,12 +115,13 @@ export class ProviderInstallations {
   private readonly updateOutputLimit: number;
   private readonly now: () => number;
   private readonly updates = new Map<AgentProvider, ProviderUpdateOperation>();
+  private readonly failedUpdateVersions = new Map<
+    AgentProvider,
+    { operationId: string; version: string | undefined }
+  >();
   private readonly updateListeners = new Map<AgentProvider, Set<ProviderUpdateListener>>();
   private readonly runningUpdates = new Set<AbortController>();
-  private readonly inspections = new WeakMap<
-    AgentClient,
-    CachedRead<ProviderInstallationInspection>
-  >();
+  private readonly inspections = new WeakMap<AgentClient, CachedRead<CachedProviderInspection>>();
   private readonly updateChecks = new WeakMap<
     AgentClient,
     CachedRead<ProviderInstallationUpdateCheck>
@@ -135,9 +150,12 @@ export class ProviderInstallations {
     const result: ProviderInstallation = {};
     if (installation.installUrl) result.installUrl = installation.installUrl;
     if (installation.updateUrl) result.updateUrl = installation.updateUrl;
-    if (installation.update) result.canUpdate = true;
     const inspection = await this.readInspection(provider, client, options);
-    if (inspection) result.inspection = inspection;
+    const canUpdate =
+      Boolean(installation.update) &&
+      (inspection?.status === "installed" ? inspection.canUpdate !== false : true);
+    if (canUpdate) result.canUpdate = true;
+    if (inspection) result.inspection = toWireInspection(inspection);
     return result;
   }
 
@@ -198,6 +216,7 @@ export class ProviderInstallations {
           payload: progress,
         }),
     });
+    this.failedUpdateVersions.delete(provider);
     this.updates.set(provider, operation);
     void this.runUpdate(provider, client, operation, (context) =>
       update.call(installation, context),
@@ -240,6 +259,26 @@ export class ProviderInstallations {
       controller.abort(new Error("The daemon is stopping"));
   }
 
+  private clearFailedUpdate(provider: AgentProvider, operationId: string): void {
+    this.updates.delete(provider);
+    this.failedUpdateVersions.delete(provider);
+    this.publishUpdate(provider, {
+      type: "provider.installation.update.cleared",
+      payload: { provider, operationId },
+    });
+  }
+
+  private reconcileFailedUpdateWithVersion(provider: AgentProvider, version: string): void {
+    const failed = this.updates.get(provider)?.snapshot().operation;
+    if (failed?.status !== "failed") return;
+    const tracked = this.failedUpdateVersions.get(provider);
+    if (!tracked || tracked.operationId !== failed.id || tracked.version === undefined) {
+      this.failedUpdateVersions.set(provider, { operationId: failed.id, version });
+      return;
+    }
+    if (tracked.version !== version) this.clearFailedUpdate(provider, failed.id);
+  }
+
   /**
    * The provider's inspection, or undefined when it declares no `inspect`. A refresh also drops
    * a failed update, so the provider's own state replaces it; a running update is kept.
@@ -248,14 +287,10 @@ export class ProviderInstallations {
     provider: AgentProvider,
     client: AgentClient,
     options: InspectProviderInstallationOptions,
-  ): Promise<ProviderInstallationInspection> | undefined {
+  ): Promise<CachedProviderInspection> | undefined {
     const failed = this.updates.get(provider)?.snapshot().operation;
     if (options.refresh && failed?.status === "failed") {
-      this.updates.delete(provider);
-      this.publishUpdate(provider, {
-        type: "provider.installation.update.cleared",
-        payload: { provider, operationId: failed.id },
-      });
+      this.clearFailedUpdate(provider, failed.id);
     }
     const installation = client.installation;
     const inspect = installation?.inspect;
@@ -267,6 +302,11 @@ export class ProviderInstallations {
       cacheMs: () => this.inspectCacheMs,
       run: (context) => inspect.call(installation, context),
       failed: (message) => ({ status: "error" as const, message }),
+      onSettled: (result) => {
+        if (result.status === "installed" && result.version !== undefined) {
+          this.reconcileFailedUpdateWithVersion(provider, result.version);
+        }
+      },
     });
   }
 
@@ -302,8 +342,17 @@ export class ProviderInstallations {
       // The installed version and update state are now stale; read them again on next request.
       this.inspections.delete(client);
       this.updateChecks.delete(client);
+      this.failedUpdateVersions.delete(provider);
     }
     operation.settle(result, this.timestamp());
+    if (result.status === "failed") {
+      const cached = this.inspections.get(client)?.value;
+      const version = cached?.status === "installed" ? cached.version : undefined;
+      this.failedUpdateVersions.set(provider, {
+        operationId: operation.snapshot().operation.id,
+        version,
+      });
+    }
     if (result.status === "succeeded" && this.refreshProvider) {
       await this.refreshProvider(provider).catch((error: unknown) => {
         this.logger.warn({ err: error, provider }, "Provider refresh after update failed");
@@ -339,7 +388,9 @@ export class ProviderInstallations {
     // invoke settles asynchronously, after `read` is initialized.
     const promise = this.invoke(provider, call).then((result) => {
       read.settledAt = this.now();
+      read.value = result;
       read.cacheMs = call.cacheMs(result);
+      call.onSettled?.(result);
       return result;
     });
     const read: CachedRead<T> = { key: call.key, promise, settledAt: null, cacheMs: 0 };

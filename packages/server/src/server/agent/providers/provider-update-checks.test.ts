@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { AgentClient } from "../agent-sdk-types.js";
 import { ClaudeAgentClient } from "./claude/agent.js";
-import { CodexAppServerAgentClient } from "./codex-app-server-agent.js";
+import { CodexAppServerAgentClient, detectExternalCodexManager } from "./codex-app-server-agent.js";
 import { CopilotACPAgentClient } from "./copilot-acp-agent.js";
 import { OmpAgentClient } from "./omp/agent.js";
 import { OpenCodeRuntimeClient } from "./opencode/runtime-client.js";
@@ -377,4 +377,132 @@ test("Copilot and OpenCode declare no update check", () => {
   const argv: [string, string] = [process.execPath, "cli.mjs"];
   expect(selfUpdatingClis[0]!.client(argv).installation.checkForUpdates).toBeUndefined();
   expect(selfUpdatingClis[1]!.client(argv).installation.checkForUpdates).toBeUndefined();
+});
+
+describe("Codex external installation manager detection", () => {
+  test("detects macOS app bundles, Microsoft Store, Nix, and Cargo installs", () => {
+    expect(
+      detectExternalCodexManager(
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+      ),
+    ).toEqual({ kind: "app_bundle", name: "ChatGPT.app" });
+    expect(
+      detectExternalCodexManager(
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+      ),
+    ).toEqual({ kind: "app_bundle", name: "ChatGPT.app" });
+    expect(detectExternalCodexManager("/Applications/Codex.app/Contents/Resources/codex")).toEqual({
+      kind: "app_bundle",
+      name: "Codex.app",
+    });
+    expect(
+      detectExternalCodexManager(
+        "C:\\Users\\alice\\AppData\\Local\\Packages\\OpenAI.Codex_12345\\LocalCache\\Local\\OpenAI\\Codex\\bin\\codex.exe",
+      ),
+    ).toEqual({ kind: "microsoft_store", name: "Microsoft Store" });
+    expect(detectExternalCodexManager("/nix/store/abc123-codex-0.177.0/bin/codex")).toEqual({
+      kind: "nix",
+      name: "Nix",
+    });
+    expect(detectExternalCodexManager("/Users/alice/.cargo/bin/codex")).toEqual({
+      kind: "cargo",
+      name: "Cargo",
+    });
+  });
+
+  test("leaves Homebrew, npm, standalone, and non-codex wrapper executables self-updatable", () => {
+    expect(
+      detectExternalCodexManager("/opt/homebrew/Caskroom/codex/0.174.0/codex-aarch64-apple-darwin"),
+    ).toBeNull();
+    expect(
+      detectExternalCodexManager("/Users/alice/.local/lib/node_modules/@openai/codex/bin/codex.js"),
+    ).toBeNull();
+    expect(detectExternalCodexManager("/Users/alice/.local/bin/codex")).toBeNull();
+    expect(detectExternalCodexManager("/nix/store/abc123-nodejs/bin/node")).toBeNull();
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "reports canUpdate: false and explains how to update a symlinked ChatGPT.app Codex binary",
+    async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-codex-bundle-"));
+      roots.push(root);
+      const bundledDir = path.join(
+        root,
+        "ChatGPT.app",
+        "Contents",
+        "Resources",
+        "codex-cli",
+        "CodexCLI.app",
+        "Contents",
+        "MacOS",
+      );
+      await fs.mkdir(bundledDir, { recursive: true });
+      const bundledBinary = path.join(bundledDir, "codex");
+      const marker = path.join(root, "update-ran");
+      await fs.writeFile(
+        bundledBinary,
+        [
+          "#!/bin/sh",
+          'if [ "$1" = "--version" ]; then echo "codex-cli 0.177.0-alpha.2.1"; exit 0; fi',
+          `touch ${JSON.stringify(marker)}`,
+          "exit 1",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      const symlinkDir = path.join(root, "bin");
+      await fs.mkdir(symlinkDir, { recursive: true });
+      const symlinkPath = path.join(symlinkDir, "codex");
+      await fs.symlink(bundledBinary, symlinkPath);
+
+      const client = new CodexAppServerAgentClient(
+        createTestLogger(),
+        { command: { mode: "replace", argv: [symlinkPath] } },
+        { lookupLatestRelease: releases("0.177.3").lookup },
+      );
+
+      await expect(inspect(client)).resolves.toEqual({
+        status: "installed",
+        version: "0.177.0-alpha.2.1",
+        canUpdate: false,
+      });
+      await expect(check(client)).resolves.toEqual({
+        status: "available",
+        versions: ["0.177.3"],
+        message:
+          "Bundled with ChatGPT.app. Update ChatGPT.app, or install Codex via npm or Homebrew to update from here.",
+      });
+      await expect(runUpdate(client)).resolves.toEqual({
+        result: {
+          status: "failed",
+          message:
+            "Bundled with ChatGPT.app. Update ChatGPT.app, or install Codex via npm or Homebrew to update from here.",
+        },
+        output: [],
+      });
+      await expect(fs.access(marker)).rejects.toThrow();
+    },
+  );
+
+  test("clarifies failure guidance when codex update cannot detect the installation method", async () => {
+    const updater = await updaterCommand({
+      stdout: "",
+      stderr:
+        "Error: Could not detect the Codex installation method. Please update manually: https://developers.openai.com/codex/cli/\n",
+      exitCode: 1,
+    });
+    const client = new CodexAppServerAgentClient(
+      createTestLogger(),
+      { command: { mode: "replace", argv: updater.argv } },
+      { lookupLatestRelease: releases("0.177.3").lookup },
+    );
+    const { result, output } = await runUpdate(client);
+    expect(result).toEqual({
+      status: "failed",
+      message: expect.stringContaining("Install Codex via npm or Homebrew to update from here."),
+    });
+    expect(output).toContainEqual({
+      type: "stderr",
+      text: expect.stringContaining("Could not detect the Codex installation method"),
+    });
+  });
 });

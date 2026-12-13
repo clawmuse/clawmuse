@@ -14,6 +14,11 @@ import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import type { HostProfile } from "@/types/host-connection";
 import { SidebarProjectEmptyState } from "./empty-states";
 
+const accountState = vi.hoisted(() => ({ account: { id: "alice" } as { id: string } | null }));
+vi.mock("@/clawmuse/account-provider", () => ({
+  useClawMuseAccount: () => ({ state: accountState }),
+}));
+
 function makeHost(serverId: string, label: string, endpoint?: string): HostProfile {
   const now = "2026-11-21T00:00:00.000Z";
   const connectionId = endpoint ? `direct:${endpoint}` : null;
@@ -52,6 +57,7 @@ describe("sidebar offline and unreachable states", () => {
   beforeEach(async () => {
     vi.stubGlobal("React", React);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    accountState.account = { id: "alice" };
     await testI18n.changeLanguage("en");
     useSidebarViewStore.getState().clearHostFilters();
     setNetworkStatus({ online: true, type: "wifi" });
@@ -100,6 +106,14 @@ describe("sidebar offline and unreachable states", () => {
     expect(ensureSpy).toHaveBeenCalledWith({ verify: true });
     expect(probeSpy).toHaveBeenCalledTimes(1);
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps saved host diagnostics out of the signed-out sidebar", () => {
+    accountState.account = null;
+    setHostProfiles([makeHost("srv-cloud", "Internal cloud")]);
+    renderElement(<SidebarProjectEmptyState />);
+    expect(container?.textContent).not.toContain("Internal cloud");
+    expect(container?.querySelector('[data-testid="sidebar-host-away-empty-state"]')).toBeNull();
   });
 
   it("shows an unreachable host empty state even without a host filter when every host is offline", () => {

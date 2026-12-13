@@ -9329,7 +9329,7 @@ test("uploadFile times out 60s after FileEnd if the daemon never responds", asyn
   }
 });
 
-test("uploadFile flushes unpaced transports (supportsDrain=false) via session ping/pong every 1 MiB", async () => {
+test("uploadFile pipelines unpaced transports (supportsDrain=false) via double-buffered 2 MiB ping/pong windows", async () => {
   const mock = createMockTransport();
   mock.transport.supportsDrain = false;
 
@@ -9346,7 +9346,7 @@ test("uploadFile flushes unpaced transports (supportsDrain=false) via session pi
   mock.triggerOpen();
   await connection;
 
-  const totalBytes = 2 * 1024 * 1024 + 256 * 1024; // 2.25 MiB -> 2 flush barriers at 1 MiB and 2 MiB
+  const totalBytes = 4 * 1024 * 1024 + 512 * 1024; // 4.5 MiB -> ping #1 at 2 MiB, waits at 4 MiB, then final 512 KiB
   const upload = client.uploadFile({
     fileName: "photo.png",
     mimeType: "image/png",
@@ -9369,35 +9369,18 @@ test("uploadFile flushes unpaced transports (supportsDrain=false) via session pi
       .filter((env) => env.type === "session" && env.message?.type === "ping")
       .map((env) => env.message.requestId as string);
 
-  // First 1 MiB window must pause and emit a session ping before queuing more chunks.
+  // First 2 MiB emits ping #1 without stalling; the second 2 MiB pipelines ahead and pauses at 4 MiB.
   await vi.waitFor(() => {
-    expect(findPingRequests()).toHaveLength(1);
+    expect(sentChunkBytes()).toBe(4 * 1024 * 1024);
   });
-  expect(sentChunkBytes()).toBe(1024 * 1024);
+  expect(findPingRequests()).toHaveLength(1);
 
-  // Answer first flush ping -> second 1 MiB window streams and pauses at 2 MiB.
+  // Answering ping #1 releases the pipeline, emits ping #2, and streams the final 512 KiB + FileEnd.
   mock.triggerMessage(
     wrapSessionMessage({
       type: "pong",
       payload: {
         requestId: findPingRequests()[0],
-        serverReceivedAt: Date.now(),
-        serverSentAt: Date.now(),
-      },
-    }),
-  );
-
-  await vi.waitFor(() => {
-    expect(findPingRequests()).toHaveLength(2);
-  });
-  expect(sentChunkBytes()).toBe(2 * 1024 * 1024);
-
-  // Answer second flush ping -> final 256 KiB and FileEnd are sent.
-  mock.triggerMessage(
-    wrapSessionMessage({
-      type: "pong",
-      payload: {
-        requestId: findPingRequests()[1],
         serverReceivedAt: Date.now(),
         serverSentAt: Date.now(),
       },
@@ -9411,6 +9394,7 @@ test("uploadFile flushes unpaced transports (supportsDrain=false) via session pi
       .map(decodeFileTransferFrame);
     expect(frames.at(-1)?.opcode).toBe(FileTransferOpcode.FileEnd);
   });
+  expect(findPingRequests()).toHaveLength(2);
   expect(sentChunkBytes()).toBe(totalBytes);
 
   const file = {

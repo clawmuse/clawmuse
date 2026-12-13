@@ -6721,10 +6721,13 @@ export class DaemonClientCore {
       params;
     const unpaced = uploadTransport?.supportsDrain === false;
     // On transports without bufferedAmount backpressure (React Native / Android OkHttp),
-    // confirm a 1 MiB window has drained via a correlated session ping/pong before queuing
-    // more chunks so OkHttp's 16 MiB outbound queue never overflows and closes with code 1001.
-    const unpacedFlushWindowBytes = 1024 * 1024;
+    // pipeline a double-buffered 2 MiB window via correlated session ping/pong: fire a ping
+    // after each 2 MiB and only wait for the previous window's pong before starting the next.
+    // This eliminates stop-and-wait RTT stalls while capping unacknowledged data at <= 4 MiB
+    // (well below OkHttp's 16 MiB outbound queue limit).
+    const unpacedFlushWindowBytes = 2 * 1024 * 1024;
     let unpacedBytesSinceFlush = 0;
+    let pendingFlushPing: Promise<unknown> | null = null;
 
     for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
       // Native WebSocket.send encodes binary synchronously. Let rendering and
@@ -6747,12 +6750,17 @@ export class DaemonClientCore {
         continue;
       }
       unpacedBytesSinceFlush = 0;
-      if (isSettled()) return true;
+      if (pendingFlushPing) {
+        if (isSettled()) return true;
+        this.assertUploadTransportConnected(uploadTransport);
+        await Promise.race([pendingFlushPing, responsePromise]);
+        pendingFlushPing = null;
+        if (isSettled()) return true;
+      }
       this.assertUploadTransportConnected(uploadTransport);
       const flushPing = this.ping({ timeoutMs: 0 });
       void flushPing.catch(() => undefined);
-      await Promise.race([flushPing, responsePromise]);
-      if (isSettled()) return true;
+      pendingFlushPing = flushPing;
     }
 
     return false;
@@ -6817,7 +6825,7 @@ export class DaemonClientCore {
       if (settled) return await responsePromise;
       const settledDuringChunks = await this.streamUploadFileChunks({
         bytes,
-        chunkSize: input.chunkSize ?? 128 * 1024,
+        chunkSize: input.chunkSize ?? 256 * 1024,
         requestId: resolvedRequestId,
         uploadTransport,
         isSettled: () => settled,

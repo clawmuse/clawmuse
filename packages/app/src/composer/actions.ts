@@ -1,6 +1,6 @@
 import type { SelectedFile } from "@/attachments/selected-file";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
-import { prepareImageAttachmentsForSend } from "@/attachments/service";
+import { prepareImageAttachmentsForSend, type ImageUploadProgress } from "@/attachments/service";
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import type { AgentProvider, ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { optimisticEnqueueAgentMessage } from "@/agent-queue";
@@ -270,6 +270,7 @@ export interface DispatchComposerAgentMessageInput {
   attachments: ComposerAttachment[];
   attachmentSubmitFormat?: ComposerAttachmentSubmitFormat;
   uploadImages?: (images: AttachmentMetadata[]) => Promise<UploadedFileAttachment[] | undefined>;
+  onImageUploadProgress?: (progress: ImageUploadProgress) => void;
   submission: MessageSubmissionWriter;
   outbox?: MessageOutboxWriter;
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -421,11 +422,18 @@ async function deliverComposerMessage(
 }
 
 async function prepareImagePayload(
-  input: Pick<DispatchComposerAgentMessageInput, "client" | "uploadImages">,
+  input: Pick<
+    DispatchComposerAgentMessageInput,
+    "client" | "uploadImages" | "onImageUploadProgress"
+  >,
   images: AttachmentMetadata[],
 ) {
   if (input.uploadImages) return { attachments: await input.uploadImages(images) };
-  return await prepareImageAttachmentsForSend({ client: input.client, images });
+  return await prepareImageAttachmentsForSend({
+    client: input.client,
+    images,
+    onProgress: input.onImageUploadProgress,
+  });
 }
 
 /** Images the host already holds render as images, the way its timeline echo does. */

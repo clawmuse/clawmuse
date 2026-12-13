@@ -428,13 +428,13 @@ describe("product-evolution engine lifecycle & self-evolution loop", () => {
       await vi.waitFor(async () => {
         const snap = await engine.getSnapshot(paseo);
         expect(snap.cards[0]?.critic?.verdict).toBe("needs_work");
+        expect(sentPrompts).toHaveLength(1);
       });
 
       const snap = await engine.getSnapshot(paseo);
       expect(snap.cards[0]?.critic?.score).toBe(62);
       expect(snap.cards[0]?.status).toBe("reworking");
       expect(snap.metrics.autoReworksTriggered).toBe(1);
-      expect(sentPrompts).toHaveLength(1);
       expect(sentPrompts[0]?.agentId).toBe("source-agent-9");
       expect(sentPrompts[0]?.text).toContain("列表为空时直接白屏");
       expect(createdAgents[0]?.config).toMatchObject({ provider: "codex/gpt-5.4" });

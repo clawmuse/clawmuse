@@ -305,6 +305,8 @@ export const ru: TranslationResources = {
       dropFilesHere: "Переместите файлы сюда",
       openImage: "Открыть прикрепленное изображение",
       removeAttachment: "Удалить вложение",
+      uploadingImage: "Загрузка изображения…",
+      uploadingImages: "Загрузка изображений ({{current}}/{{total}})…",
       removeImage: "Удалить прикрепленное изображение",
       removeFile: "Удалить прикрепленный файл",
       openGithub: "Открыть {{kind}} {{number}}",
@@ -312,6 +314,10 @@ export const ru: TranslationResources = {
       element: "Элемент",
       openBrowserElement: "Открыть вложение с элементом браузера",
       removeBrowserElement: "Удалить вложение с элементом браузера",
+      openContext: "Открыть вложение контекста",
+      removeContext: "Удалить вложение контекста",
+      openChatHistory: "Открыть вложение истории чата",
+      removeChatHistory: "Удалить вложение истории чата",
       openReview: "Открыть вложение проверки",
       removeReview: "Удалить вложение проверки",
     },
@@ -506,8 +512,12 @@ export const ru: TranslationResources = {
       imagePreviewUnavailable: "Предварительный просмотр изображения недоступен.",
       imagePreviewLoadFailed: "Не удалось загрузить предварительный просмотр изображения.",
       review: "Ревью",
+      comment: "Комментарий",
+      checkLogs: "Журналы проверки",
       commentsOne: "1 комментарий",
       commentsMany: "Комментарии: {{count}}",
+      chatHistory: "История чата",
+      previousConversation: "Предыдущий разговор",
       textAttachment: "Текстовое вложение",
       text: "Текст",
       file: "Файл",
@@ -1571,12 +1581,6 @@ export const ru: TranslationResources = {
       search: "Поиск",
       schedules: "Расписания",
       goals: "Цели",
-    },
-    worktreeSetup: {
-      title: "Настроить скрипты worktree",
-      description:
-        "Добавьте команды настройки для автоматической установки зависимостей и подготовки новых worktree.",
-      openProjectSettings: "Открыть настройки проекта",
     },
     project: {
       actions: {
@@ -2858,6 +2862,8 @@ export const ru: TranslationResources = {
     displayAs: "Проценты",
     displayUsed: "Использовано",
     displayRemaining: "Осталось",
+    hideEmail: "Скрыть email",
+    showEmail: "Показать email",
     showInSidebar: "Сводка на боковой панели",
     showInSidebarHint: "Закреплённые периоды отображаются внизу боковой панели",
     runToRefresh: "Выполните {{command}} для обновления.",
@@ -2887,8 +2893,12 @@ export const ru: TranslationResources = {
     clientUnavailable: "Соединение с хостом не готово",
     retry: "Повторить",
     tooltipLoading: "Загрузка использования плана...",
+    antigravityAcpRequired:
+      "Включите ACP в настройках запуска Antigravity на этом хосте, затем обновите данные об использовании.",
+    fetchTimedOut:
+      "Получение данных об использовании заняло слишком много времени. Попробуйте обновить их чуть позже.",
     status: {
-      error: "Ошибка",
+      readFailed: "Не удалось получить данные",
       unavailable: "Недоступно",
     },
     values: {

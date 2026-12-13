@@ -198,6 +198,9 @@ function resolveAgentScreenSync(args: {
   if (input.visibilityCatchUpStatus === "error" || input.visibilityCatchUpStatus === "retrying") {
     return { status: "sync_error", isRetrying: input.visibilityCatchUpStatus === "retrying" };
   }
+  if (input.missingAgentState.kind === "resolving") {
+    return { status: "catching_up", ui: "status" };
+  }
   const isFreshnessCheckPending = input.visibilityCatchUpStatus === "checking";
   const isVisibilityCatchUpPending =
     input.visibilityCatchUpStatus === "pending" || isFreshnessCheckPending;

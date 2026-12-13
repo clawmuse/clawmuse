@@ -1,4 +1,8 @@
-import type { SidebarStateBucket } from "@/hooks/sidebar-workspaces-view-model";
+import type {
+  SidebarProjectEntry,
+  SidebarWorkspacePlacement,
+  SidebarStateBucket,
+} from "@/hooks/sidebar-workspaces-view-model";
 import type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 
 export interface SidebarGroupItem {
@@ -81,4 +85,51 @@ export function selectSidebarGroupVisibility<T extends SidebarGroupItem>(
     visibleItems: baseline,
     canToggle,
   };
+}
+
+export type SidebarProjectRow =
+  | { kind: "project"; project: SidebarProjectEntry }
+  | { kind: "workspace"; workspace: SidebarWorkspacePlacement; first: boolean; last: boolean }
+  | { kind: "toggle"; projectKey: string; expanded: boolean };
+
+// Window the actual rendered rows, including long expanded groups, in the same
+// FlatList. Nesting another list in a project cell blocks later projects on iOS.
+export function buildSidebarProjectRows(input: {
+  projects: readonly SidebarProjectEntry[];
+  entries: ReadonlyMap<string, { statusBucket: SidebarStateBucket }>;
+  collapsed: ReadonlySet<string>;
+  expanded: ReadonlySet<string>;
+  selection: ActiveWorkspaceSelection | null;
+}): SidebarProjectRow[] {
+  const rows: SidebarProjectRow[] = [];
+  const policy = createWorkspaceVisibilityPolicy<SidebarWorkspacePlacement>(input.entries);
+  for (const project of input.projects) {
+    rows.push({ kind: "project", project });
+    if (!project.workspaces.length || input.collapsed.has(project.viewKey)) continue;
+    const expanded = input.expanded.has(project.viewKey);
+    const { leadingItem, visibleItems, canToggle } = selectSidebarGroupVisibility({
+      items: project.workspaces,
+      policy,
+      selection: input.selection,
+      expanded,
+    });
+    if (leadingItem)
+      rows.push({ kind: "workspace", workspace: leadingItem, first: true, last: false });
+    visibleItems.forEach((workspace, index) => {
+      rows.push({
+        kind: "workspace",
+        workspace,
+        first: !leadingItem && index === 0,
+        last: !canToggle && index === visibleItems.length - 1,
+      });
+    });
+    if (canToggle) rows.push({ kind: "toggle", projectKey: project.viewKey, expanded });
+  }
+  return rows;
+}
+
+export function sidebarProjectRowKey(row: SidebarProjectRow): string {
+  if (row.kind === "workspace") return "workspace:" + row.workspace.workspaceKey;
+  if (row.kind === "toggle") return "toggle:" + row.projectKey;
+  return "project:" + row.project.viewKey;
 }

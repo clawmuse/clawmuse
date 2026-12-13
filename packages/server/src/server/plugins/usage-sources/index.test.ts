@@ -8,6 +8,7 @@ import {
   discover as discoverClaude,
   fetchUsage as fetchClaudeUsage,
 } from "../../../../../../plugins/claude-usage-source/server/usage.js";
+import { ClaudeUsageBackoffStore } from "../../../../../../plugins/claude-usage-source/server/backoff.js";
 import { inputSchema as claudeInputSchema } from "../../../../../../plugins/claude-usage-source/shared/input.js";
 import {
   discover as discoverCursor,
@@ -22,12 +23,10 @@ test("switching a shared Claude home replaces the account without borrowing its 
     const defaultHome = join(root, "default");
     const otherHome = join(root, "other");
     await Promise.all([mkdir(defaultHome), mkdir(otherHome)]);
-    const login = (home: string, token: string) =>
-      writeFile(
-        join(home, ".credentials.json"),
-        JSON.stringify({ claudeAiOauth: { accessToken: token } }),
-      );
-    await login(defaultHome, "old");
+    const accountsByDir = new Map<string, string>([[defaultHome, "old"]]);
+    const login = (home: string, account: string) => {
+      accountsByDir.set(home, account);
+    };
 
     const sessions = new Map([
       [
@@ -43,52 +42,65 @@ test("switching a shared Claude home replaces the account without borrowing its 
       hasAgent: (id) => sessions.has(id),
       usageSession: (id) => sessions.get(id) ?? null,
     });
-    const usageTokens: string[] = [];
-    const fetchApi: typeof fetch = async (url, init) => {
-      const token = new Headers(init?.headers).get("Authorization")?.split(" ")[1];
-      if (!token) throw new Error("Missing fixture token");
-      const account = token === "rotated" ? "old" : token;
-      if (String(url).endsWith("/profile")) {
-        return Response.json({
-          account: { uuid: account, email: account + "@example.com" },
-          organization: { uuid: "org" },
-        });
-      }
-      usageTokens.push(token);
-      return Response.json({ five_hour: { utilization: account === "old" ? 100 : 17 } });
+    const backoff = new ClaudeUsageBackoffStore();
+    const usageReads: string[] = [];
+    let now = Date.parse("2026-12-11T12:00:00Z");
+    const claudeLookup = {
+      home: root,
+      env: { HOME: root, CLAUDE_CONFIG_DIR: defaultHome },
+      platform: "linux" as const,
+      binary: "/usr/local/bin/claude",
+      now: () => now,
+      backoff,
+      readStatus: async ({ configDir }: { configDir?: string }) => {
+        const account = accountsByDir.get(configDir ?? defaultHome);
+        if (!account) return { loggedIn: false };
+        const logical = account === "rotated" ? "old" : account;
+        return {
+          loggedIn: true,
+          authMethod: "claude.ai",
+          email: `${logical}@example.com`,
+          orgId: "org",
+        };
+      },
+      readPlanUsage: async ({ configDir }: { configDir?: string }) => {
+        const account = accountsByDir.get(configDir ?? defaultHome);
+        if (!account) throw new Error("Missing fixture login");
+        const logical = account === "rotated" ? "old" : account;
+        usageReads.push(account);
+        return {
+          rateLimits: { five_hour: { utilization: logical === "old" ? 100 : 17 } },
+        };
+      },
     };
     registry.register({
       id: "claude",
       label: "Claude",
-      discover: (scope) =>
-        discoverClaude(
-          scope,
-          {
-            home: root,
-            env: { CLAUDE_CONFIG_DIR: defaultHome },
-            platform: "linux",
-          },
-          fetchApi,
-        ),
-      fetch: (input) => fetchClaudeUsage(claudeInputSchema.parse(input), fetchApi),
+      discover: (scope) => discoverClaude(scope, claudeLookup),
+      fetch: (input) => fetchClaudeUsage(claudeInputSchema.parse(input), claudeLookup),
     });
     const usage = (reports: Awaited<ReturnType<typeof registry.listReports>>) =>
       Object.fromEntries(
         reports.map((entry) => [entry.account.label, entry.report.windows?.[0]?.usedPct]),
       );
 
-    expect(usage(await registry.listReports({ agentId: "default" }))).toEqual({
+    const initialReports = await registry.listReports({ agentId: "default" });
+    const oldReportId = initialReports[0]?.id;
+    expect(oldReportId).toBeTruthy();
+    expect(usage(initialReports)).toEqual({
       "old@example.com": 100,
     });
-    await login(defaultHome, "rotated");
+    login(defaultHome, "rotated");
+    now += 60_000;
     expect(
-      usage(await registry.listReports({ reportIds: ["claude:old.org"], forceRefresh: true })),
+      usage(await registry.listReports({ reportIds: [oldReportId!], forceRefresh: true })),
     ).toEqual({ "old@example.com": 100 });
-    expect(usageTokens).toContain("rotated");
-    await login(defaultHome, "new");
-    usageTokens.length = 0;
+    expect(usageReads).toContain("rotated");
+    login(defaultHome, "new");
+    usageReads.length = 0;
+    now += 60_000;
     const [stale] = await registry.listReports({
-      reportIds: ["claude:old.org"],
+      reportIds: [oldReportId!],
       forceRefresh: true,
     });
     expect.soft(stale?.report).toEqual({
@@ -96,21 +108,24 @@ test("switching a shared Claude home replaces the account without borrowing its 
       error: "This Claude login now belongs to a different account. Refresh the usage list.",
     });
     expect.soft(stale?.lastSuccessful?.report.windows[0]?.usedPct).toBe(100);
-    expect.soft(usageTokens).toEqual([]);
+    expect.soft(usageReads).toEqual([]);
 
+    now += 60_000;
     const host = await registry.listReports({ forceRefresh: true });
     expect.soft(usage(host)).toEqual({ "new@example.com": 17 });
     expect
       .soft(usage(await registry.listReports({ agentId: "default" })))
       .toEqual({ "new@example.com": 17 });
 
-    await login(otherHome, "old");
+    login(otherHome, "old");
     sessions.set("other", {
       sessionKey: "second",
       provider: "claude",
       env: { HOME: root, CLAUDE_CONFIG_DIR: otherHome },
     });
+    now += 60_000;
     await registry.listReports({ agentId: "other" });
+    now += 60_000;
     expect(usage(await registry.listReports({ forceRefresh: true }))).toEqual({
       "new@example.com": 17,
       "old@example.com": 100,

@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
+import { isLocalDesktopBuild } from "@/desktop/host";
 import {
   getCliInstallStatus,
   installCli,
@@ -35,7 +36,8 @@ export function useCliInstall(): CliInstall {
   const queryClient = useQueryClient();
   const reportError = useDesktopIpcErrorReporter();
   const toast = useToast();
-  const available = shouldUseDesktopDaemon();
+  // A local build must leave the installed release's `clawmuse` commands alone.
+  const available = shouldUseDesktopDaemon() && !isLocalDesktopBuild();
 
   const statusQuery = useQuery<InstallStatus, Error>({
     queryKey: CLI_INSTALL_STATUS_QUERY_KEY,

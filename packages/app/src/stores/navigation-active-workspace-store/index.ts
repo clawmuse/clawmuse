@@ -2,7 +2,7 @@ import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import { usePanelStore } from "@/stores/panel-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, usePathname } from "expo-router";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   createLastWorkspaceSelectionStore,
   LAST_WORKSPACE_SELECTION_STORAGE_KEY,
@@ -17,7 +17,13 @@ import {
   type NavigateToWorkspaceInput,
 } from "./navigation";
 import { useSessionStore } from "@/stores/session-store";
-import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { isNative } from "@/constants/platform";
+import {
+  collectAllTabs,
+  findPaneById,
+  useWorkspaceLayoutStore,
+} from "@/stores/workspace-layout-store";
 import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/utils/host-route-browser";
 import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navigation";
 
@@ -37,6 +43,22 @@ const lastWorkspaceSelectionStore = createLastWorkspaceSelectionStore(
 function navigateDeps(): NavigateToWorkspaceDeps {
   return {
     revealTab: revealWorkspaceTab,
+    prepareLocalHistory: isNative
+      ? (serverId, workspaceKey, target) => {
+          const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+          const pane = !target && layout && findPaneById(layout.root, layout.focusedPaneId);
+          const active =
+            target ??
+            (pane &&
+              layout &&
+              collectAllTabs(layout.root).find((tab) => tab.tabId === pane.focusedTabId)?.target);
+          if (active && active.kind === "agent") {
+            void getHostRuntimeStore()
+              .prepareAgentTimeline(serverId, active.agentId)
+              .catch(() => undefined);
+          }
+        }
+      : undefined,
     revealWorkspace: (workspaceKey, surface) => {
       useWorkspaceLayoutStore.getState().focusWorkspace(workspaceKey);
       const panels = usePanelStore.getState();
@@ -92,7 +114,10 @@ export function useActiveWorkspaceSelection(): ActiveWorkspaceSelection | null {
     }
     lastWorkspaceSelectionStore.remember({ serverId, workspaceId });
   }, [serverId, workspaceId]);
-  return selection;
+  return useMemo(
+    () => (serverId && workspaceId ? { serverId, workspaceId } : null),
+    [serverId, workspaceId],
+  );
 }
 
 export function useLastWorkspaceSelection(): ActiveWorkspaceSelection | null {

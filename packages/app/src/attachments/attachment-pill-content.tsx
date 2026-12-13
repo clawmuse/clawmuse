@@ -22,34 +22,67 @@ export interface AttachmentPillContent {
   subtitle: string;
 }
 
+const LEGACY_CHAT_HISTORY_TITLE = "Chat history";
+
 function getReviewSubtitle(count: number, t: TFunction): string {
   return count === 1
     ? t("message.attachments.commentsOne")
     : t("message.attachments.commentsMany", { count });
 }
 
-function getPullRequestContextSubtitle(attachment: WorkspaceComposerAttachment): string {
+function getPullRequestContextSubtitle(
+  attachment: WorkspaceComposerAttachment,
+  t: TFunction,
+): string {
   if (
     attachment.kind === "forge.change_request_check" ||
     attachment.kind === "github.pull_request_check"
   ) {
-    return "Check logs";
+    return t("message.attachments.checkLogs");
   }
   if (
     attachment.kind === "forge.change_request_comment" ||
     attachment.kind === "github.pull_request_comment"
   ) {
-    return "Comment";
+    return t("message.attachments.comment");
   }
-  return "Review";
+  return t("message.attachments.review");
+}
+
+function isChatHistoryTextAttachment(
+  attachment: Extract<AgentAttachment, { type: "text" }>,
+): boolean {
+  return (
+    attachment.contextKind === "chat_history" ||
+    (attachment.title?.trim() === LEGACY_CHAT_HISTORY_TITLE &&
+      attachment.text.startsWith("<chat-history-summary>"))
+  );
+}
+
+function getChatHistoryTitle(title: string | null | undefined, t: TFunction): string {
+  const trimmedTitle = title?.trim();
+  if (!trimmedTitle || trimmedTitle === LEGACY_CHAT_HISTORY_TITLE) {
+    return t("message.attachments.chatHistory");
+  }
+  return trimmedTitle;
+}
+
+function getTextAttachmentTitle(
+  attachment: Extract<AgentAttachment, { type: "text" }>,
+  t: TFunction,
+): string {
+  if (isChatHistoryTextAttachment(attachment)) {
+    return getChatHistoryTitle(attachment.title, t);
+  }
+  return attachment.title ?? t("message.attachments.textAttachment");
 }
 
 function getTextAttachmentSubtitle(
   attachment: Extract<AgentAttachment, { type: "text" }>,
   t: TFunction,
 ): string {
-  if (attachment.contextKind === "chat_history") {
-    return "Previous conversation";
+  if (isChatHistoryTextAttachment(attachment)) {
+    return t("message.attachments.previousConversation");
   }
   return t("message.attachments.text");
 }
@@ -96,7 +129,7 @@ export function getAgentAttachmentPillContent(
       }
       return {
         icon: attachmentFileIcon,
-        title: attachment.title ?? t("message.attachments.textAttachment"),
+        title: getTextAttachmentTitle(attachment, t),
         subtitle: getTextAttachmentSubtitle(attachment, t),
       };
     case "uploaded_file":
@@ -123,14 +156,14 @@ export function getWorkspaceAttachmentPillContent(
     return {
       icon: attachmentFileIcon,
       title: attachment.title,
-      subtitle: getPullRequestContextSubtitle(attachment),
+      subtitle: getPullRequestContextSubtitle(attachment, t),
     };
   }
   if (attachment.kind === "chat_history") {
     return {
       icon: attachmentFileIcon,
-      title: attachment.attachment.title ?? t("message.attachments.textAttachment"),
-      subtitle: getTextAttachmentSubtitle(attachment.attachment, t),
+      title: getChatHistoryTitle(attachment.attachment.title, t),
+      subtitle: t("message.attachments.previousConversation"),
     };
   }
   return {

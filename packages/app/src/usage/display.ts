@@ -7,6 +7,7 @@ import {
   isUsagePinned,
   setUsageCardOn,
   setUsageDisplayAs,
+  setUsageShowAccountEmail,
   toggleUsagePin,
   type UsageCardDrop,
   type UsageDisplayAs,
@@ -27,6 +28,8 @@ export interface UsageDisplay {
   arrangeCards: (drop: UsageCardDrop) => void;
   isCardOn: (entry: Pick<UsageReportEntry, "id" | "defaultEnabled">) => boolean;
   setCardOn: (reportId: string, on: boolean) => void;
+  showAccountEmail: boolean;
+  setShowAccountEmail: (show: boolean) => void;
 }
 
 interface UsagePreferencesState {
@@ -64,6 +67,14 @@ export function useUsageDisplay(reports: readonly UsageReportEntry[]): UsagePref
     },
     [updateSettings],
   );
+  const setShowAccountEmail = useCallback(
+    (show: boolean) => {
+      void updateSettings((current) => ({
+        usage: setUsageShowAccountEmail(current.usage, show),
+      }));
+    },
+    [updateSettings],
+  );
   const display = useMemo<UsageDisplay>(
     () => ({
       displayAs: preferences.displayAs,
@@ -74,8 +85,10 @@ export function useUsageDisplay(reports: readonly UsageReportEntry[]): UsagePref
       arrangeCards,
       isCardOn: (entry) => isUsageCardOn(preferences, entry),
       setCardOn,
+      showAccountEmail: preferences.showAccountEmail,
+      setShowAccountEmail,
     }),
-    [arrangeCards, preferences, reports, setCardOn, setDisplayAs, togglePin],
+    [arrangeCards, preferences, reports, setCardOn, setDisplayAs, setShowAccountEmail, togglePin],
   );
   return { preferences, display };
 }

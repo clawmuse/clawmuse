@@ -4,6 +4,7 @@ import {
   readUsageWidgetSnapshot,
   writeUsageWidgetSnapshot,
 } from "@clawmuse/expo-agent-live-activity";
+import Constants from "expo-constants";
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { AppState, Platform } from "react-native";
@@ -54,6 +55,41 @@ function collectHostAgentSamples(session: SessionState | undefined): AgentUsageS
     });
   }
   return [...merged.values()];
+}
+
+// COMPAT(ios-antigravity-widget-logo): added in v1.6.2-beta.17 OTA, remove after 2027-02-01.
+// Native iOS builds <= 1006002017 do not bundle logo-antigravity.imageset; omit the logo key
+// so WidgetKit falls back to the monogram instead of rendering a blank missing image.
+const FIRST_NATIVE_ANTIGRAVITY_LOGO_BUILD = 1006002018;
+
+function supportsNativeAntigravityWidgetLogo(): boolean {
+  const build = Number.parseInt(Constants.platform?.ios?.buildNumber ?? "", 10);
+  return !Number.isFinite(build) || build >= FIRST_NATIVE_ANTIGRAVITY_LOGO_BUILD;
+}
+
+function serializeStoreForNativeWidget(store: UsageWidgetStore): string {
+  if (supportsNativeAntigravityWidgetLogo()) {
+    return JSON.stringify(store);
+  }
+  return JSON.stringify({
+    ...store,
+    states: Object.fromEntries(
+      Object.entries(store.states).map(([id, state]) => [
+        id,
+        state.kind === "snapshot"
+          ? {
+              ...state,
+              snapshot: {
+                ...state.snapshot,
+                sources: state.snapshot.sources.map((source) =>
+                  source.logo === "antigravity" ? { ...source, logo: null } : source,
+                ),
+              },
+            }
+          : state,
+      ]),
+    ),
+  });
 }
 
 function canonicalStoreFingerprint(store: UsageWidgetStore): string {
@@ -116,6 +152,7 @@ function syncHostsIntoStore(input: {
       previousSnapshot: previousState?.kind === "snapshot" ? previousState.snapshot : undefined,
       agents: collectHostAgentSamples(input.sessions[host.serverId]),
       dailyUsage,
+      deviceName: host.label,
       locale: input.locale,
       nowMs: input.nowMs,
     });
@@ -241,7 +278,7 @@ function IosUsageWidgetBridge() {
     storeRef.current = nextStore;
     const canonical = canonicalStoreFingerprint(nextStore);
     if (canonical !== lastWrittenJsonRef.current) {
-      if (writeUsageWidgetSnapshot(JSON.stringify(nextStore))) {
+      if (writeUsageWidgetSnapshot(serializeStoreForNativeWidget(nextStore))) {
         lastWrittenJsonRef.current = canonical;
       }
     }

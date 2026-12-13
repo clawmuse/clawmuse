@@ -1,4 +1,6 @@
-import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
+import { UsageDailyHistorySchema, type UsageDailyHistory } from "@getpaseo/protocol/messages";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { readValidatedJson } from "@/storage/validated-storage";
 import { useTranslation } from "react-i18next";
 import { supportsUsageReports } from "@getpaseo/client/internal/daemon-client";
 import { useCallback, useEffect, useMemo } from "react";
@@ -66,6 +68,29 @@ function usageDailyHistoryQueryKey(serverId: string) {
   return [...hostUsageQueryKey(serverId), "dailyHistory"] as const;
 }
 
+function dailyHistoryStorageKey(serverId: string) {
+  return `@paseo:usage-history:v1:${serverId}`;
+}
+
+function dailyHistoryQuery(serverId: string, isConnected: boolean) {
+  return {
+    queryKey: usageDailyHistoryQueryKey(serverId),
+    queryFn: () =>
+      readValidatedJson(AsyncStorage, dailyHistoryStorageKey(serverId), UsageDailyHistorySchema),
+    enabled: !isConnected,
+    networkMode: "always" as const,
+    dataShape: "value" as const,
+    immutableWhen: (history: UsageDailyHistory | null) => history !== null,
+    retry: false,
+  };
+}
+
+export function useDailyHistories(hosts: readonly UsageHost[]) {
+  return useFetchQueries<UsageDailyHistory | null>(
+    hosts.map((host) => dailyHistoryQuery(host.serverId, host.isConnected)),
+  );
+}
+
 function agentUsageQueryKey(serverId: string, agentId: string, usageScopeKey: string | undefined) {
   return [...hostUsageQueryKey(serverId), "agent", agentId, usageScopeKey ?? null] as const;
 }
@@ -126,10 +151,18 @@ async function streamReports(input: {
     },
   );
   if (agentId === undefined && !signal?.aborted) {
-    queryClient.setQueryData<UsageDailyHistory | null>(
-      usageDailyHistoryQueryKey(serverId),
-      dailyUsage ?? null,
-    );
+    const historyKey = usageDailyHistoryQueryKey(serverId);
+    // A slow disk read from before reconnect must never replace the live snapshot.
+    void queryClient.cancelQueries({ queryKey: historyKey, exact: true }, { revert: false });
+    queryClient.setQueryData<UsageDailyHistory | null>(historyKey, dailyUsage ?? null);
+    if (dailyUsage) {
+      // Only persist daily aggregates. A failed collection can omit history entirely.
+      void AsyncStorage.setItem(dailyHistoryStorageKey(serverId), JSON.stringify(dailyUsage)).catch(
+        () => {
+          // Storage may be unavailable. The live history stays in the query cache.
+        },
+      );
+    }
   }
   return settleReports(queryClient.getQueryData<UsageReportEntry[]>(queryKey), reports);
 }
@@ -269,13 +302,7 @@ export function useHostUsage(serverId: string): {
     dataShape: "value",
     staleTimeMs: REPORTS_STALE_TIME_MS,
   });
-  const historyQuery = useFetchQuery<UsageDailyHistory | null>({
-    queryKey: usageDailyHistoryQueryKey(serverId),
-    queryFn: skipToken,
-    enabled: false,
-    dataShape: "value",
-    staleTimeMs: REPORTS_STALE_TIME_MS,
-  });
+  const historyQuery = useFetchQuery(dailyHistoryQuery(serverId, isConnected));
   useLiveUsageReports(serverId, isConnected && isSupported && setting.enabled);
   const mutation = useMutation({
     mutationKey: [...usageReportsQueryKey(serverId), "refresh"],
@@ -296,7 +323,11 @@ export function useHostUsage(serverId: string): {
     },
     t,
   );
-  return { view, dailyUsage: historyQuery.data ?? undefined, refresh };
+  return {
+    view,
+    dailyUsage: setting.ready && !setting.enabled ? undefined : (historyQuery.data ?? undefined),
+    refresh,
+  };
 }
 
 /** Queries retain their host keys so switching filters cannot move data or refreshes to another host. */
@@ -314,15 +345,7 @@ export function useHostsUsage(hosts: UsageHost[]) {
     })),
   );
   // Subscribe to history independently: a history refresh can leave quota reports unchanged.
-  const histories = useFetchQueries<UsageDailyHistory | null>(
-    hosts.map((host) => ({
-      queryKey: usageDailyHistoryQueryKey(host.serverId),
-      queryFn: skipToken,
-      enabled: false,
-      dataShape: "value",
-      staleTimeMs: REPORTS_STALE_TIME_MS,
-    })),
-  );
+  const histories = useDailyHistories(hosts);
   const refreshHost = useCallback(
     (serverId: string) => {
       void refreshReports(queryClient, serverId).catch(() => undefined);
@@ -339,7 +362,7 @@ export function useHostsUsage(hosts: UsageHost[]) {
     const query = queries[index];
     return {
       host,
-      dailyUsage: histories[index].data ?? undefined,
+      dailyUsage: settings[index] === false ? undefined : (histories[index].data ?? undefined),
       view: resolveUsageView(
         {
           hostLabel: host.label,

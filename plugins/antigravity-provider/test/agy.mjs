@@ -71,6 +71,27 @@ if (process.env.AGY_TEST_STARTUP === "stderr") {
 const DEFAULT_SESSION_ID = "e5cf1e2d-c715-4328-8e67-4a85c8dc3cda";
 let sessionId = DEFAULT_SESSION_ID;
 let currentModel = "gemini-4-argon-medium";
+const splitConfig =
+  process.env.AGY_TEST_SPLIT_CONFIG === "yes"
+    ? [
+        {
+          id: "model",
+          category: "model",
+          type: "select",
+          name: "Model",
+          currentValue: "gemini-3.8-flash",
+          options: [{ value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }],
+        },
+        {
+          id: "thought_level",
+          category: "thought_level",
+          type: "select",
+          name: "Thinking",
+          currentValue: "medium",
+          options: ["high", "medium", "low"].map((value) => ({ value, name: value })),
+        },
+      ]
+    : undefined;
 let nextServerRpcId = 1000;
 let multiTurnCount = 0;
 let activePromptId = null;
@@ -2019,6 +2040,7 @@ async function handleSessionLoadRpc(id, params) {
   });
   respond(id, {
     sessionId,
+    configOptions: splitConfig,
     models: {
       currentModelId: currentModel,
     },
@@ -2749,7 +2771,9 @@ const rpcHandlers = {
     const tierName = process.env.AGY_TEST_TIER || "Google AI Ultra";
     respond(id, {
       sessionId,
-      models: { currentModelId: currentModel },
+      ...(splitConfig
+        ? { configOptions: splitConfig }
+        : { models: { currentModelId: currentModel } }),
       _meta: { antigravity: { tier: { id: "g1-ultra-tier", name: tierName } } },
     });
     notifyUpdate({
@@ -2781,6 +2805,7 @@ lines.on("line", async (line) => {
   }
 
   const { id, method, params } = msg;
+  if (splitConfig && method === "session/set_config_option") return selectConfig(id, params);
   const handler = rpcHandlers[method];
   if (handler) {
     await handler(id, params);
@@ -2894,3 +2919,13 @@ process.on("SIGTERM", () => {
 lines.on("close", () => {
   if (process.env.AGY_TEST_IGNORE_SIGNALS !== "yes") process.exit(0);
 });
+
+function selectConfig(id, params) {
+  const target = splitConfig.find((option) => option.id === params.configId);
+  if (!target?.options.some((option) => option.value === params.value)) {
+    send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid config selection" } });
+    return;
+  }
+  target.currentValue = params.value;
+  respond(id, { configOptions: splitConfig });
+}

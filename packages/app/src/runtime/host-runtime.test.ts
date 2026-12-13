@@ -2855,6 +2855,34 @@ async function readRegistry(storage: HostRuntimeStorage): Promise<unknown> {
 }
 
 describe("HostRuntimeStore", () => {
+  it.each([false, true])(
+    "prunes routes whose origin was removed (origin cached: %s)",
+    async (hasOrigin) => {
+      const route = { id: "via:srv_origin", type: "routed" as const, originServerId: "srv_origin" };
+      const registry = [
+        ...(hasOrigin ? [makeHost({ serverId: "srv_origin", connections: [directA] })] : []),
+        makeHost({ serverId: "srv_cloud", connections: [route], preferredConnectionId: route.id }),
+        makeHost({
+          serverId: "srv_manual",
+          connections: [route, directB],
+          preferredConnectionId: route.id,
+        }),
+      ];
+      const { store, storage } = await bootWithRegistry(JSON.stringify(registry));
+      try {
+        if (hasOrigin) await store.removeHost("srv_origin");
+        expect(store.getHosts()).toMatchObject([
+          { serverId: "srv_manual", connections: [directB], preferredConnectionId: directB.id },
+        ]);
+        expect(await readRegistry(storage)).toMatchObject([
+          { serverId: "srv_manual", connections: [directB] },
+        ]);
+      } finally {
+        store.syncHosts([]);
+      }
+    },
+  );
+
   it("publishes the connection failure when a saved relay host cannot be reached at startup", async () => {
     const host = makeHost({
       connections: [

@@ -663,7 +663,10 @@ function MobileSidebar({
   insetsRight,
   closeSidebar,
 }: MobileSidebarProps) {
-  const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
+  const { displayedHostFilters } = useSidebarModel();
+  const selectedHosts = useSidebarViewStore((state) => state.hostFilters);
+  const switchingHosts = selectedHosts !== displayedHostFilters;
+  const hasActiveHostFilter = displayedHostFilters.length > 0;
   const { gesture: closeGesture, gestureRef: closeGestureRef } = useCloseAgentListGesture();
 
   const handleWorkspacePress = useCallback(() => {
@@ -723,7 +726,12 @@ function MobileSidebar({
           panelGestureRef={closeGestureRef}
         />
 
-        <View style={styles.mobileWorkspaceList}>
+        <View
+          style={styles.mobileWorkspaceList}
+          pointerEvents={switchingHosts ? "none" : "auto"}
+          accessibilityElementsHidden={switchingHosts}
+          importantForAccessibility={switchingHosts ? "no-hide-descendants" : "auto"}
+        >
           <SidebarViewSlot dismiss={handleWorkspacePress}>
             <SidebarToastRegion active={active}>
               {isInitialLoad && !hasActiveHostFilter ? (

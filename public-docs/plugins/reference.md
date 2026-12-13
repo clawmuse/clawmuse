@@ -570,7 +570,7 @@ Answers:
 
 | Type                   | Values                                                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `ProviderInspection`   | `{ status: "installed", version?: string }` or `{ status: "not_installed" }`                                                            |
+| `ProviderInspection`   | `{ status: "installed", version?: string, canUpdate?: boolean }` or `{ status: "not_installed" }`                                       |
 | `ProviderUpdateCheck`  | `{ status: "current" }`, `{ status: "available", versions?: string[], message?: string }`, or `{ status: "unknown", message?: string }` |
 | `ProviderUpdateResult` | `{ status: "succeeded", message?: string }` or `{ status: "failed", message: string }`                                                  |
 
@@ -578,8 +578,8 @@ Paseo shows `version`, `versions` and `message` as written and does not parse or
 reuses a `current` or `available` answer for up to an hour while `inspect` reports the same
 `version`. It keeps the last 65,536 characters of `report` output. An answer that does not match these
 shapes is an error. **Update** appears once `inspect` reports the CLI installed and you declare
-`update`, whatever `checkForUpdates` answers and whether you declare it; without `update`, Paseo
-offers `updateUrl` on the same terms.
+`update` (unless `inspect` sets `canUpdate: false`), whatever `checkForUpdates` answers and whether
+you declare it; otherwise Paseo offers `updateUrl` on the same terms.
 
 #### Provider troubleshooting
 

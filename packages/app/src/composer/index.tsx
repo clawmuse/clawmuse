@@ -154,6 +154,7 @@ import {
   persistAttachmentFromBlob,
   persistAttachmentFromDataUrl,
   persistAttachmentFromFileUri,
+  type ImageUploadProgress,
 } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
@@ -1049,6 +1050,8 @@ interface ComposerProps {
   editingSession?: ComposerEditingSession;
   /** Caller-owned submission error rendered in the composer's shared error slot. */
   error?: string | null;
+  /** Caller-owned image upload progress rendered above the input while images upload. */
+  imageUploadProgress?: ImageUploadProgress | null;
 }
 
 const StableMessageInput = memo(MessageInput);
@@ -1361,6 +1364,7 @@ function ComposerContentImpl({
   inputMode = "chat",
   editingSession: providedEditingSession,
   error: externalError,
+  imageUploadProgress: externalImageUploadProgress,
   readOnly = false,
   submitLabel,
   placeholder,
@@ -1513,6 +1517,8 @@ function ComposerContentImpl({
   const [pendingImages, setPendingImages] = useState<PendingImageAttachment[]>([]);
   const nextPendingImageId = useRef(0);
   const isPreparingImages = pendingImages.length > 0;
+  const [internalImageUploadProgress, setInternalImageUploadProgress] =
+    useState<ImageUploadProgress | null>(null);
   const editingSession = useComposerEditingSession(inputMode, providedEditingSession);
   const isFullscreen = useComposerFullscreen(editingSession);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -1826,6 +1832,7 @@ function ComposerContentImpl({
           attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
             supportsForgeAttachments: supportsForgeSearch,
           }),
+          onImageUploadProgress: setInternalImageUploadProgress,
           outbox: getHostRuntimeStore().createOutboxWriter(serverId),
           submission: createMessageSubmissionWriter(serverId),
           currentProvider: liveProvider ?? null,
@@ -1866,6 +1873,7 @@ function ComposerContentImpl({
               : undefined,
         });
       } finally {
+        setInternalImageUploadProgress(null);
         if (stagedProviderSwitch) {
           endStagedProviderSwitch(serverId, targetAgentId);
         }
@@ -1915,20 +1923,25 @@ function ComposerContentImpl({
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const targetAgentId = agentIdRef.current;
-      await enqueueComposerAgentMessage({
-        client,
-        agentId: targetAgentId,
-        text,
-        attachments: queuedAttachments,
-        attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
-          supportsForgeAttachments: supportsForgeSearch,
-        }),
-        stagedProviderSwitch: stagedSwitch,
-        // The host owns the switch now. A choice made since then stays staged.
-        onProviderSwitchQueued: () => {
-          if (stagedSwitch) settleStagedProviderSwitch(serverId, targetAgentId, stagedSwitch);
-        },
-      });
+      try {
+        await enqueueComposerAgentMessage({
+          client,
+          agentId: targetAgentId,
+          text,
+          attachments: queuedAttachments,
+          attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
+            supportsForgeAttachments: supportsForgeSearch,
+          }),
+          onImageUploadProgress: setInternalImageUploadProgress,
+          stagedProviderSwitch: stagedSwitch,
+          // The host owns the switch now. A choice made since then stays staged.
+          onProviderSwitchQueued: () => {
+            if (stagedSwitch) settleStagedProviderSwitch(serverId, targetAgentId, stagedSwitch);
+          },
+        });
+      } finally {
+        setInternalImageUploadProgress(null);
+      }
     },
     [client, serverId, stagedSwitch, supportsForgeSearch, t],
   );
@@ -2977,6 +2990,31 @@ function ComposerContentImpl({
     ? t("composer.github.searching")
     : t("composer.github.noResults");
 
+  const activeImageUploadProgress = externalImageUploadProgress ?? internalImageUploadProgress;
+  const uploadProgressBannerNode = useMemo(() => {
+    if (!activeImageUploadProgress || activeImageUploadProgress.total <= 0) return null;
+    const message =
+      activeImageUploadProgress.total > 1
+        ? t("composer.attachments.uploadingImages", {
+            current: activeImageUploadProgress.current,
+            total: activeImageUploadProgress.total,
+          })
+        : t("composer.attachments.uploadingImage");
+    return (
+      <View
+        style={styles.uploadProgressBanner}
+        pointerEvents="none"
+        testID="composer-upload-progress"
+        accessibilityLiveRegion="polite"
+      >
+        <ThemedAttachmentSpinner size={14} uniProps={iconForegroundMutedMapping} />
+        <Text style={styles.stagedSwitchText} numberOfLines={1}>
+          {message}
+        </Text>
+      </View>
+    );
+  }, [activeImageUploadProgress, t]);
+
   const stagedSwitchBannerNode = useMemo(() => {
     if (!stagedSwitch || !stagedProviderLabel || isStagedSwitchInFlight) return null;
     const message = isAgentRunning
@@ -3102,6 +3140,7 @@ function ComposerContentImpl({
               />
             ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
+            {uploadProgressBannerNode}
             {isFullscreen ? null : (
               <FailedOutboxTrack
                 serverId={serverId}
@@ -3308,6 +3347,21 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   buttonDisabled: {
     opacity: 0.5,
+  },
+  uploadProgressBanner: {
+    position: "absolute",
+    bottom: "100%",
+    left: 0,
+    zIndex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[1.5],
+    backgroundColor: theme.colors.surface1,
+    borderRadius: theme.borderRadius.md,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.border,
+    gap: theme.spacing[2],
   },
   stagedSwitchBanner: {
     flexDirection: "row",

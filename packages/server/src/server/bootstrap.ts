@@ -131,6 +131,7 @@ import { openDaemonDatabase, type DaemonDatabase } from "./database/index.js";
 import { AgentStorage } from "./agent/agent-storage.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
 import { createAgentMcpServer } from "./agent/mcp-server.js";
+import { AgentMcpErrorReporter, extractMcpHttpErrorMessage } from "./agent/mcp-error-reporter.js";
 import {
   createPaseoToolCatalog,
   createPaseoAgentToolManifest,
@@ -1849,6 +1850,11 @@ async function assemblePaseoDaemon({
 
   {
     const agentMcpRoute = "/mcp/agents";
+    const agentMcpErrorReporter = new AgentMcpErrorReporter({
+      agentManager,
+      logger,
+      brandName: brand.name,
+    });
 
     // Stateless serving: createMcpHandler builds a fresh server per request and
     // serves both protocol eras — modern 2026-07-28 (per-request envelope) and
@@ -1856,9 +1862,10 @@ async function assemblePaseoDaemon({
     // state is retained between requests, matching the previous
     // `sessionIdGenerator: undefined` transport.
     const createAgentMcpSession = async (
-      callerAgentId?: string,
-      options?: { voiceOnly?: boolean },
+      callerAgentId: string | undefined,
+      options: { voiceOnly: boolean; protocolVersion?: string },
     ) => {
+      const { protocolVersion } = options;
       if (callerAgentId && !options?.voiceOnly) {
         await agentManager.refreshPluginTools(callerAgentId);
       }
@@ -1872,13 +1879,38 @@ async function assemblePaseoDaemon({
         }),
       );
 
+      let transportErrorReported = false;
       const handler = createMcpHandler(() => agentMcpServer, {
         legacy: "stateless",
         onerror: (err: Error) => {
-          logger.error({ err }, "Agent MCP transport error");
+          transportErrorReported = true;
+          logger.error({ err, callerAgentId, protocolVersion }, "Agent MCP transport error");
+          agentMcpErrorReporter.reportTransportError({
+            callerAgentId,
+            reason: err.message,
+          });
         },
       });
-      return { handler };
+      const observedHandler: typeof handler = {
+        ...handler,
+        fetch: async (request, requestOptions) => {
+          const response = await handler.fetch(request, requestOptions);
+          if (!transportErrorReported && response.status >= 400 && response.status !== 405) {
+            transportErrorReported = true;
+            const reason = await extractMcpHttpErrorMessage(response);
+            logger.error(
+              { status: response.status, callerAgentId, protocolVersion, error: reason },
+              "Agent MCP transport error",
+            );
+            agentMcpErrorReporter.reportTransportError({
+              callerAgentId,
+              reason,
+            });
+          }
+          return response;
+        },
+      };
+      return { handler: observedHandler };
     };
 
     const runAgentMcpRequest = async (
@@ -1927,6 +1959,7 @@ async function assemblePaseoDaemon({
           "Agent MCP request",
         );
       }
+      const protocolVersion = req.header("mcp-protocol-version") ?? undefined;
       try {
         // Stateless: GET (standalone SSE) and DELETE (session termination) have no
         // meaning without sessions. The MCP client tolerates 405 on the GET stream
@@ -1946,7 +1979,10 @@ async function assemblePaseoDaemon({
         const generalPaseoToolsEnabled =
           mcpEnabled && agentManager.isPaseoToolsEnabled() && isPaseoToolPolicyEnabled(policy);
         const voiceOnly = voiceActive && !generalPaseoToolsEnabled;
-        const { handler } = await createAgentMcpSession(callerAgentId, { voiceOnly });
+        const { handler } = await createAgentMcpSession(callerAgentId, {
+          voiceOnly,
+          protocolVersion,
+        });
         try {
           // express.json() already consumed the stream, so hand the parsed body over.
           await toNodeHandler(handler)(
@@ -1958,7 +1994,11 @@ async function assemblePaseoDaemon({
           await handler.close();
         }
       } catch (err) {
-        logger.error({ err }, "Failed to handle Agent MCP request");
+        logger.error({ err, callerAgentId, protocolVersion }, "Failed to handle Agent MCP request");
+        agentMcpErrorReporter.reportTransportError({
+          callerAgentId,
+          reason: err instanceof Error ? err.message : "Internal MCP server error",
+        });
         if (!res.headersSent) {
           res.status(500).json({
             jsonrpc: "2.0",

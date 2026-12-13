@@ -29,8 +29,8 @@ import {
 import { brand } from "@/brand.generated";
 import { AccountModel, createLocalDaemonServerIdResolver } from "./account-model";
 import { accountRequest, accountSupported } from "./transport";
+import { MANAGED_HOSTS_KEY } from "./account-storage";
 
-const managedKey = "clawmuse.account.managed-hosts.v1";
 const Context = createContext<AccountModel | null>(null);
 
 export function ClawMuseAccountProvider({ children }: { children: ReactNode }) {
@@ -52,12 +52,12 @@ export function ClawMuseAccountProvider({ children }: { children: ReactNode }) {
         shouldUseDesktopDaemon() && (await readDesktopControlledOnlyPolicy()),
       request: accountRequest,
       readManagedHosts: async () => {
-        const value: unknown = JSON.parse((await AsyncStorage.getItem(managedKey)) ?? "[]");
+        const value: unknown = JSON.parse((await AsyncStorage.getItem(MANAGED_HOSTS_KEY)) ?? "[]");
         if (!Array.isArray(value) || !value.every((id) => typeof id === "string"))
           throw new Error("账号设备缓存无效");
         return value;
       },
-      writeManagedHosts: (ids) => AsyncStorage.setItem(managedKey, JSON.stringify(ids)),
+      writeManagedHosts: (ids) => AsyncStorage.setItem(MANAGED_HOSTS_KEY, JSON.stringify(ids)),
       existingHostIds: () =>
         getHostRuntimeStore()
           .getHosts()

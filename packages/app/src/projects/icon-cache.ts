@@ -25,6 +25,11 @@ interface StoredIcon extends ProjectIconIdentity {
   icon: ProjectIcon | null;
 }
 
+interface IconRequest {
+  target: ProjectIconTarget;
+  viewKeys: string[];
+}
+
 function keyOf(identity: ProjectIconIdentity): string {
   return JSON.stringify([identity.serverId, identity.projectId, identity.revision]);
 }
@@ -116,6 +121,31 @@ export class ProjectIconCache {
       this.entries.delete(oldest);
     }
     this.schedulePersist();
+  }
+
+  // A revision identifies an immutable result, including an explicit "no icon".
+  // Switching back to a host can paint those icons without mounting query observers.
+  plan(targets: readonly ProjectIconTarget[]) {
+    const cached = new Map<string, ProjectIcon | null>();
+    const pending = new Map<string, IconRequest>();
+    for (const target of targets) {
+      const { serverId, projectId, iconRevision, projectViewKey } = target;
+      if (!serverId || !projectId || !target.iconWorkingDir.trim()) continue;
+      const key = keyOf({
+        serverId,
+        projectId,
+        revision: iconRevision ?? target.customIconRevision ?? "automatic",
+      });
+      const entry = iconRevision ? this.entries.get(key) : undefined;
+      if (entry) {
+        cached.set(projectViewKey, entry.icon);
+        continue;
+      }
+      const request = pending.get(key);
+      if (request) request.viewKeys.push(projectViewKey);
+      else pending.set(key, { target, viewKeys: [projectViewKey] });
+    }
+    return { cached, requests: Array.from(pending.values()) };
   }
 
   query(

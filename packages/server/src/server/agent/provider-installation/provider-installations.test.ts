@@ -614,6 +614,8 @@ describe("provider updates", () => {
     update: NonNullable<AgentClientInstallation["update"]>,
     options: {
       inspect?: AgentClientInstallation["inspect"];
+      inspectCacheMs?: number;
+      now?: () => number;
       refreshProvider?: (provider: string) => Promise<void>;
       updateOutputLimit?: number;
     } = {},
@@ -630,6 +632,8 @@ describe("provider updates", () => {
     const installations = new ProviderInstallations({
       logger: createTestLogger(),
       resolveClient: (provider) => (provider === "codex" ? client : null),
+      inspectCacheMs: options.inspectCacheMs,
+      now: options.now,
       refreshProvider: options.refreshProvider,
       updateOutputLimit: options.updateOutputLimit,
     });
@@ -917,6 +921,74 @@ describe("provider updates", () => {
     });
     expect(() => plain.update("codex")).toThrow("Provider codex cannot update itself");
     expect(plain.getUpdate("codex")).toBeNull();
+  });
+
+  test("omits canUpdate when inspection reports the installed copy cannot self-update", async () => {
+    let canUpdate: boolean | undefined = false;
+    let time = 1_000;
+    const installations = new ProviderInstallations({
+      logger: createTestLogger(),
+      resolveClient: () =>
+        builtinClient({
+          updateUrl: "https://example.com/update",
+          inspect: async () => ({
+            status: "installed",
+            version: "0.177.0-alpha.2.1",
+            ...(canUpdate !== undefined ? { canUpdate } : {}),
+          }),
+          update: async () => ({ status: "succeeded" }),
+        }),
+      inspectCacheMs: 100,
+      now: () => time,
+    });
+    await expect(installations.inspect("codex")).resolves.toEqual({
+      updateUrl: "https://example.com/update",
+      inspection: { status: "installed", version: "0.177.0-alpha.2.1" },
+    });
+
+    canUpdate = undefined;
+    time += 200;
+    await expect(installations.inspect("codex")).resolves.toEqual({
+      updateUrl: "https://example.com/update",
+      canUpdate: true,
+      inspection: { status: "installed", version: "0.177.0-alpha.2.1" },
+    });
+  });
+
+  test("clears a failed update when a later inspection observes a new version", async () => {
+    let version = "0.177.0-alpha.2.1";
+    let time = 1_000;
+    const { installations, events } = updating(
+      async () => ({ status: "failed", message: "cannot update" }),
+      {
+        inspect: async () => ({ status: "installed", version }),
+        inspectCacheMs: 100,
+        now: () => time,
+      },
+    );
+    await installations.inspect("codex");
+    const failed = settled(installations);
+    const started = installations.update("codex");
+    await failed;
+    events.length = 0;
+
+    // Cache expiry with the same version keeps the failure visible.
+    time += 200;
+    await installations.inspect("codex");
+    expect(installations.getUpdate("codex")?.operation.status).toBe("failed");
+    expect(events).toEqual([]);
+
+    // Updating externally to a new version clears the stale failure and notifies observers.
+    version = "0.177.3";
+    time += 200;
+    await installations.inspect("codex");
+    expect(installations.getUpdate("codex")).toBeNull();
+    expect(events).toEqual([
+      {
+        type: "provider.installation.update.cleared",
+        payload: { provider: "codex", operationId: started.operation.id },
+      },
+    ]);
   });
 
   test("close aborts a running update, which settles with the provider's answer", async () => {

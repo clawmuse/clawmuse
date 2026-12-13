@@ -1,58 +1,39 @@
-import { discoverOmp, piAuthPath, readHarness, type StoreLookup } from "./stores.js";
-import type { UsageInput } from "../shared/input.js";
-import {
-  assertNotRateLimited,
-  clearRateLimit,
-  RateLimitedError,
-  recordRateLimit,
-} from "./rate-limit.js";
-import { execFile } from "node:child_process";
-import { existsSync, promises as fs } from "node:fs";
-import { homedir, userInfo } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { homedir } from "node:os";
 import { z } from "zod";
 import {
   hashAccountKey,
   toneFromUsedPct,
   unavailable,
-  usedPctOf,
-  type UsageAccount,
-  type UsageScope,
   windowFromUsedPct,
-  type UsageReport,
-  type UsageWindow,
+  type UsageAccount,
+  type UsageBalance,
   type UsageDetail,
+  type UsageReport,
+  type UsageScope,
+  type UsageWindow,
 } from "@getpaseo/plugin/server/usage";
+import type { Route, UsageInput } from "../shared/input.js";
+import { ClaudeUsageBackoffStore, isRateLimitMessage } from "./backoff.js";
+import {
+  normalizeConfigDirKey,
+  readClaudeCliLoginStatus,
+  readClaudeCliPlanUsage,
+  resetClaudeCliStateForTest,
+  resolveClaudeBinary,
+  type ClaudeCliLoginStatus,
+  type ClaudeCliPlanUsage,
+  type ClaudeCliRunOptions,
+} from "./cli.js";
 
 const ApiNumberSchema = z.coerce.number().finite();
 
-const execFileAsync = promisify(execFile);
-const CLAUDE_KEYCHAIN_TIMEOUT_MS = 2_000;
-const CLAUDE_OAUTH_BETA = "oauth-2025-04-20";
-const CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials";
-
-const ClaudeCredentialsSchema = z.object({
-  claudeAiOauth: z
-    .object({
-      accessToken: z.string().optional(),
-      expiresAt: z.number().optional(),
-      refreshToken: z.string().optional(),
-      subscriptionType: z.string().optional(),
-      rateLimitTier: z.string().optional(),
-    })
-    .optional(),
-});
+const ResetAtSchema = z.union([z.string(), z.number().finite()]).nullish();
 
 const ClaudeUsageWindowSchema = z.object({
   utilization: ApiNumberSchema,
-  resets_at: z.string().nullish(),
+  resets_at: ResetAtSchema,
 });
 
-// Model- and surface-scoped weekly limits live in a `limits[]` array rather than a
-// top-level `seven_day_<model>` key. Entries are validated one at a time (see
-// scopedLimitsFromResponse) so a single malformed or newly-shaped entry cannot take down
-// the windows that already parsed from the top-level keys.
 const ClaudeScopeLabelSchema = z
   .object({ id: z.string().nullish(), display_name: z.string().nullish() })
   .nullish();
@@ -60,121 +41,109 @@ const ClaudeScopeLabelSchema = z
 const ClaudeLimitSchema = z.object({
   kind: z.string(),
   percent: ApiNumberSchema.nullish(),
-  resets_at: z.string().nullish(),
+  utilization: ApiNumberSchema.nullish(),
+  resets_at: ResetAtSchema,
   scope: z.object({ model: ClaudeScopeLabelSchema, surface: ClaudeScopeLabelSchema }).nullish(),
+});
+
+const ClaudeModelScopedSchema = z.object({
+  display_name: z.string().min(1),
+  id: z.string().nullish(),
+  utilization: ApiNumberSchema.nullish(),
+  percent: ApiNumberSchema.nullish(),
+  resets_at: ResetAtSchema,
+});
+
+const ClaudeExtraUsageSchema = z.object({
+  is_enabled: z.boolean().optional(),
+  currency: z.string().nullish(),
+  used_credits: ApiNumberSchema.nullish(),
+  monthly_limit: ApiNumberSchema.nullish(),
+  utilization: ApiNumberSchema.nullish(),
 });
 
 const ClaudeUsageResponseSchema = z.object({
   five_hour: ClaudeUsageWindowSchema.nullish(),
   seven_day: ClaudeUsageWindowSchema.nullish(),
   seven_day_opus: ClaudeUsageWindowSchema.nullish(),
+  seven_day_sonnet: ClaudeUsageWindowSchema.nullish(),
   seven_day_omelette: ClaudeUsageWindowSchema.nullish(),
-  // Deliberately permissive: an additive section must never regress the top-level
-  // windows, so shape validation happens per entry rather than here.
+  seven_day_fable: ClaudeUsageWindowSchema.nullish(),
+  // Deliberately permissive: additive or newly-shaped entries are validated one at a time.
   limits: z.array(z.unknown()).nullish(),
-  extra_usage: z
-    .object({
-      is_enabled: z.boolean().optional(),
-      monthly_limit: ApiNumberSchema.nullish(),
-      used_credits: ApiNumberSchema.nullish(),
-      currency: z.string().nullish(),
-    })
-    .nullish(),
+  model_scoped: z.array(z.unknown()).nullish(),
+  extra_usage: ClaudeExtraUsageSchema.nullish(),
 });
 
-const ClaudeProfileResponseSchema = z.object({
-  account: z.object({
-    uuid: z.string().min(1),
-    email: z.string().optional(),
-  }),
-  organization: z.object({
-    uuid: z.string().min(1),
-    organization_type: z.string().nullish(),
-    rate_limit_tier: z.string().nullish(),
-  }),
-});
-
-type ClaudeCredentials = z.infer<typeof ClaudeCredentialsSchema>;
 type ClaudeUsageResponse = z.infer<typeof ClaudeUsageResponseSchema>;
 type ClaudeLimit = z.infer<typeof ClaudeLimitSchema>;
 
 const SCOPED_WEEKLY_KIND = "weekly_scoped";
-const CLAUDE_PLAN_PREFIX = "claude_";
+const SESSION_KIND = "session";
+const WEEKLY_ALL_KIND = "weekly_all";
 const RATE_LIMIT_MULTIPLIER = /^\d+x$/i;
 
-interface ClaudeCredentialRecord {
-  expires?: number;
-  oauth: { accessToken: string } & NonNullable<ClaudeCredentials["claudeAiOauth"]>;
+export interface ClaudeCliLookup {
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  now?: () => number;
+  binary?: string;
+  backoff?: ClaudeUsageBackoffStore;
+  readStatus?: (options: ClaudeCliRunOptions) => Promise<ClaudeCliLoginStatus | null>;
+  readPlanUsage?: (
+    options: ClaudeCliRunOptions & { home?: string },
+  ) => Promise<ClaudeCliPlanUsage | null>;
 }
 
-function subscriptionTypeFromOrganization(
-  organizationType: string | null | undefined,
-): string | undefined {
-  const trimmed = organizationType?.trim();
-  if (!trimmed?.startsWith(CLAUDE_PLAN_PREFIX)) return undefined;
-  return trimmed.slice(CLAUDE_PLAN_PREFIX.length) || undefined;
+const defaultBackoffStore = new ClaudeUsageBackoffStore();
+
+function normalizeResetAt(value: string | number | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const ms = value > 1e12 ? value : value * 1000;
+    return new Date(ms).toISOString();
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function clampPct(value: number): number {
+  return Math.min(100, Math.max(0, value));
 }
 
 function buildClaudePlan(
+  planDisplayName: string | undefined,
   subscriptionType: string | undefined,
-  rateLimitTier: string | null | undefined,
+  rateLimitTier: string | undefined,
 ): string | null {
-  if (!subscriptionType) return null;
-  const label = subscriptionType.charAt(0).toUpperCase() + subscriptionType.slice(1);
+  if (planDisplayName?.trim()) return planDisplayName.trim();
+  if (!subscriptionType?.trim()) return null;
+  const trimmed = subscriptionType.trim();
+  const label = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
   const tier = rateLimitTier?.split("_").pop();
   return tier && RATE_LIMIT_MULTIPLIER.test(tier) ? `${label} ${tier}` : label;
 }
 
-function resolvePlanLabel(
-  profile: ClaudeAccountIdentity | undefined,
-  oauth: ClaudeCredentialRecord["oauth"],
-): string | undefined {
-  return profile?.plan ?? buildClaudePlan(oauth.subscriptionType, oauth.rateLimitTier) ?? undefined;
-}
-
-/**
- * A weekly limit scoped to one model or one surface, normalized away from whichever
- * shape of the response described it.
- *
- * The API describes the same limit two ways during the migration: a legacy top-level
- * `seven_day_<model>` key, and an entry in `limits[]`. Everything downstream works on
- * this one representation so the two shapes are reconciled exactly once, in
- * `reconcileScopedLimits`, rather than at each place a window is built.
- */
 interface ScopedLimit {
   dimension: "model" | "surface";
-  /** The API's own identifier. Null on every response observed so far. */
   id: string | null;
-  /** Display name, or the id when the API sends no display name. */
   name: string;
   usedPct: number | null;
   resetsAt: string | null;
 }
 
-// Windows that describe no particular model or surface.
-const UNSCOPED_WINDOWS: ReadonlyArray<{
-  field: "five_hour" | "seven_day";
-  id: string;
-  label: string;
-  shortLabel: string;
-  summary: boolean;
-}> = [
-  { field: "five_hour", id: "five_hour", label: "Session", shortLabel: "5h", summary: true },
-  { field: "seven_day", id: "weekly", label: "Weekly", shortLabel: "wk", summary: true },
-];
-
-// Scoped windows from before `limits[]` existed. Declaring the dimension here is what
-// stops a *surface* named "Omelette" from being mistaken for the legacy Omelette *model*
-// window: these keys are model-scoped by definition.
 const LEGACY_SCOPED_WINDOWS: ReadonlyArray<{
-  field: "seven_day_opus" | "seven_day_omelette";
+  field: "seven_day_opus" | "seven_day_sonnet" | "seven_day_omelette" | "seven_day_fable";
   name: string;
 }> = [
   { field: "seven_day_opus", name: "Opus" },
+  { field: "seven_day_sonnet", name: "Sonnet" },
   { field: "seven_day_omelette", name: "Omelette" },
+  { field: "seven_day_fable", name: "Fable" },
 ];
 
-/** Fold a name down to the characters an id is allowed to carry. */
 function normalizeName(name: string): string {
   return name
     .toLowerCase()
@@ -182,38 +151,18 @@ function normalizeName(name: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
-/**
- * Whether two descriptions denote the same limit. This is the single definition of
- * identity for scoped limits; nothing else may compare them, and in particular nothing
- * may compare display labels, which are presentation rather than identity.
- *
- * - Different dimensions are never the same limit, so a surface and a model sharing a
- *   name stay apart.
- * - When both sides carry the API's own id, that id decides, so `fable-pro` and
- *   `fable_pro` stay apart.
- * - Otherwise fall back to the normalized name, which is the only link available between
- *   a legacy key (never has an id) and its `limits[]` counterpart.
- */
 function isSameLimit(a: ScopedLimit, b: ScopedLimit): boolean {
   if (a.dimension !== b.dimension) return false;
   if (a.id && b.id) return a.id === b.id;
   return normalizeName(a.name) === normalizeName(b.name);
 }
 
-/**
- * Merge the legacy and `limits[]` descriptions into one limit per identity.
- *
- * A `limits[]` entry wins on identity because that is the representation the API is
- * migrating towards, so a limit keeps the same window id whichever shape carried it.
- * Its values are nullable though, so each field falls back to the legacy twin instead of
- * discarding a number the response did contain.
- */
 function reconcileScopedLimits(
   legacy: ScopedLimit[],
-  fromLimitsArray: ScopedLimit[],
+  fromStructured: ScopedLimit[],
 ): ScopedLimit[] {
   const reconciled = [...legacy];
-  for (const limit of fromLimitsArray) {
+  for (const limit of fromStructured) {
     const index = reconciled.findIndex((candidate) => isSameLimit(candidate, limit));
     if (index === -1) {
       reconciled.push(limit);
@@ -229,50 +178,29 @@ function reconcileScopedLimits(
   return reconciled;
 }
 
-function scopedLimitFromLegacy(
-  spec: (typeof LEGACY_SCOPED_WINDOWS)[number],
-  window: z.infer<typeof ClaudeUsageWindowSchema>,
-): ScopedLimit {
-  return {
-    dimension: "model",
-    id: null,
-    name: spec.name,
-    usedPct: window.utilization,
-    resetsAt: window.resets_at ?? null,
-  };
-}
-
-/** The scope of a `limits[]` entry, or null when it names nothing renderable. */
 function scopedLimitFromEntry(limit: ClaudeLimit): ScopedLimit | null {
   for (const dimension of ["model", "surface"] as const) {
     const entry = limit.scope?.[dimension];
     const id = entry?.id?.trim() || null;
     const name = entry?.display_name?.trim() || id;
     if (name) {
+      const pct = limit.percent ?? limit.utilization;
       return {
         dimension,
         id,
         name,
-        usedPct: limit.percent ?? null,
-        resetsAt: limit.resets_at ?? null,
+        usedPct: pct == null ? null : clampPct(pct),
+        resetsAt: normalizeResetAt(limit.resets_at),
       };
     }
   }
   return null;
 }
 
-// The client uses window ids as React keys, so they must be stable across refreshes and
-// unique within a response. An API-supplied id is already an identifier and is used
-// verbatim (ids elsewhere carry punctuation too, e.g. MiniMax's `interval_MiniMax-M2.7`);
-// only a name fallback is normalized. Normalizing an id would collapse `fable-pro` and
-// `fable_pro` into one window.
 function scopedWindowId(limit: ScopedLimit): string {
   return `weekly_${limit.dimension}_${limit.id ?? normalizeName(limit.name)}`;
 }
 
-// Backstop for the one residual case identity cannot rule out: an entry whose verbatim id
-// equals another entry's normalized name. Suffix rather than drop, because a missing bar
-// is the bug this change exists to fix.
 function uniqueWindowId(candidate: string, taken: Set<string>): string {
   if (!taken.has(candidate)) return candidate;
   for (let suffix = 2; ; suffix += 1) {
@@ -285,350 +213,99 @@ function legacyScopedLimits(resp: ClaudeUsageResponse): ScopedLimit[] {
   const limits: ScopedLimit[] = [];
   for (const spec of LEGACY_SCOPED_WINDOWS) {
     const window = resp[spec.field];
-    if (window) limits.push(scopedLimitFromLegacy(spec, window));
+    if (!window) continue;
+    limits.push({
+      dimension: "model",
+      id: null,
+      name: spec.name,
+      usedPct: clampPct(window.utilization),
+      resetsAt: normalizeResetAt(window.resets_at),
+    });
   }
   return limits;
 }
 
-function unscopedWindows(resp: ClaudeUsageResponse): UsageWindow[] {
-  const windows: UsageWindow[] = [];
-  for (const spec of UNSCOPED_WINDOWS) {
-    const window = resp[spec.field];
-    if (!window) continue;
-    windows.push(
-      windowFromUsedPct({
-        id: spec.id,
-        label: spec.label,
-        shortLabel: spec.shortLabel,
-        summary: spec.summary,
-        utilizationPct: window.utilization,
-        durationSeconds: spec.field === "five_hour" ? 5 * 3600 : 7 * 86400,
-        resetsAt: window.resets_at ?? null,
-        tone: toneFromUsedPct(window.utilization),
-      }),
-    );
-  }
-  return windows;
-}
+function parseLimitsArray(limits: ClaudeUsageResponse["limits"]): {
+  session: { usedPct: number; resetsAt: string | null } | null;
+  weekly: { usedPct: number; resetsAt: string | null } | null;
+  scoped: ScopedLimit[];
+} {
+  let session: { usedPct: number; resetsAt: string | null } | null = null;
+  let weekly: { usedPct: number; resetsAt: string | null } | null = null;
+  const scoped: ScopedLimit[] = [];
 
-function scopedWindows(limits: ScopedLimit[]): UsageWindow[] {
-  const taken = new Set<string>();
-  return limits.map((limit) => {
-    const id = uniqueWindowId(scopedWindowId(limit), taken);
-    taken.add(id);
-    // Emitted even at 0% and inactive: a zero bar answers "how much of this model have I
-    // used", and the bar must not come and go between refreshes.
-    return windowFromUsedPct({
-      id,
-      label: `Weekly \u00b7 ${limit.name}`,
-      shortLabel: `wk ${limit.name}`,
-      utilizationPct: limit.usedPct,
-      durationSeconds: 7 * 86400,
-      resetsAt: limit.resetsAt,
-      tone: toneFromUsedPct(limit.usedPct),
-    });
-  });
-}
+  if (!limits) return { session, weekly, scoped };
 
-type ClaudeKeychainCommandRunner = (args: string[]) => Promise<string | null>;
-
-// Keep this in sync with Claude Code's Keychain account derivation.
-const CLAUDE_KEYCHAIN_ACCOUNT_PATTERN = /^[a-zA-Z0-9._-]+$/;
-const CLAUDE_KEYCHAIN_FALLBACK_ACCOUNT = "claude-code-user";
-
-export function claudeKeychainAccount(
-  user: string = process.env["USER"] || userInfo().username,
-): string {
-  return CLAUDE_KEYCHAIN_ACCOUNT_PATTERN.test(user) ? user : CLAUDE_KEYCHAIN_FALLBACK_ACCOUNT;
-}
-
-async function runSecurityCommand(args: string[]): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync("security", args, {
-      timeout: CLAUDE_KEYCHAIN_TIMEOUT_MS,
-    });
-    return stdout.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-/** Read Claude Code's account-specific Keychain item, then try the legacy lookup. */
-export async function readClaudeKeychainCredentials(
-  run: ClaudeKeychainCommandRunner = runSecurityCommand,
-  account: string = claudeKeychainAccount(),
-  service: string = CLAUDE_KEYCHAIN_SERVICE,
-): Promise<unknown | null> {
-  const lookups = [
-    ["find-generic-password", "-a", account, "-w", "-s", service],
-    ["find-generic-password", "-w", "-s", service],
-  ];
-
-  for (const args of lookups) {
-    const raw = await run(args);
-    if (!raw) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
+  for (const entry of limits) {
+    const result = ClaudeLimitSchema.safeParse(entry);
+    if (!result.success) {
+      console.warn({ err: result.error }, "Skipping unparseable Claude usage limit entry");
       continue;
     }
-    const creds = ClaudeCredentialsSchema.safeParse(parsed);
-    if (creds.success && creds.data.claudeAiOauth?.accessToken) return parsed;
-  }
-  return null;
-}
+    const { kind, percent, utilization, resets_at } = result.data;
+    const pct = percent ?? utilization;
 
-interface ClaudeCredentialLookup extends StoreLookup {
-  readKeychainCredentials?: (service: string, account: string) => Promise<unknown | null>;
-  claudeHome?: string;
-}
-
-function claudeCredentialPath(lookup: ClaudeCredentialLookup): string {
-  const home = lookup.home ?? homedir();
-  const env = lookup.env ?? process.env;
-  const claudeHome = lookup.claudeHome ?? env.CLAUDE_CONFIG_DIR ?? join(home, ".claude");
-  return join(claudeHome, ".credentials.json");
-}
-
-async function keychainCredentialRecord(
-  lookup: ClaudeCredentialLookup,
-  route = claudeKeychainRoute(lookup),
-): Promise<ClaudeCredentialRecord | null> {
-  if ((lookup.platform ?? process.platform) !== "darwin") return null;
-  const parsed = ClaudeCredentialsSchema.safeParse(
-    await (lookup.readKeychainCredentials
-      ? lookup.readKeychainCredentials(route.service, route.account)
-      : readClaudeKeychainCredentials(undefined, route.account, route.service)),
-  );
-  return parsed.success ? toCredentialRecord(parsed.data) : null;
-}
-
-export async function discover(
-  scope: UsageScope,
-  lookup: ClaudeCredentialLookup = {},
-  fetchApi: typeof fetch = fetch,
-): Promise<UsageAccount[]> {
-  if (scope.kind === "session")
-    lookup = {
-      ...lookup,
-      env: scope.env,
-      home: scope.env.HOME || scope.env.USERPROFILE || homedir(),
-    };
-  const candidates =
-    scope.kind === "global"
-      ? await globalRoutes(scope, lookup)
-      : await sessionRoutes(scope, lookup);
-  const accounts: UsageAccount[] = [];
-  for (const input of candidates) {
-    const credentials = await resolveClaudeCredentials(input, lookup);
-    if (!credentials) continue;
-    const harness = { pi: "Pi", omp: "OMP", claude: "Claude", keychain: "Claude" }[
-      input.route.store
-    ];
-    const provider = input.route.store === "keychain" ? "claude" : input.route.store;
-    const fallback = { key: hashAccountKey(JSON.stringify(input.route)), harness, provider, input };
-    if (credentials.expires !== undefined && credentials.expires <= (lookup.now ?? Date.now)()) {
-      accounts.push(fallback);
+    if (kind === SESSION_KIND && pct != null) {
+      session = { usedPct: clampPct(pct), resetsAt: normalizeResetAt(resets_at) };
       continue;
     }
-    const login = loginKey(input);
-    const identified = (profile: ClaudeAccountIdentity): UsageAccount => ({
-      key: profile.key,
-      ...(profile.label ? { label: profile.label } : {}),
-      harness,
-      provider,
-      input: { ...input, accountKey: profile.key },
-    });
-    try {
-      const profile = await readProfile(
-        credentials.oauth.accessToken,
-        login,
-        fetchApi,
-        lookup.now ?? Date.now,
-      );
-      if ("status" in profile) {
-        accounts.push(fallback);
+    if (kind === WEEKLY_ALL_KIND && pct != null) {
+      weekly = { usedPct: clampPct(pct), resetsAt: normalizeResetAt(resets_at) };
+      continue;
+    }
+    if (kind === SCOPED_WEEKLY_KIND) {
+      const limit = scopedLimitFromEntry(result.data);
+      if (!limit) {
+        console.warn("Skipping scoped Claude usage limit with no resolvable scope name");
         continue;
       }
-      knownIdentities.set(login, profile);
-      accounts.push(identified(profile));
-    } catch {
-      // Keep the login visible, as the account it last belonged to so its report keeps its
-      // identity while the profile API is rate limited or down; fetching usage reports the failure.
-      const known = knownIdentities.get(login);
-      accounts.push(known ? identified(known) : fallback);
+      scoped.push(limit);
     }
   }
-  return accounts;
+  return { session, weekly, scoped };
 }
 
-function claudeKeychainRoute(lookup: ClaudeCredentialLookup) {
-  const env = lookup.env ?? process.env;
-  const secureStorageDir = env.CLAUDE_SECURESTORAGE_CONFIG_DIR;
-  // CLAUDE_SECURESTORAGE_CONFIG_DIR short-circuits CLAUDE_CONFIG_DIR for macOS Keychain naming:
-  // non-empty hashes that directory; explicitly empty forces the plain service name.
-  const configDir = secureStorageDir !== undefined ? secureStorageDir : env.CLAUDE_CONFIG_DIR;
-  // macOS still uses Keychain with CLAUDE_CONFIG_DIR, with an entry keyed to that directory:
-  // https://code.claude.com/docs/en/authentication#credential-management
-  // Verified in @anthropic-ai/claude-code 2.1.59, package/cli.js: _c() appends the first
-  // 8 SHA-256 hex characters of HA() (the NFC-normalized config directory).
-  const suffix = configDir ? `-${hashAccountKey(configDir.normalize("NFC")).slice(0, 8)}` : "";
-  return {
-    store: "keychain" as const,
-    service: `${CLAUDE_KEYCHAIN_SERVICE}${suffix}`,
-    account: claudeKeychainAccount(env.USER),
-  };
-}
-
-async function claudeRoute(lookup: ClaudeCredentialLookup): Promise<UsageInput> {
-  const route = claudeKeychainRoute(lookup);
-  return (await keychainCredentialRecord(lookup, route))
-    ? { route }
-    : { route: { store: "claude", path: claudeCredentialPath(lookup) } };
-}
-
-async function globalRoutes(
-  scope: Extract<UsageScope, { kind: "global" }>,
-  lookup: ClaudeCredentialLookup,
-): Promise<UsageInput[]> {
-  const claudeEnv = scope.launch
-    ? { ...lookup.env, ...scope.launch.env }
-    : (lookup.env ?? process.env);
-  const claudeLookup: ClaudeCredentialLookup = scope.launch
-    ? {
-        ...lookup,
-        env: claudeEnv,
-        home: claudeEnv.HOME || claudeEnv.USERPROFILE || lookup.home,
-      }
-    : lookup;
-  const routes: UsageInput[] = [];
-  if (!shouldSuppressLocalClaudeAuth(claudeEnv, scope.launch)) {
-    routes.push(await claudeRoute(claudeLookup));
-  }
-  routes.push(
-    { route: { store: "pi", path: piAuthPath(lookup) } },
-    ...discoverOmp(lookup).map((route) => ({ route })),
-  );
-  return routes;
-}
-
-async function sessionRoutes(
-  scope: Extract<UsageScope, { kind: "session" }>,
-  lookup: ClaudeCredentialLookup,
-): Promise<UsageInput[]> {
-  if (scope.provider === "claude") {
-    if (shouldSuppressLocalClaudeAuth(scope.env, scope.launch)) return [];
-    return [await claudeRoute(lookup)];
-  }
-  if (!scope.model?.startsWith("anthropic/")) return [];
-  if (scope.provider === "pi") return [{ route: { store: "pi", path: piAuthPath(lookup) } }];
-  if (scope.provider === "omp") return discoverOmp(lookup).map((route) => ({ route }));
-  return [];
-}
-
-function hasNonEmpty(value: string | undefined): boolean {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-function isWrapperLaunch(
-  launch: UsageScope["launch"] | undefined,
-  expectedBinary: string,
-): boolean {
-  if (!launch) return false;
-  if (launch.args.length > 0) return true;
-  const command = launch.command.trim();
-  if (!command) return false;
-  const base = command.replaceAll("\\", "/").split("/").pop()?.toLowerCase() ?? "";
-  const stem = base.replace(/\.(?:exe|cmd|bat|ps1)$/, "");
-  return stem !== expectedBinary;
-}
-
-/**
- * Suppresses reading default local `~/.claude` / Keychain credentials when the provider or session
- * authenticates through explicit env tokens, a non-Anthropic endpoint, or a wrapper command.
- * Custom `CLAUDE_CONFIG_DIR` profiles on the default CLI binary are unaffected.
- */
-function shouldSuppressLocalClaudeAuth(
-  env: NodeJS.ProcessEnv,
-  launch: UsageScope["launch"] | undefined,
-): boolean {
-  if (isWrapperLaunch(launch, "claude")) return true;
-  if (
-    hasNonEmpty(env.CLAUDE_CODE_OAUTH_TOKEN) ||
-    hasNonEmpty(env.ANTHROPIC_API_KEY) ||
-    hasNonEmpty(env.ANTHROPIC_AUTH_TOKEN)
-  ) {
-    return true;
-  }
-  const baseUrl = env.ANTHROPIC_BASE_URL?.trim();
-  const foreign =
-    Boolean(baseUrl) && baseUrl!.replace(/\/+$/, "").toLowerCase() !== "https://api.anthropic.com";
-  return (
-    enabled(env.CLAUDE_CODE_USE_BEDROCK) ||
-    enabled(env.CLAUDE_CODE_USE_VERTEX) ||
-    enabled(env.CLAUDE_CODE_USE_FOUNDRY) ||
-    foreign
-  );
-}
-
-function enabled(value: string | undefined): boolean {
-  return value === "1" || value?.toLowerCase() === "true" || value?.toLowerCase() === "yes";
-}
-
-/** Re-read the selected login; the harness owns token refresh. */
-export async function resolveClaudeCredentials(
-  input: UsageInput,
-  lookup: ClaudeCredentialLookup = {},
-): Promise<ClaudeCredentialRecord | null> {
-  const route = input.route;
-  if (route.store === "claude") return readCredentialFile(route.path);
-  if (route.store === "keychain")
-    return keychainCredentialRecord(lookup, {
-      store: "keychain",
-      service: route.service ?? CLAUDE_KEYCHAIN_SERVICE,
-      account: route.account ?? claudeKeychainAccount(),
+function parseModelScopedArray(entries: ClaudeUsageResponse["model_scoped"]): ScopedLimit[] {
+  if (!entries) return [];
+  const parsed: ScopedLimit[] = [];
+  for (const raw of entries) {
+    const result = ClaudeModelScopedSchema.safeParse(raw);
+    if (!result.success) continue;
+    const pct = result.data.utilization ?? result.data.percent;
+    parsed.push({
+      dimension: "model",
+      id: result.data.id?.trim() || null,
+      name: result.data.display_name.trim(),
+      usedPct: pct == null ? null : clampPct(pct),
+      resetsAt: normalizeResetAt(result.data.resets_at),
     });
-  const oauth = await readHarness(route, lookup);
-  return oauth ? { oauth: { accessToken: oauth.access }, expires: oauth.expires } : null;
-}
-
-async function readCredentialFile(path: string): Promise<ClaudeCredentialRecord | null> {
-  if (!existsSync(path)) return null;
-  try {
-    return toCredentialRecord(
-      ClaudeCredentialsSchema.parse(JSON.parse(await fs.readFile(path, "utf8"))),
-    );
-  } catch {
-    return null;
   }
-}
-
-function toCredentialRecord(credentials: ClaudeCredentials): ClaudeCredentialRecord | null {
-  const oauth = credentials.claudeAiOauth;
-  return oauth?.accessToken
-    ? { oauth: { ...oauth, accessToken: oauth.accessToken }, expires: oauth.expiresAt }
-    : null;
+  return parsed;
 }
 
 function extraUsageSummaryWindow(
   extraUsage: ClaudeUsageResponse["extra_usage"],
 ): UsageWindow | null {
-  if (!extraUsage || extraUsage.is_enabled === false) return null;
-  const usedPct = usedPctOf(extraUsage.used_credits, extraUsage.monthly_limit);
-  if (usedPct === null) return null;
+  if (!extraUsage || extraUsage.currency?.toUpperCase() !== "USD") return null;
+  const pct =
+    extraUsage.used_credits != null &&
+    extraUsage.monthly_limit != null &&
+    extraUsage.monthly_limit > 0
+      ? (extraUsage.used_credits / extraUsage.monthly_limit) * 100
+      : extraUsage.utilization;
+  if (pct == null || !Number.isFinite(pct)) return null;
+  const usedPct = clampPct(pct);
   return windowFromUsedPct({
     id: "extra_usage_monthly",
     label: "Monthly spend",
     shortLabel: "mo",
     summary: true,
     utilizationPct: usedPct,
-    resetsAt: null,
     tone: toneFromUsedPct(usedPct),
   });
 }
 
-function extraUsageBalances(extraUsage: ClaudeUsageResponse["extra_usage"]) {
+function extraUsageBalances(extraUsage: ClaudeUsageResponse["extra_usage"]): UsageBalance[] {
   if (extraUsage?.currency?.toUpperCase() !== "USD") return [];
   const used = extraUsage.used_credits == null ? undefined : extraUsage.used_credits / 100;
   const limit = extraUsage.monthly_limit == null ? undefined : extraUsage.monthly_limit / 100;
@@ -640,7 +317,7 @@ function extraUsageBalances(extraUsage: ClaudeUsageResponse["extra_usage"]) {
       used,
       remaining: used != null && limit != null ? Math.max(0, limit - used) : undefined,
       limit,
-      unit: "usd" as const,
+      unit: "usd",
       tone: toneFromUsedPct(
         used != null && limit != null && limit > 0 ? (used / limit) * 100 : null,
       ),
@@ -648,257 +325,337 @@ function extraUsageBalances(extraUsage: ClaudeUsageResponse["extra_usage"]) {
   ];
 }
 
-/**
- * Scoped limits carried by `limits[]`.
- *
- * Entries are validated one at a time so a single malformed or newly-shaped entry
- * cannot fail the whole response and take the windows that already parsed with it.
- */
-function scopedLimitsFromResponse(limits: ClaudeUsageResponse["limits"]): ScopedLimit[] {
-  if (!limits) return [];
+function buildUsageWindows(resp: ClaudeUsageResponse): UsageWindow[] {
+  const fromLimits = parseLimitsArray(resp.limits);
+  const fromModelScoped = parseModelScopedArray(resp.model_scoped);
 
-  const parsed: ScopedLimit[] = [];
-  for (const entry of limits) {
-    const result = ClaudeLimitSchema.safeParse(entry);
-    if (!result.success) {
-      console.warn({ err: result.error }, "Skipping unparseable Claude usage limit entry");
-      continue;
-    }
-    if (result.data.kind !== SCOPED_WEEKLY_KIND) continue;
+  const session =
+    fromLimits.session ??
+    (resp.five_hour
+      ? {
+          usedPct: clampPct(resp.five_hour.utilization),
+          resetsAt: normalizeResetAt(resp.five_hour.resets_at),
+        }
+      : null);
 
-    const limit = scopedLimitFromEntry(result.data);
-    if (!limit) {
-      console.warn("Skipping scoped Claude usage limit with no resolvable scope name");
-      continue;
-    }
-    parsed.push(limit);
+  const weekly =
+    fromLimits.weekly ??
+    (resp.seven_day
+      ? {
+          usedPct: clampPct(resp.seven_day.utilization),
+          resetsAt: normalizeResetAt(resp.seven_day.resets_at),
+        }
+      : null);
+
+  const windows: UsageWindow[] = [];
+  if (session) {
+    windows.push(
+      windowFromUsedPct({
+        id: "five_hour",
+        label: "Session",
+        shortLabel: "5h",
+        summary: true,
+        utilizationPct: session.usedPct,
+        durationSeconds: 5 * 3600,
+        resetsAt: session.resetsAt,
+        tone: toneFromUsedPct(session.usedPct),
+      }),
+    );
   }
-  return parsed;
-}
+  if (weekly) {
+    windows.push(
+      windowFromUsedPct({
+        id: "weekly",
+        label: "Weekly",
+        shortLabel: "wk",
+        summary: true,
+        utilizationPct: weekly.usedPct,
+        durationSeconds: 7 * 86400,
+        resetsAt: weekly.resetsAt,
+        tone: toneFromUsedPct(weekly.usedPct),
+      }),
+    );
+  }
 
-function usageWindows(resp: ClaudeUsageResponse): UsageWindow[] {
-  const scoped = reconcileScopedLimits(
-    legacyScopedLimits(resp),
-    scopedLimitsFromResponse(resp.limits),
-  );
-  const windows = [...unscopedWindows(resp), ...scopedWindows(scoped)];
+  const scoped = reconcileScopedLimits(legacyScopedLimits(resp), [
+    ...fromModelScoped,
+    ...fromLimits.scoped,
+  ]);
+  const taken = new Set<string>();
+  for (const limit of scoped) {
+    const id = uniqueWindowId(scopedWindowId(limit), taken);
+    taken.add(id);
+    windows.push(
+      windowFromUsedPct({
+        id,
+        label: `Weekly \u00b7 ${limit.name}`,
+        shortLabel: `wk ${limit.name}`,
+        utilizationPct: limit.usedPct,
+        durationSeconds: 7 * 86400,
+        resetsAt: limit.resetsAt,
+        tone: toneFromUsedPct(limit.usedPct),
+      }),
+    );
+  }
+
   if (windows.length > 0) return windows;
   const summaryWindow = extraUsageSummaryWindow(resp.extra_usage);
   return summaryWindow ? [summaryWindow] : [];
 }
 
-function extraUsageDetails(extraUsage: ClaudeUsageResponse["extra_usage"]): UsageDetail[] {
-  if (extraUsage?.is_enabled === undefined) return [];
+function enabled(value: string | undefined): boolean {
+  return value === "1" || value?.toLowerCase() === "true" || value?.toLowerCase() === "yes";
+}
+
+function usesExternalProviderEnv(env: NodeJS.ProcessEnv): boolean {
+  const baseUrl = env.ANTHROPIC_BASE_URL?.trim();
+  const foreignBaseUrl =
+    Boolean(baseUrl) && baseUrl!.replace(/\/+$/, "") !== "https://api.anthropic.com";
+  return (
+    foreignBaseUrl ||
+    enabled(env.CLAUDE_CODE_USE_BEDROCK) ||
+    enabled(env.CLAUDE_CODE_USE_VERTEX) ||
+    enabled(env.CLAUDE_CODE_USE_FOUNDRY) ||
+    Boolean(env.ANTHROPIC_API_KEY?.trim()) ||
+    Boolean(env.ANTHROPIC_AUTH_TOKEN?.trim()) ||
+    Boolean(env.CLAUDE_CODE_OAUTH_TOKEN?.trim())
+  );
+}
+
+function deriveAccountKey(status: ClaudeCliLoginStatus, route: Route): string {
+  const email = status.email?.trim().toLowerCase() ?? "";
+  const orgId = status.orgId?.trim() ?? "";
+  if (email || orgId) {
+    return hashAccountKey(`claude-cli:${email}\0${orgId}`);
+  }
+  return hashAccountKey(JSON.stringify(route));
+}
+
+function effectiveEnv(scope: UsageScope | undefined, lookup: ClaudeCliLookup): NodeJS.ProcessEnv {
+  if (scope?.kind === "session") {
+    return { ...process.env, ...lookup.env, ...scope.env };
+  }
+  return lookup.env ?? process.env;
+}
+
+function effectiveHome(env: NodeJS.ProcessEnv, lookup: ClaudeCliLookup): string {
+  return lookup.home ?? env.HOME ?? env.USERPROFILE ?? homedir();
+}
+
+function effectiveConfigDir(env: NodeJS.ProcessEnv, home: string, platform: NodeJS.Platform) {
+  const raw = env.CLAUDE_CONFIG_DIR?.trim();
+  if (!raw) return undefined;
+  return normalizeConfigDirKey(raw, home, platform) ? raw : undefined;
+}
+
+function resolveEffectiveBinary(options: {
+  explicitBinary: string | undefined;
+  env: NodeJS.ProcessEnv;
+  home: string;
+  platform: NodeJS.Platform;
+  hasCustomRunner: boolean;
+}): string | null {
+  if (options.hasCustomRunner && options.explicitBinary) {
+    return options.explicitBinary;
+  }
+  return (
+    resolveClaudeBinary({
+      explicit: options.explicitBinary,
+      env: options.env,
+      home: options.home,
+      platform: options.platform,
+    }) ?? (options.hasCustomRunner ? "claude" : null)
+  );
+}
+
+/**
+ * Discovers the logged-in Claude subscription account using only the local
+ * official `claude auth status --json` CLI (zero token extraction and zero
+ * direct Anthropic HTTP calls).
+ */
+export async function discover(
+  scope: UsageScope,
+  lookup: ClaudeCliLookup = {},
+): Promise<UsageAccount[]> {
+  if (scope.kind === "session" && scope.provider !== "claude") return [];
+
+  const env = effectiveEnv(scope, lookup);
+  if (usesExternalProviderEnv(env)) return [];
+
+  const platform = lookup.platform ?? process.platform;
+  const home = effectiveHome(env, lookup);
+  const explicitBinary = lookup.binary ?? scope.launch?.command;
+  const binary = resolveEffectiveBinary({
+    explicitBinary,
+    env,
+    home,
+    platform,
+    hasCustomRunner: Boolean(lookup.readStatus),
+  });
+  if (!binary) return [];
+
+  const configDir = effectiveConfigDir(env, home, platform);
+  const status = await (lookup.readStatus ?? readClaudeCliLoginStatus)({
+    binary,
+    env,
+    configDir,
+    platform,
+  }).catch(() => null);
+  if (!status?.loggedIn || status.notSubscription) return [];
+
+  const route: Route = {
+    store: "claude-cli",
+    ...(configDir ? { configDir } : {}),
+    ...(explicitBinary ? { binary } : {}),
+  };
+  const key = deriveAccountKey(status, route);
   return [
     {
-      id: "extra_usage",
-      label: "Extra usage",
-      value: extraUsage.is_enabled ? "Enabled" : "Disabled",
+      key,
+      ...(status.email ? { label: status.email } : {}),
+      harness: "Claude",
+      provider: "claude",
+      input: { route, accountKey: key },
     },
   ];
 }
 
-export async function fetchUsage(
-  input: UsageInput,
-  fetchApi: typeof fetch = fetch,
-  credentialLookup: ClaudeCredentialLookup = {},
-): Promise<UsageReport> {
-  async function callClaudeApi(
-    token: string,
-    login: string,
-    now: number,
-  ): Promise<ClaudeUsageResponse | number> {
-    const res = await callOAuthApi({ path: "usage", token, login, fetchApi, now });
-    if (res.status === 401 || res.status === 403) return res.status;
-    if (!res.ok) throw new Error(`Claude usage API returned ${res.status}`);
-    clearRateLimit(login);
-    return ClaudeUsageResponseSchema.parse(await res.json());
-  }
-
-  const credentials = await resolveClaudeCredentials(input, credentialLookup);
-  if (!credentials) throw new Error("Claude login store no longer exists");
-  const refreshedBy =
-    input.route.store === "claude" || input.route.store === "keychain"
-      ? "claude"
-      : input.route.store;
-  if (
-    credentials.expires !== undefined &&
-    credentials.expires <= (credentialLookup.now ?? Date.now)()
-  )
-    return unavailable({
-      kind: "expired",
-      expiresAt: new Date(credentials.expires).toISOString(),
-      refreshedBy,
-    });
-  const { oauth } = credentials;
-  const now = credentialLookup.now ?? Date.now;
-  const login = loginKey(input);
-  let verification: LoginVerification;
-  let resp: ClaudeUsageResponse | number;
-  try {
-    verification = await verifyLoginAccount({
-      token: oauth.accessToken,
-      login,
-      accountKey: input.accountKey,
-      fetchApi,
-      now,
-    });
-    if (!verification.ok)
-      return unavailable({ kind: "rejected", status: verification.status, refreshedBy });
-    resp = await callClaudeApi(oauth.accessToken, login, now());
-  } catch (error) {
-    if (!(error instanceof RateLimitedError)) throw error;
-    return {
-      status: "error",
-      error: "Rate limited by Claude.",
-      retryAt: new Date(error.until).toISOString(),
-    };
-  }
-
-  if (typeof resp === "number") return unavailable({ kind: "rejected", status: resp, refreshedBy });
-  const planLabel = resolvePlanLabel(verification.profile, oauth);
-
-  const windows = usageWindows(resp);
-  const balances = extraUsageBalances(resp.extra_usage);
-
-  if (windows.length === 0 && balances.length === 0) {
-    // The response parsed but described nothing. That silence is how the previous
-    // shape change went unnoticed, so make it greppable. `warn` and not `debug`
-    // because file logging defaults to `info`.
-    console.warn("Claude usage response parsed but produced no windows");
-  }
-
+function backoffReport(until: number, kind: "rate_limit" | "error"): UsageReport {
   return {
-    status: "available",
-    planLabel,
-    windows,
-    balances,
-    details: extraUsageDetails(resp.extra_usage),
+    status: "error",
+    error:
+      kind === "rate_limit" ? "Rate limited by Claude." : "Claude usage temporarily unavailable.",
+    retryAt: new Date(until).toISOString(),
   };
 }
 
-/** A login's identity across token refreshes: its credential locator. */
-function loginKey(input: UsageInput): string {
-  return hashAccountKey(JSON.stringify(input.route, Object.keys(input.route).sort()));
+function checkStatusUnavailable(
+  status: ClaudeCliLoginStatus | null,
+  nowMs: number,
+): UsageReport | null {
+  if (!status?.loggedIn) {
+    return unavailable({ kind: "rejected", status: 401, refreshedBy: "claude" });
+  }
+  if (!status.loginExpiresAt) return null;
+  const expiresMs = Date.parse(status.loginExpiresAt);
+  return Number.isFinite(expiresMs) && expiresMs <= nowMs
+    ? unavailable({
+        kind: "expired",
+        expiresAt: status.loginExpiresAt,
+        refreshedBy: "claude",
+      })
+    : null;
 }
 
-interface OAuthApiCall {
-  path: "usage" | "profile";
-  token: string;
-  login: string;
-  fetchApi: typeof fetch;
-  now: number;
+function buildAvailableReport(
+  status: ClaudeCliLoginStatus,
+  planUsage: ClaudeCliPlanUsage,
+): UsageReport {
+  const resp = ClaudeUsageResponseSchema.parse(planUsage.rateLimits);
+  const windows = buildUsageWindows(resp);
+  const balances = extraUsageBalances(resp.extra_usage);
+  if (windows.length === 0 && balances.length === 0) {
+    console.warn("Claude CLI usage response parsed but produced no windows");
+  }
+  const details: UsageDetail[] = [];
+  if (resp.extra_usage?.is_enabled !== undefined) {
+    details.push({
+      id: "extra_usage",
+      label: "Extra usage",
+      value: resp.extra_usage.is_enabled ? "Enabled" : "Disabled",
+    });
+  }
+  const plan = buildClaudePlan(
+    status.planDisplayName,
+    planUsage.subscriptionType ?? status.subscriptionType,
+    status.planTier,
+  );
+  return {
+    status: "available",
+    planLabel: plan ?? undefined,
+    windows,
+    balances,
+    details,
+  };
 }
 
-/** Calls a Claude OAuth endpoint, unless the login waits after a 429; a 429 starts a wait. */
-async function callOAuthApi({
-  path,
-  token,
-  login,
-  fetchApi,
-  now,
-}: OAuthApiCall): Promise<Response> {
-  assertNotRateLimited(login, now);
-  const response = await fetchApi(`https://api.anthropic.com/api/oauth/${path}`, {
-    signal: AbortSignal.timeout(15_000),
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-      "anthropic-beta": CLAUDE_OAUTH_BETA,
-    },
+/**
+ * Reads Claude plan usage via the local official `claude` CLI's `get_usage`
+ * control protocol, modeled after Cindy (`makecindy/cindy`). Never extracts
+ * OAuth credentials or sends direct requests to Anthropic's OAuth endpoints.
+ */
+export async function fetchUsage(
+  input: UsageInput,
+  lookup: ClaudeCliLookup = {},
+): Promise<UsageReport> {
+  const env = lookup.env ?? process.env;
+  const platform = lookup.platform ?? process.platform;
+  const home = effectiveHome(env, lookup);
+  const now = lookup.now ?? Date.now;
+  const backoff = lookup.backoff ?? defaultBackoffStore;
+
+  const binary = resolveEffectiveBinary({
+    explicitBinary: lookup.binary ?? input.route.binary,
+    env,
+    home,
+    platform,
+    hasCustomRunner: Boolean(lookup.readPlanUsage),
   });
-  if (response.status === 429)
-    throw recordRateLimit(login, response.headers.get("retry-after"), now);
-  return response;
-}
+  if (!binary) throw new Error("Claude CLI not found");
 
-// The OAuth usage endpoint meters the active organization selected by the token.
-interface ClaudeAccountIdentity {
-  key: string;
-  label?: string;
-  plan?: string;
-}
-type ClaudeIdentity = ClaudeAccountIdentity | { status: number };
-type LoginVerification =
-  | { ok: true; profile?: ClaudeAccountIdentity }
-  | { ok: false; status: number };
-const PROFILE_TTL_MS = 300_000;
-const PROFILE_CACHE_LIMIT = 128;
-const profileCache = new Map<string, { at: number; result: Promise<ClaudeIdentity> }>();
-// The account each login last resolved to, by login. Discovery answers with it when the profile
-// API cannot be asked, so a refreshed token does not turn the account into a new report.
-const knownIdentities = new Map<string, ClaudeAccountIdentity>();
+  const configDir = input.route.configDir;
+  const status = await (lookup.readStatus ?? readClaudeCliLoginStatus)({
+    binary,
+    env,
+    configDir,
+    platform,
+  });
+  const nowMs = now();
+  const statusProblem = checkStatusUnavailable(status, nowMs);
+  if (statusProblem) return statusProblem;
 
-interface VerifyLoginAccount {
-  token: string;
-  login: string;
-  accountKey: string | undefined;
-  fetchApi: typeof fetch;
-  now: () => number;
-}
-
-async function verifyLoginAccount({
-  token,
-  login,
-  accountKey,
-  fetchApi,
-  now,
-}: VerifyLoginAccount): Promise<LoginVerification> {
-  pruneProfileCache(now());
-  const profile = accountKey
-    ? await readProfile(token, login, fetchApi, now)
-    : await profileCache.get(hashAccountKey(token))?.result;
-  if (!profile) return { ok: true };
-  if ("status" in profile) return { ok: false, status: profile.status };
-  if (accountKey && profile.key !== accountKey)
+  const currentKey = deriveAccountKey(status!, input.route);
+  if (input.accountKey && currentKey !== input.accountKey) {
     throw new Error(
       "This Claude login now belongs to a different account. Refresh the usage list.",
     );
-  return { ok: true, profile };
-}
-
-function pruneProfileCache(now: number): void {
-  for (const [key, entry] of profileCache) {
-    if (now - entry.at >= PROFILE_TTL_MS) profileCache.delete(key);
   }
-}
 
-async function readProfile(
-  token: string,
-  login: string,
-  fetchApi: typeof fetch,
-  now: () => number,
-): Promise<ClaudeIdentity> {
-  const tokenHash = hashAccountKey(token);
-  pruneProfileCache(now());
-  const pending = profileCache.get(tokenHash);
-  if (pending) return pending.result;
-  while (profileCache.size >= PROFILE_CACHE_LIMIT) {
-    const oldest = profileCache.keys().next().value;
-    if (oldest === undefined) break;
-    profileCache.delete(oldest);
-  }
-  const request = (async () => {
-    const response = await callOAuthApi({ path: "profile", token, login, fetchApi, now: now() });
-    if (response.status === 401 || response.status === 403) return { status: response.status };
-    if (!response.ok) throw new Error(`Claude profile API returned ${response.status}`);
-    const profile = ClaudeProfileResponseSchema.parse(await response.json());
-    const account = profile.account;
-    const plan = buildClaudePlan(
-      subscriptionTypeFromOrganization(profile.organization.organization_type),
-      profile.organization.rate_limit_tier,
-    );
-    return {
-      key: `${account.uuid}.${profile.organization.uuid}`,
-      ...(account.email ? { label: account.email } : {}),
-      ...(plan ? { plan } : {}),
-    };
-  })();
-  profileCache.set(tokenHash, { at: now(), result: request });
+  const slotKey = normalizeConfigDirKey(configDir, home, platform);
+  const active = backoff.activeBackoff(slotKey, nowMs);
+  if (active) return backoffReport(active.until, active.kind);
+
+  const recent = backoff.recentSuccess(slotKey, currentKey, nowMs);
+  if (recent) return recent;
+
+  let planUsage: ClaudeCliPlanUsage | null;
   try {
-    return await request;
+    planUsage = await (lookup.readPlanUsage ?? readClaudeCliPlanUsage)({
+      binary,
+      env,
+      configDir,
+      platform,
+      home,
+    });
   } catch (error) {
-    if (profileCache.get(tokenHash)?.result === request) profileCache.delete(tokenHash);
+    const message = error instanceof Error ? error.message : String(error);
+    const kind = isRateLimitMessage(message) ? "rate_limit" : "error";
+    const { until } = backoff.recordFailure(slotKey, now(), { kind });
+    if (kind === "rate_limit") return backoffReport(until, "rate_limit");
     throw error;
   }
+
+  const report = planUsage
+    ? buildAvailableReport(status!, planUsage)
+    : unavailable({
+        kind: "no_quota",
+        detail: "This Claude login does not report plan usage limits.",
+      });
+  backoff.recordSuccess(slotKey, currentKey, report, now());
+  return report;
+}
+
+export function resetClaudeUsageStateForTest(): void {
+  defaultBackoffStore.clear();
+  resetClaudeCliStateForTest();
 }

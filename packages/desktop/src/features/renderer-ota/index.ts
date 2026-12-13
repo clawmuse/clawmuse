@@ -2,6 +2,7 @@ import path from "node:path";
 import { app, BrowserWindow } from "electron";
 import log from "electron-log/main";
 import { brand } from "../../brand.generated.js";
+import { isLocalDesktopBuild } from "../../build-variant.js";
 import type { AppReleaseChannel, AppUpdateCheckIntent } from "../app-update-rollout.js";
 import {
   createRendererOtaService,
@@ -46,6 +47,10 @@ function reloadDesktopWindows(): void {
 
 function isRendererOtaSupported(): boolean {
   if (!brand.automaticUpdates) {
+    return false;
+  }
+  // The feed serves release renderers. A local build must not have its UI replaced by one.
+  if (isLocalDesktopBuild()) {
     return false;
   }
   if (app.isPackaged) {

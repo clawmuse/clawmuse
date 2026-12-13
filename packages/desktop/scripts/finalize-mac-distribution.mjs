@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { dump, load } from "js-yaml";
 import { isMainModule } from "../../../scripts/is-main-module.mjs";
+import { resolveDesktopBuildVariant } from "./build-variant.mjs";
 import { resolveMacSigning } from "./mac-signing.mjs";
 
 function authenticationArgs(env) {
@@ -128,6 +129,11 @@ export async function finalizeMacDistribution({
 }
 
 if (isMainModule(import.meta.url) && process.platform === "darwin") {
+  // A local build is not notarized and produces no update manifest to finalize.
+  if (resolveDesktopBuildVariant() === "local") {
+    console.log("Local desktop build: skipping DMG notarization and manifest finalization");
+    process.exit(0);
+  }
   const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   await finalizeMacDistribution({ directory: path.resolve(process.argv[2] || "release"), version });
 }

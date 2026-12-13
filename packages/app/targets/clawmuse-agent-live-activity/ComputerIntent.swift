@@ -53,6 +53,9 @@ struct AccountEntity: AppEntity {
 
   var displayRepresentation: DisplayRepresentation {
     let image = key.logo.map { DisplayRepresentation.Image(named: "logo-\($0)") }
+    if let sub = key.sub, !sub.isEmpty {
+      return DisplayRepresentation(title: "\(key.name)", subtitle: "\(sub)", image: image)
+    }
     return DisplayRepresentation(title: "\(key.name)", image: image)
   }
 }

@@ -20,23 +20,25 @@ function writeExecutable(filePath: string, contents: string): void {
   chmodSync(filePath, 0o755);
 }
 
-function createFakeMacBundle(options: { includeHelper: boolean }): {
+function createFakeMacBundle(options: { includeHelper: boolean; productName?: string }): {
   root: string;
   shimPath: string;
 } {
+  // A local build is packaged under "ClawMuse Dev"; its Helper bundles follow that name.
+  const productName = options.productName ?? "ClawMuse";
   const root = mkdtempSync(join(tmpdir(), "paseo-cli-shim-test-"));
-  const appPath = join(root, "ClawMuse.app");
+  const appPath = join(root, `${productName}.app`);
   const contentsPath = join(appPath, "Contents");
   const resourcesPath = join(contentsPath, "Resources");
   const shimPath = join(resourcesPath, "bin", "paseo");
-  const mainPath = join(contentsPath, "MacOS", "ClawMuse");
+  const mainPath = join(contentsPath, "MacOS", productName);
   const helperPath = join(
     contentsPath,
     "Frameworks",
-    "ClawMuse Helper.app",
+    `${productName} Helper.app`,
     "Contents",
     "MacOS",
-    "ClawMuse Helper",
+    `${productName} Helper`,
   );
 
   mkdirSync(dirname(shimPath), { recursive: true });

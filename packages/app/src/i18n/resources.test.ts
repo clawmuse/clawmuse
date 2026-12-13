@@ -685,11 +685,6 @@ describe("translation resources", () => {
       "All recent sessions are already imported.",
     );
     expect(en.importSession.empty.noProviderSessions).toBe("No {{provider}} sessions found.");
-    expect(en.sidebar.worktreeSetup.title).toBe("Set up worktree scripts");
-    expect(en.sidebar.worktreeSetup.description).toBe(
-      "Add setup commands so new worktrees can install dependencies and prepare themselves automatically.",
-    );
-    expect(en.sidebar.worktreeSetup.openProjectSettings).toBe("Open project settings");
   });
 
   it("includes remaining small utility chrome keys for the Batch 4O migration", () => {
@@ -846,6 +841,29 @@ describe("translation resources", () => {
     expect(en.common.empty.noResults).toBe("No results found");
     expect(en.common.empty.noOptionsMatchSearch).toBe("No options match your search.");
     expect(en.panels.file.failedToLoadPreview).toBe("Failed to load file preview");
+  });
+
+  it("localizes chat history and pull request context attachment copy in every language", () => {
+    for (const resource of [ar, es, fr, ja, ko, ptBR, ru, zhCN]) {
+      expect(resource.message.attachments.chatHistory).not.toBe(en.message.attachments.chatHistory);
+      expect(resource.message.attachments.previousConversation).not.toBe(
+        en.message.attachments.previousConversation,
+      );
+      expect(resource.message.attachments.checkLogs).not.toBe(en.message.attachments.checkLogs);
+      expect(resource.message.attachments.comment).not.toBe(en.message.attachments.comment);
+      expect(resource.composer.attachments.openChatHistory).not.toBe(
+        en.composer.attachments.openChatHistory,
+      );
+      expect(resource.composer.attachments.removeChatHistory).not.toBe(
+        en.composer.attachments.removeChatHistory,
+      );
+      expect(resource.composer.attachments.openContext).not.toBe(
+        en.composer.attachments.openContext,
+      );
+      expect(resource.composer.attachments.removeContext).not.toBe(
+        en.composer.attachments.removeContext,
+      );
+    }
   });
 
   it("includes remaining local wrapper keys for the Batch 4W migration", () => {

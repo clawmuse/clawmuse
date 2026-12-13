@@ -1,7 +1,7 @@
 import { brand } from "@/brand.generated";
 import { getDesktopHost } from "@/desktop/host";
+import { ACCOUNT_SESSION_KEY } from "./account-storage";
 
-const key = "clawmuse.account.session";
 const desktop = getDesktopHost();
 
 // Electron keeps its session behind the main-process bridge and safeStorage; an Electron build
@@ -34,9 +34,9 @@ async function browserRequest(
   path: string,
   body?: unknown,
 ): Promise<{ status: number; data: unknown }> {
-  const token = localStorage.getItem(key);
+  const token = localStorage.getItem(ACCOUNT_SESSION_KEY);
   if (path === "/get-session" && !token) return { status: 200, data: null };
-  if (path === "/sign-out") localStorage.removeItem(key);
+  if (path === "/sign-out") localStorage.removeItem(ACCOUNT_SESSION_KEY);
   const response = await fetch(`${brand.hubOrigin}/api/auth${path}`, {
     credentials: "omit",
     method: body === undefined ? "GET" : "POST",
@@ -49,8 +49,8 @@ async function browserRequest(
     redirect: "error",
   });
   const next = response.headers.get("set-auth-token");
-  if (response.ok && next) localStorage.setItem(key, next);
+  if (response.ok && next) localStorage.setItem(ACCOUNT_SESSION_KEY, next);
   if (response.status === 401 || ((path === "/sign-out" || path === "/delete-user") && response.ok))
-    localStorage.removeItem(key);
+    localStorage.removeItem(ACCOUNT_SESSION_KEY);
   return { status: response.status, data: await readResponseJson(response) };
 }

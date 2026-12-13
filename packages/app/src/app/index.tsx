@@ -1,12 +1,18 @@
 import React from "react";
 import { Redirect, usePathname } from "expo-router";
 import { StartupSplashScreen } from "@/screens/startup-splash-screen";
-import { useEarliestOnlineHostServerId, useHostRuntimeBootstrapState } from "@/app/_layout";
+import { useClawMuseAccount } from "@/clawmuse/account-provider";
+import { isPublicWebApp } from "@/constants/public-web-app";
+import { useHostRuntimeBootstrapState } from "@/app/_layout";
 import {
   resolveStartupRoute,
   resolveWorkspaceSelectionStatus,
 } from "@/navigation/host-runtime-bootstrap";
-import { useHostRegistryStatus, useHosts } from "@/runtime/host-runtime";
+import {
+  useEarliestOnlineHostServerId,
+  useHostRegistryStatus,
+  useHosts,
+} from "@/runtime/host-runtime";
 import { useHasHydratedWorkspaces, useWorkspaceExists } from "@/stores/session-store-hooks";
 import {
   useIsLastWorkspaceSelectionHydrated,
@@ -18,6 +24,7 @@ const isDesktop = shouldUseDesktopDaemon();
 
 export default function Index() {
   const pathname = usePathname();
+  const { state: accountState } = useClawMuseAccount();
   const bootstrapState = useHostRuntimeBootstrapState();
   const anyOnlineHostServerId = useEarliestOnlineHostServerId();
   const hosts = useHosts();
@@ -49,12 +56,14 @@ export default function Index() {
   });
 
   const splash = <StartupSplashScreen bootstrapState={isDesktop ? bootstrapState : undefined} />;
+  if (isPublicWebApp() && !accountState.initialized && !accountState.account) return splash;
+  const publicSignIn = isPublicWebApp() && !accountState.account && !anyOnlineHostServerId;
   if (startupRoute.kind === "redirect") {
     // The loading screen stays up until the target route paints; a redirect alone renders nothing.
     return (
       <>
         {splash}
-        <Redirect href={startupRoute.href} />
+        <Redirect href={publicSignIn ? "/welcome" : startupRoute.href} />
       </>
     );
   }

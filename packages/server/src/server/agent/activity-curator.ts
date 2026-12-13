@@ -387,7 +387,6 @@ export function buildAgentForkContextAttachment(input: {
       type: "text",
       mimeType: "text/plain",
       contextKind: "chat_history",
-      title: "Chat history",
       text: buildForkContextText({
         body,
         agentTitle: input.agentTitle,

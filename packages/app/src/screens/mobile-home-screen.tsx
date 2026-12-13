@@ -18,20 +18,26 @@ import {
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useOpenNewWorkspace } from "@/hooks/use-open-new-workspace";
 import { useImportSession } from "@/hooks/use-import-session";
+import { ClawMuseAccountButton } from "@/clawmuse/account-button";
 import { AiAgentArchiveButton } from "@/components/ai-agent-archive";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 
-export function MobileHomeScreen({ supportContent }: { supportContent: ReactNode }) {
+interface MobileHomeProps {
+  supportContent: ReactNode;
+  showSignIn: boolean;
+}
+
+export function MobileHomeScreen(props: MobileHomeProps) {
   const focused = useIsFocused();
   if (!focused) return <View style={styles.container} />;
   return (
     <SidebarModelProvider>
-      <MobileHomeContent supportContent={supportContent} />
+      <MobileHomeContent {...props} />
     </SidebarModelProvider>
   );
 }
 
-function MobileHomeContent({ supportContent }: { supportContent: ReactNode }) {
+function MobileHomeContent({ supportContent, showSignIn }: MobileHomeProps) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const model = useSidebarModel();
@@ -70,6 +76,11 @@ function MobileHomeContent({ supportContent }: { supportContent: ReactNode }) {
   return (
     <View style={styles.container} testID="mobile-home">
       <MenuHeader title={t("shell.commandCenter.workspaces")} rightContent={searchAction} />
+      {showSignIn && (
+        <View style={styles.signIn}>
+          <ClawMuseAccountButton prominent />
+        </View>
+      )}
       <View style={styles.list}>
         {model.isInitialLoad ? (
           <>
@@ -114,6 +125,7 @@ const styles = StyleSheet.create((theme) => ({
   headerActions: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   container: { flex: 1, backgroundColor: theme.colors.surface0 },
   list: { flex: 1, minHeight: 0 },
+  signIn: { padding: theme.spacing[4] },
   listFooter: (bottomInset: number) => ({
     paddingBottom: FLOATING_ACTION_BUTTON_CLEARANCE + bottomInset,
   }),

@@ -747,6 +747,12 @@ it("deduplicates Claude messages across files, skips synthetic/non-assistant ent
           type: "session_meta",
           payload: { id: "sess-fork", timestamp: t1, forked_from_id: "sess-parent" },
         }),
+        // Codex thread_spawn includes the parent's header after the child's own header.
+        JSON.stringify({
+          timestamp: t0,
+          type: "session_meta",
+          payload: { id: "sess-parent", timestamp: t0 },
+        }),
         JSON.stringify({
           timestamp: t1,
           type: "turn_context",

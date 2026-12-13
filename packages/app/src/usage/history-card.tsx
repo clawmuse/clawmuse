@@ -1,3 +1,5 @@
+import { useRelativeTimeTick } from "./use-relative-time-tick";
+import { HistoryRangeControl } from "./history-range-control";
 import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
 import { useCallback, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,7 +27,7 @@ import {
   type HistoryHarnessBreakdownRow,
   type HistoryHostBreakdownRow,
   type HistoryModelBreakdownRow,
-  type HistoryRangeDays,
+  type HistoryRange,
   type HostDailyHistoryEntry,
   type TokenComposition,
   type UsageHistoryHarness,
@@ -230,6 +232,7 @@ function StackedHistoryChartBar({
   const handleToggle = useCallback(() => onToggle(day.date), [onToggle, day.date]);
   const totalHeight =
     day.tokens > 0 ? Math.max(4, Math.round((day.tokens / peakTokens) * CHART_MAX_BAR_HEIGHT)) : 2;
+  if (!day.reported) return <View style={styles.barSlot} />;
   const label = `${day.date} · ${formatHistoryTokens(day.tokens)} ${tokenUnit}`;
 
   return (
@@ -748,57 +751,15 @@ function UsageHistoryBreakdownSection({
   );
 }
 
-function UsageHistorySummaryAndChart({
+function UsageHistoryBars({
   model,
-  isZh,
   baseTokenUnit,
   onToggleDay,
 }: {
   model: UsageHistoryViewModel;
-  isZh: boolean;
   baseTokenUnit: string;
   onToggleDay: (date: string) => void;
 }) {
-  const isSingleDay = model.windowDaysCount <= 1;
-  const todaySecondary = model.todayHasReportedCost
-    ? model.todayCostLabel
-    : (formatCompactCompositionLine(model.todayComposition, isZh) ?? model.todayCostLabel);
-  if (isSingleDay) {
-    let singleDaySecondary = model.todayCostLabel;
-    if (model.todayTokens <= 0 && model.activeFilterLabel === null) {
-      singleDaySecondary = isZh
-        ? "今日暂无消耗，可切换 7天 / 30天 查看历史"
-        : "No usage today yet — switch to 7d or 30d for history";
-    } else if (!model.todayHasReportedCost && !model.rangeComposition.available) {
-      singleDaySecondary = todaySecondary;
-    }
-
-    return (
-      <>
-        <View style={styles.summaryColumn}>
-          <Text style={styles.summaryCaption}>{model.todayCaption}</Text>
-          <View style={styles.figureRow}>
-            <Text style={styles.figureValue} testID="usage-history-today-tokens">
-              {formatHistoryTokens(model.todayTokens)}
-            </Text>
-            <Text style={styles.figureUnit}>
-              {formatHistoryTokenUnit(model.todayTokens, baseTokenUnit, isZh)}
-            </Text>
-          </View>
-          <Text style={styles.costText} testID="usage-history-today-cost">
-            {singleDaySecondary}
-          </Text>
-        </View>
-
-        <TokenCompositionStrip composition={model.rangeComposition} isZh={isZh} />
-      </>
-    );
-  }
-
-  const activeDaysText = isZh
-    ? `活跃 ${model.activeDaysCount}/${model.windowDaysCount} 天`
-    : `${model.activeDaysCount}/${model.windowDaysCount} active days`;
-  const rangeSecondary = model.rangeHasReportedCost ? model.rangeCostLabel : activeDaysText;
   const averageLineOffset =
     model.dailyAverageTokens > 0
       ? Math.max(
@@ -812,12 +773,101 @@ function UsageHistorySummaryAndChart({
 
   return (
     <>
+      <View style={styles.chartFrame}>
+        {averageLineOffset !== null ? (
+          <View
+            pointerEvents="none"
+            style={[styles.averageLine, inlineUnistylesStyle({ bottom: averageLineOffset })]}
+          />
+        ) : null}
+        <View style={styles.chartContainer} testID="usage-history-bars">
+          {model.chartDays.map((day, idx) => (
+            <StackedHistoryChartBar
+              key={day.date}
+              day={day}
+              peakTokens={model.peakTokens}
+              isSelected={idx === model.selectedDayIndex}
+              tokenUnit={baseTokenUnit}
+              onToggle={onToggleDay}
+            />
+          ))}
+        </View>
+      </View>
+
+      <View style={[styles.axisRow, model.windowDaysCount === 1 && styles.singleDayAxis]}>
+        <Text style={styles.axisText}>{model.firstDate}</Text>
+        {model.windowDaysCount > 1 && (
+          <Text style={styles.axisText}>
+            {model.lastDateIsActualToday ? model.strings.today : model.lastDate}
+          </Text>
+        )}
+      </View>
+    </>
+  );
+}
+
+function UsageHistorySummaryAndChart({
+  model,
+  isZh,
+  baseTokenUnit,
+  onToggleDay,
+}: {
+  model: UsageHistoryViewModel;
+  isZh: boolean;
+  baseTokenUnit: string;
+  onToggleDay: (date: string) => void;
+}) {
+  const isSingleDay = model.windowDaysCount <= 1;
+  const dayTokens = model.chartDays.at(-1)?.reported ? formatHistoryTokens(model.todayTokens) : "—";
+  const todaySecondary = model.todayHasReportedCost
+    ? model.todayCostLabel
+    : (formatCompactCompositionLine(model.todayComposition, isZh) ?? model.todayCostLabel);
+  if (isSingleDay) {
+    let singleDaySecondary = model.todayCostLabel;
+    if (!model.chartDays[0]?.reported) {
+      singleDaySecondary = isZh ? "当天暂无用量记录" : "No usage reported for this day";
+    } else if (model.todayTokens <= 0 && model.activeFilterLabel === null) {
+      singleDaySecondary = isZh ? "当天暂无消耗" : "No usage on this day";
+    } else if (!model.todayHasReportedCost && !model.rangeComposition.available) {
+      singleDaySecondary = todaySecondary;
+    }
+
+    return (
+      <>
+        <View style={styles.summaryColumn}>
+          <Text style={styles.summaryCaption}>{model.todayCaption}</Text>
+          <View style={styles.figureRow}>
+            <Text style={styles.figureValue} testID="usage-history-today-tokens">
+              {dayTokens}
+            </Text>
+            <Text style={styles.figureUnit}>
+              {formatHistoryTokenUnit(model.todayTokens, baseTokenUnit, isZh)}
+            </Text>
+          </View>
+          <Text style={styles.costText} testID="usage-history-today-cost">
+            {singleDaySecondary}
+          </Text>
+        </View>
+
+        <UsageHistoryBars model={model} baseTokenUnit={baseTokenUnit} onToggleDay={onToggleDay} />
+        <TokenCompositionStrip composition={model.rangeComposition} isZh={isZh} />
+      </>
+    );
+  }
+
+  const activeDaysText = isZh
+    ? `活跃 ${model.activeDaysCount}/${model.windowDaysCount} 天`
+    : `${model.activeDaysCount}/${model.windowDaysCount} active days`;
+  const rangeSecondary = model.rangeHasReportedCost ? model.rangeCostLabel : activeDaysText;
+
+  return (
+    <>
       <View style={styles.summaryGrid}>
         <View style={styles.summaryColumn}>
           <Text style={styles.summaryCaption}>{model.todayCaption}</Text>
           <View style={styles.figureRow}>
             <Text style={styles.figureValue} testID="usage-history-today-tokens">
-              {formatHistoryTokens(model.todayTokens)}
+              {dayTokens}
             </Text>
             <Text style={styles.figureUnit}>
               {formatHistoryTokenUnit(model.todayTokens, baseTokenUnit, isZh)}
@@ -852,39 +902,12 @@ function UsageHistorySummaryAndChart({
         </Text>
         {model.peakDay ? (
           <Text style={styles.metaText} testID="usage-history-peak">
-            {`${isZh ? "峰值" : "Peak"} ${formatHistoryTokens(model.peakDay.tokens)}`}
+            {`${isZh ? "峰值" : "Peak"} ${formatHistoryTokens(model.peakDay.tokens)} · ${model.peakDay.date}`}
           </Text>
         ) : null}
       </View>
 
-      <View style={styles.chartFrame}>
-        {averageLineOffset !== null ? (
-          <View
-            pointerEvents="none"
-            style={[styles.averageLine, inlineUnistylesStyle({ bottom: averageLineOffset })]}
-          />
-        ) : null}
-        <View style={styles.chartContainer} testID="usage-history-bars">
-          {model.chartDays.map((day, idx) => (
-            <StackedHistoryChartBar
-              key={day.date}
-              day={day}
-              peakTokens={model.peakTokens}
-              isSelected={idx === model.selectedDayIndex}
-              tokenUnit={baseTokenUnit}
-              onToggle={onToggleDay}
-            />
-          ))}
-        </View>
-      </View>
-
-      <View style={styles.axisRow}>
-        <Text style={styles.axisText}>{model.firstDate}</Text>
-        <Text style={styles.axisText}>
-          {model.lastDateIsActualToday ? model.strings.today : model.lastDate}
-        </Text>
-      </View>
-
+      <UsageHistoryBars model={model} baseTokenUnit={baseTokenUnit} onToggleDay={onToggleDay} />
       {model.chartLegend.length > 0 ? (
         <View style={styles.chartLegend} testID="usage-history-chart-legend">
           {model.chartLegend.map((item) => (
@@ -913,7 +936,7 @@ export function UsageHistoryCard({
   testID?: string;
 }) {
   const { t, i18n } = useTranslation();
-  const [rangeDays, setRangeDays] = useState<HistoryRangeDays>(1);
+  const [rangeDays, setRangeDays] = useState<HistoryRange>(30);
   const [selectedHostIds, setSelectedHostIds] = useState<string[]>([]);
   const [selectedHarness, setSelectedHarness] = useState<UsageHistoryHarness | "all">("all");
   const [selectedModelKey, setSelectedModelKey] = useState<string | null>(null);
@@ -935,9 +958,12 @@ export function UsageHistoryCard({
   const effectiveTab: HistoryBreakdownTab =
     activeTab === "hosts" && resolvedHosts.length <= 1 ? "models" : activeTab;
 
+  const now = useRelativeTimeTick({ enabled: true });
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
   const model = useMemo(
     () =>
       buildUsageHistoryViewModel({
+        nowMs: midnight,
         hosts: resolvedHosts,
         scope,
         rangeDays,
@@ -950,6 +976,7 @@ export function UsageHistoryCard({
       }),
     [
       effectiveTab,
+      midnight,
       locale,
       rangeDays,
       resolvedHosts,
@@ -965,12 +992,9 @@ export function UsageHistoryCard({
     setSelectedDay((current) => (current === date ? null : date));
   }, []);
   const closeSelectedDay = useCallback(() => setSelectedDay(null), []);
-  const handleRangeChange = useCallback((value: string) => {
-    const parsed = Number(value);
-    if (parsed === 1 || parsed === 7 || parsed === 14 || parsed === 30) {
-      if (parsed === 1) setSelectedDay(null);
-      setRangeDays(parsed);
-    }
+  const handleRangeChange = useCallback((days: HistoryRange) => {
+    setSelectedDay(null);
+    setRangeDays(days);
   }, []);
   const handleSelectAllHosts = useCallback(() => setSelectedHostIds([]), []);
   const handleToggleHost = useCallback(
@@ -999,16 +1023,6 @@ export function UsageHistoryCard({
     setSelectedHarness("all");
     if (!showHostChips) setSelectedHostIds([]);
   }, [showHostChips]);
-
-  const rangeOptions = useMemo<SegmentedControlOption<string>[]>(
-    () => [
-      { value: "1", label: isZh ? "今天" : "Today", testID: "usage-history-range-1" },
-      { value: "7", label: isZh ? "7天" : "7d", testID: "usage-history-range-7" },
-      { value: "14", label: isZh ? "14天" : "14d", testID: "usage-history-range-14" },
-      { value: "30", label: isZh ? "30天" : "30d", testID: "usage-history-range-30" },
-    ],
-    [isZh],
-  );
 
   const tabOptions = useMemo<SegmentedControlOption<HistoryBreakdownTab>[]>(() => {
     const options: SegmentedControlOption<HistoryBreakdownTab>[] = [
@@ -1055,11 +1069,9 @@ export function UsageHistoryCard({
             {model.scopeCaption}
           </Text>
         </View>
-        <SegmentedControl
-          size="sm"
-          options={rangeOptions}
-          value={String(rangeDays)}
-          onValueChange={handleRangeChange}
+        <HistoryRangeControl
+          value={rangeDays}
+          onChange={handleRangeChange}
           testID="usage-history-range"
         />
       </View>
@@ -1102,7 +1114,7 @@ export function UsageHistoryCard({
         onToggleDay={toggleDay}
       />
 
-      {model.windowDaysCount > 1 && model.selectedDayDetail ? (
+      {model.selectedDayDetail ? (
         <DayDetailPanel
           detail={model.selectedDayDetail}
           isZh={isZh}
@@ -1308,6 +1320,8 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "flex-end",
   },
   barColumn: {
+    maxWidth: 36,
+    alignSelf: "center",
     width: "100%",
     borderTopLeftRadius: 3,
     borderTopRightRadius: 3,
@@ -1340,6 +1354,7 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     justifyContent: "space-between",
   },
+  singleDayAxis: { justifyContent: "center" },
   axisText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,

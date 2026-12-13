@@ -307,6 +307,8 @@ export const es: TranslationResources = {
       dropFilesHere: "Drop files here",
       openImage: "Abrir imagen adjunta",
       removeAttachment: "Quitar adjunto",
+      uploadingImage: "Subiendo imagen…",
+      uploadingImages: "Subiendo imágenes ({{current}}/{{total}})…",
       removeImage: "Quitar imagen adjunta",
       removeFile: "Remove file attachment",
       openGithub: "Abrir {{kind}} {{number}}",
@@ -314,6 +316,10 @@ export const es: TranslationResources = {
       element: "Elemento",
       openBrowserElement: "Abrir archivo adjunto de elemento del navegador",
       removeBrowserElement: "Eliminar el archivo adjunto del elemento del navegador",
+      openContext: "Abrir archivo adjunto de contexto",
+      removeContext: "Eliminar archivo adjunto de contexto",
+      openChatHistory: "Abrir archivo adjunto del historial de chat",
+      removeChatHistory: "Eliminar archivo adjunto del historial de chat",
       openReview: "Abrir archivo adjunto de reseña",
       removeReview: "Eliminar archivo adjunto de reseña",
     },
@@ -509,8 +515,12 @@ export const es: TranslationResources = {
       imagePreviewUnavailable: "Vista previa de la imagen no disponible.",
       imagePreviewLoadFailed: "No se puede cargar la vista previa de la imagen.",
       review: "Revisión",
+      comment: "Comentario",
+      checkLogs: "Registros de comprobación",
       commentsOne: "1 comentario",
       commentsMany: "{{count}} comentarios",
+      chatHistory: "Historial de chat",
+      previousConversation: "Conversación anterior",
       textAttachment: "Adjunto de texto",
       text: "Texto",
       file: "Archivo",
@@ -1590,12 +1600,6 @@ export const es: TranslationResources = {
       search: "Buscar",
       schedules: "Horarios",
       goals: "Objetivos",
-    },
-    worktreeSetup: {
-      title: "Configurar secuencias de comandos del árbol de trabajo",
-      description:
-        "Agregue comandos de configuración para que los nuevos árboles de trabajo puedan instalar dependencias y prepararse automáticamente.",
-      openProjectSettings: "Abrir la configuración del proyecto",
     },
     project: {
       actions: {
@@ -2877,6 +2881,8 @@ export const es: TranslationResources = {
     displayAs: "Porcentajes",
     displayUsed: "Usado",
     displayRemaining: "Restante",
+    hideEmail: "Ocultar correo",
+    showEmail: "Mostrar correo",
     showInSidebar: "Resumen en la barra lateral",
     showInSidebarHint: "Los períodos fijados aparecen al pie de la barra lateral",
     runToRefresh: "Ejecuta {{command}} para actualizar.",
@@ -2906,8 +2912,11 @@ export const es: TranslationResources = {
     clientUnavailable: "La conexión con el host no está lista",
     retry: "Intentar de nuevo",
     tooltipLoading: "Cargando uso del plan...",
+    antigravityAcpRequired:
+      "Activa ACP en la configuración de inicio de Antigravity en este equipo y luego actualiza los datos de uso.",
+    fetchTimedOut: "La consulta de uso tardó demasiado. Intenta actualizar dentro de un momento.",
     status: {
-      error: "Error",
+      readFailed: "No se pudo leer el uso",
       unavailable: "No disponible",
     },
     values: {

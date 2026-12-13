@@ -1,5 +1,13 @@
+import { isNative } from "@/constants/platform";
 import { useTranslation } from "react-i18next";
-import React, { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import React, {
+  createContext,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  type ReactNode,
+} from "react";
 import {
   useSidebarWorkspacesList,
   type SidebarProjectEntry,
@@ -26,6 +34,7 @@ import {
 } from "@/workspace-labels";
 
 interface SidebarModel extends SidebarWorkspacesListResult {
+  displayedHostFilters: readonly string[];
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
   /**
    * Every project the sidebar could show, before any filter narrows it.
@@ -59,7 +68,15 @@ export function SidebarModelProvider({
 }) {
   const { t } = useTranslation();
   const modelActive = active !== false || keyboardNavigationActive;
-  const list = useSidebarWorkspacesList({ enabled: modelActive });
+  // Let the chip acknowledge the tap first. React can abandon an intermediate
+  // list when the user selects another computer before it has painted.
+  const selectedHosts = useSidebarViewStore((state) => state.hostFilters);
+  const deferredHosts = useDeferredValue(selectedHosts);
+  const displayedHostFilters = isNative ? deferredHosts : selectedHosts;
+  const list = useSidebarWorkspacesList({
+    enabled: modelActive,
+    hostFilters: displayedHostFilters,
+  });
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const groupMode = useSidebarViewStore((state) => state.groupMode);
   const labelFilter = useSidebarViewStore((state) => state.labelFilter);
@@ -182,6 +199,7 @@ export function SidebarModelProvider({
   const value = useMemo(
     () => ({
       ...list,
+      displayedHostFilters,
       projects: filteredProjects,
       allProjects: list.projects,
       resolvedProjectFilters,
@@ -200,6 +218,7 @@ export function SidebarModelProvider({
       collapsedProjectKeys,
       groupMode,
       list,
+      displayedHostFilters,
       filteredProjects,
       projection,
       toggleProjectCollapsed,

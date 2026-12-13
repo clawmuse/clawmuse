@@ -26,6 +26,13 @@ const runtime = vi.hoisted(() => ({
   runProbeCycleNow: vi.fn(async () => undefined),
 }));
 
+const session = vi.hoisted(() => ({ signedIn: true }));
+vi.mock("@/clawmuse/account-provider", () => ({
+  useClawMuseAccount: () => ({
+    state: { initialized: true, account: session.signedIn ? { id: "alice" } : null },
+  }),
+}));
+
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
 const mockAccountPanelStyle = vi.hoisted(() => ({ height: 420 }));
 
@@ -46,6 +53,10 @@ vi.mock("@/runtime/host-runtime", () => ({
   }),
   isHostRuntimeConnected: (snapshot: { connectionStatus?: string } | null) =>
     snapshot?.connectionStatus === "online",
+  useEarliestOnlineHostServerId: () =>
+    runtime.hosts.find(
+      (host) => runtime.snapshots.get(host.serverId)?.connectionStatus === "online",
+    )?.serverId ?? null,
   useHosts: () => runtime.hosts,
 }));
 
@@ -55,6 +66,7 @@ let container: HTMLDivElement;
 beforeEach(async () => {
   vi.stubGlobal("React", React);
   await i18n.changeLanguage("zh-CN");
+  session.signedIn = true;
   runtime.hosts = [
     {
       serverId: "srv_office",
@@ -100,6 +112,14 @@ function element(id: string): HTMLElement {
   if (!result) throw new Error(`Missing control: ${id}`);
   return result;
 }
+
+it("shows the sign-in form without saved host failures for a guest", () => {
+  session.signedIn = false;
+  act(() => root.render(<WelcomeScreen />));
+  expect(element("clawmuse-account")).toBeDefined();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.textContent).not.toContain("Office Mac");
+});
 
 it("shows the saved host, address, refusal, and retry without leaving the account form", () => {
   act(() => root.render(<WelcomeScreen />));

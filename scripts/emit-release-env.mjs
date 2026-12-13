@@ -1,3 +1,4 @@
+import { DESKTOP_BUILD_VARIANT_ENV } from "../packages/desktop/scripts/build-variant.mjs";
 import { getReleaseInfoFromSourceTag } from "./release-version-utils.mjs";
 
 function usageAndExit(code = 1) {
@@ -43,6 +44,8 @@ const entries = [
   ["RELEASE_CHANNEL", info.releaseChannel],
   ["DESKTOP_VERSION", info.version],
   ["IS_SMOKE_TAG", info.isSmokeTag ? "true" : "false"],
+  // A desktop build that is not marked as a release is a local build with its own identity.
+  [DESKTOP_BUILD_VARIANT_ENV, "release"],
 ];
 
 for (const [key, value] of entries) {

@@ -186,7 +186,7 @@ describe("Codex MCP startup logging", () => {
       const processed = waitForNextTimelineItem(session);
       const secret = "test-mcp-bearer-secret";
       const responseBody = `Authorization: Bearer ${secret}; private response body`;
-      appServer.child.stdout.write(
+      const failedPayload =
         JSON.stringify({
           method: "mcpServer/startupStatus/updated",
           params: {
@@ -196,12 +196,45 @@ describe("Codex MCP startup logging", () => {
             error: `MCP client for \`paseo\` failed to start: MCP startup failed: handshaking with MCP server failed: Send message error Transport [test] error: unexpected server response: HTTP 502: ${responseBody}`,
             failureReason: null,
           },
-        }) + "\n",
-      );
+        }) + "\n";
+      appServer.child.stdout.write(failedPayload);
+      const notice = await processed;
+
+      expect(notice).toEqual({
+        type: "timeline",
+        provider: "codex",
+        item: {
+          type: "notification",
+          level: "error",
+          message: 'MCP server "paseo" failed to start: HTTP 502',
+        },
+      });
+      expect(JSON.stringify(notice)).not.toContain(secret);
+      expect(JSON.stringify(notice)).not.toContain("private response body");
+
+      // Repeated failure for the same server/reason is deduplicated in the timeline.
+      const nextItem = waitForNextTimelineItem(session);
+      appServer.child.stdout.write(failedPayload);
       appServer.warns({ threadId: "thread-1", message: "Notification queue drained" });
-      await processed;
+      await expect(nextItem).resolves.toEqual({
+        type: "timeline",
+        provider: "codex",
+        item: {
+          type: "notification",
+          level: "warning",
+          message: "Notification queue drained",
+        },
+      });
 
       expect(capture.entries.filter((entry) => (entry.level ?? 0) >= 40)).toEqual([
+        expect.objectContaining({
+          level: 40,
+          msg: "Codex MCP server startup failed",
+          serverName: "paseo",
+          status: "failed",
+          error: "HTTP 502",
+          sessionId: "thread-1",
+        }),
         expect.objectContaining({
           level: 40,
           msg: "Codex MCP server startup failed",

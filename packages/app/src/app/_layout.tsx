@@ -1,3 +1,4 @@
+import { useShowPublicSignIn } from "@/clawmuse/public-sign-in";
 import { ClawMuseAccountProvider } from "@/clawmuse/account-provider";
 import { ClawMuseStatusRoot } from "@/clawmuse-status/root";
 import { PromptPredictionsRoot } from "@/composer/prompt-prediction/root";
@@ -45,7 +46,6 @@ import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
 import { PluginCommandCenterActions } from "@/plugins/command-center/registration";
 import { AddProjectFlowHost } from "@/components/add-project-flow-host";
-import { WorktreeSetupCalloutSource } from "@/components/worktree-setup-callout-source";
 import { DownloadToast } from "@/components/download-toast";
 import { QuittingOverlay } from "@/components/quitting-overlay";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
@@ -135,6 +135,7 @@ import {
   getHostRuntimeStore,
   hasConfiguredLocalDaemonOverride,
   useHostRegistryLoaded,
+  useEarliestOnlineHostServerId,
   useHostRuntimeClient,
   useHostRuntimeIsConnected,
   useHosts,
@@ -231,26 +232,6 @@ function HostSessionManager() {
         <ManagedDaemonSession key={daemon.serverId} daemon={daemon} />
       ))}
     </>
-  );
-}
-
-export function useEarliestOnlineHostServerId(): string | null {
-  const store = getHostRuntimeStore();
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      const unsubscribeAll = store.subscribeAll(listener);
-      const unsubscribeHostList = store.subscribeHostList(listener);
-      return () => {
-        unsubscribeAll();
-        unsubscribeHostList();
-      };
-    },
-    [store],
-  );
-  return useSyncExternalStore(
-    subscribe,
-    () => store.getEarliestOnlineHostServerId(),
-    () => store.getEarliestOnlineHostServerId(),
   );
 }
 
@@ -588,7 +569,6 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <RosettaCalloutSource />
         <UpdateCalloutSource />
         <LegacyAgentSkillsMigration />
-        <WorktreeSetupCalloutSource />
         <CommandCenterRootActions />
         <CommandCenterWorkspaceActions />
         <PluginCommandCenterActions />
@@ -871,6 +851,7 @@ function OpenProjectListener() {
 }
 
 function AppWithSidebar({ children }: { children: ReactNode }) {
+  const publicSignIn = useShowPublicSignIn();
   useSettingsRouteEntry();
   const pathname = usePathname();
   const hosts = useHosts();
@@ -880,7 +861,7 @@ function AppWithSidebar({ children }: { children: ReactNode }) {
     routeServerId !== null && hosts.some((host) => host.serverId === routeServerId);
   const shouldShowAppChrome =
     storeReady &&
-    (pathname === "/open-project" ||
+    ((pathname === "/open-project" && !publicSignIn) ||
       pathname === "/new" ||
       pathname === "/sessions" ||
       pathname === "/schedules" ||

@@ -146,18 +146,34 @@ export function createSqliteReplicaRowStore(
 
   async function apply(changes: ReplicaRowChanges): Promise<void> {
     await getConnection().transaction(async (transaction) => {
-      for (const key of changes.deletes) {
-        await transaction.run("DELETE FROM rows WHERE server_id = ? AND kind = ? AND id = ?", [
-          key.serverId,
-          key.kind,
-          key.id,
-        ]);
-      }
-      for (const row of changes.upserts) {
+      // Each run crosses the native boundary. Keep parameter counts below SQLite's
+      // limit and avoid copying several large transcripts into one bridge call.
+      const batchSize = 64;
+      for (let i = 0; i < changes.deletes.length; i += batchSize) {
+        const batch = changes.deletes.slice(i, i + batchSize);
+        const where = batch.map(() => "(server_id = ? AND kind = ? AND id = ?)").join(" OR ");
         await transaction.run(
-          `INSERT INTO rows (server_id, kind, id, payload) VALUES (?, ?, ?, ?)
-           ON CONFLICT (server_id, kind, id) DO UPDATE SET payload = excluded.payload`,
-          [row.serverId, row.kind, row.id, row.payload],
+          "DELETE FROM rows WHERE " + where,
+          batch.flatMap((key) => [key.serverId, key.kind, key.id]),
+        );
+      }
+      for (let start = 0; start < changes.upserts.length; ) {
+        const bindings: string[] = [];
+        const values: string[] = [];
+        let chars = 0;
+        while (start < changes.upserts.length && values.length < batchSize) {
+          const row = changes.upserts[start];
+          if (values.length > 0 && chars + row.payload.length > 128 * 1024) break;
+          chars += row.payload.length;
+          values.push("(?, ?, ?, ?)");
+          bindings.push(row.serverId, row.kind, row.id, row.payload);
+          start++;
+        }
+        await transaction.run(
+          "INSERT INTO rows (server_id, kind, id, payload) VALUES " +
+            values.join(", ") +
+            " ON CONFLICT (server_id, kind, id) DO UPDATE SET payload = excluded.payload",
+          bindings,
         );
       }
     });

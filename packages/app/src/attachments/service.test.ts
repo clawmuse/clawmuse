@@ -203,17 +203,22 @@ describe("attachment service", () => {
       },
     };
 
+    const progressEvents: Array<{ current: number; completed: number; total: number }> = [];
     const uploadPromise = uploadImageAttachments({
       client,
       images: [
         createAttachment({ id: "img-1", fileName: "first.jpg", mimeType: "image/jpeg" }),
         createAttachment({ id: "img-2", fileName: "second.png", mimeType: "image/png" }),
       ],
+      onProgress: (progress) => {
+        progressEvents.push(progress);
+      },
     });
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     // Second photo must NOT start uploading until first photo's response has resolved.
     expect(events).toEqual(["start:first.jpg"]);
+    expect(progressEvents).toEqual([{ current: 1, completed: 0, total: 2 }]);
     firstGate.release();
 
     const uploaded = await uploadPromise;
@@ -222,6 +227,12 @@ describe("attachment service", () => {
       "end:first.jpg",
       "start:second.png",
       "end:second.png",
+    ]);
+    expect(progressEvents).toEqual([
+      { current: 1, completed: 0, total: 2 },
+      { current: 1, completed: 1, total: 2 },
+      { current: 2, completed: 1, total: 2 },
+      { current: 2, completed: 2, total: 2 },
     ]);
     expect(uploaded).toEqual([
       {

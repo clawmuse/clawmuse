@@ -1242,6 +1242,16 @@ export class ReplicaCache {
     }
   }
 
+  private async prepareRead(read: ReplicaRead): Promise<boolean> {
+    // Keep unrelated edits debounced. In-flight writes, removals and renames
+    // still have to settle before reading, even if their queues have drained.
+    if (this.hasPendingReadChanges(read)) {
+      return (await this.syncPending()) || !this.hasPendingReadChanges(read);
+    }
+    await this.writeQueue;
+    return true;
+  }
+
   private async readRows(
     serverId: string,
     kinds: readonly ReplicaRowKind[],
@@ -1251,14 +1261,10 @@ export class ReplicaCache {
     try {
       await this.prepareStore();
       while (this.activeServerIds.has(serverId)) {
-        // A read may only answer from rows the store already holds, so it waits for this host's
-        // accepted commits to land. A store that rejects them will keep rejecting them: fail closed
-        // rather than re-attempt the write on every pass. A write rejected for another host leaves
-        // this host's stored rows readable.
         const read: ReplicaRead = { serverId, kinds, ids, invalidated: false };
         this.activeReads.add(read);
         try {
-          if (!(await this.syncPending()) && this.hasPendingHostChanges(serverId)) return [];
+          if (!(await this.prepareRead(read))) return [];
           if (read.invalidated || this.hasPendingReadChanges(read)) continue;
           const rows = await this.rowStore.read(serverId, kinds, ids);
           if (
@@ -1546,10 +1552,22 @@ export class ReplicaCache {
     ) {
       return true;
     }
-    return (
-      [...this.pendingUpserts.values()].some((row) => matchesReplicaRead(read, row)) ||
-      [...this.pendingDeletes.values()].some((row) => matchesReplicaRead(read, row))
-    );
+    if (read.ids) {
+      for (const kind of read.kinds) {
+        for (const id of read.ids) {
+          const key = pendingRowKey({ serverId: read.serverId, kind, id });
+          if (this.pendingUpserts.has(key) || this.pendingDeletes.has(key)) return true;
+        }
+      }
+      return false;
+    }
+    for (const row of this.pendingUpserts.values()) {
+      if (matchesReplicaRead(read, row)) return true;
+    }
+    for (const row of this.pendingDeletes.values()) {
+      if (matchesReplicaRead(read, row)) return true;
+    }
+    return false;
   }
 
   private invalidateRowReads(row: ReplicaRowKey): void {
@@ -1567,17 +1585,6 @@ export class ReplicaCache {
         read.invalidated = true;
       }
     }
-  }
-
-  private hasPendingHostChanges(serverId: string): boolean {
-    if (this.pendingBaselines.has(serverId)) return true;
-    for (const row of this.pendingUpserts.values()) {
-      if (row.serverId === serverId) return true;
-    }
-    for (const row of this.pendingDeletes.values()) {
-      if (row.serverId === serverId) return true;
-    }
-    return false;
   }
 
   private drainPendingChanges(): PendingReplicaChanges {
@@ -1690,6 +1697,8 @@ export class ReplicaCache {
       const rows = this.storedRows.get(row.serverId) ?? new Map<string, ReplicaRowSize>();
       const previous = rows.get(rowKey(row));
       const size = rowSize(row);
+      // Preserve write recency for individual chats, even on an existing host.
+      if (row.kind === "timeline") rows.delete(rowKey(row));
       rows.set(rowKey(row), size);
       this.storedRows.set(row.serverId, rows);
       this.adjustHostBytes(row.serverId, size.bytes - (previous?.bytes ?? 0));
@@ -1712,6 +1721,31 @@ export class ReplicaCache {
   private touchHost(serverId: string): void {
     this.hostWriteOrder.delete(serverId);
     this.hostWriteOrder.set(serverId, true);
+  }
+
+  // A transcript is independently restorable. Directory rows, by contrast,
+  // share a checkpoint. Reclaim old chats before dropping an entire computer.
+  private trimStoredTimelines(
+    writeOrder: readonly string[],
+    projectedRows: Map<string, Map<string, ReplicaRowSize>>,
+    changes: ReplicaRowChanges,
+    overflow: number,
+  ): ReplicaRowKey[] {
+    const protectedKeys = new Set(changes.upserts.map(pendingRowKey));
+    const deletes: ReplicaRowKey[] = [];
+    for (const serverId of writeOrder) {
+      const rows = projectedRows.get(serverId) ?? this.storedRows.get(serverId);
+      if (!rows) continue;
+      for (const row of rows.values()) {
+        if (row.kind !== "timeline" || protectedKeys.has(pendingRowKey(row))) continue;
+        const key = { serverId, kind: row.kind, id: row.id };
+        deletes.push(key);
+        overflow -= row.bytes;
+        if (overflow <= 0) return deletes;
+      }
+    }
+    // The new data itself does not fit. Keep the existing whole-host fallback.
+    return [];
   }
 
   private async fitChangesToBudget(
@@ -1742,6 +1776,21 @@ export class ReplicaCache {
     writeOrder.push(...touchedServerIds);
     let projectedTotal = [...projectedBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
     const evicted = new Set<string>();
+    if (projectedTotal > this.maxBytes) {
+      const expired = this.trimStoredTimelines(
+        writeOrder,
+        projectedRows,
+        changes,
+        projectedTotal - this.maxBytes,
+      );
+      if (expired.length) {
+        for (const key of expired) this.invalidateRowReads(key);
+        return {
+          changes: { upserts: changes.upserts, deletes: [...changes.deletes, ...expired] },
+          evicted,
+        };
+      }
+    }
     while (projectedTotal > this.maxBytes) {
       const serverId = writeOrder.shift();
       if (serverId === undefined) break;

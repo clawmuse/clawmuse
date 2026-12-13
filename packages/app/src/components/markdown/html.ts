@@ -55,8 +55,11 @@ export function normalizeMarkdownHtml(source: string): string {
     } else if ("children" in node) node.children.forEach(protectCode);
   }
   protectCode(tree);
-  // Only `<br>` reads these, so a source without one skips the extra parse.
-  const tableRanges = /<br/i.test(source) ? collectTableRanges(source, codeRanges) : [];
+  // Block boundaries and breaks must stay inside their table cells.
+  const tableRanges =
+    /<\/?(?:br|p|div|h[1-6]|section|article|ul|ol|li|blockquote|pre|table|tr)\b/i.test(source)
+      ? collectTableRanges(source, codeRanges)
+      : [];
   const links: (string | undefined)[] = [];
   let previousTag: { name: string; end: number } | null = null;
   const convert = (raw: string, offset: number): string => {
@@ -192,7 +195,8 @@ function layoutBoundary(
   if (name === "summary") return closing ? "**\n\n" : "**";
   if (name === "details")
     return (closing ? offset + raw.length === source.length : offset === 0) ? "" : "\n\n";
-  if (BLOCK_TAGS.has(name)) return blockBoundary(source, raw, offset, closing, startsAfterBoundary);
+  if (BLOCK_TAGS.has(name))
+    return inTable ? " " : blockBoundary(source, raw, offset, closing, startsAfterBoundary);
   if ((name === "td" || name === "th") && closing)
     return /^<t[dh]\b/i.test(source.slice(offset + raw.length)) ? " " : "";
   return null;

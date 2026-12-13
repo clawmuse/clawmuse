@@ -5,6 +5,11 @@ import {
   resetWorkspaceAttachmentsStore,
   useWorkspaceAttachmentsStore,
 } from "@/attachments/workspace-attachments-store";
+import { i18n } from "@/i18n/i18next";
+import {
+  getWorkspaceAttachmentOpenAccessibilityLabel,
+  getWorkspaceAttachmentRemoveAccessibilityLabel,
+} from "./workspace";
 import { removeSentContextAttachments } from "./workspace-cleanup";
 
 function chatHistoryAttachment(): WorkspaceComposerAttachment {
@@ -68,5 +73,30 @@ describe("workspace composer attachment cleanup", () => {
     removeSentContextAttachments([chatHistory, pullRequestContext, browserElement]);
 
     expect(useWorkspaceAttachmentsStore.getState().attachmentsByScope[scopeKey]).toBeUndefined();
+  });
+
+  it("localizes chat history and context attachment accessibility labels", async () => {
+    await i18n.loadLanguages("zh-CN");
+    const enT = i18n.getFixedT("en");
+    const zhT = i18n.getFixedT("zh-CN");
+    const chatHistory = chatHistoryAttachment();
+    const pullRequestContext = pullRequestContextAttachment();
+
+    expect(getWorkspaceAttachmentOpenAccessibilityLabel(chatHistory, enT)).toBe(
+      "Open chat history attachment",
+    );
+    expect(getWorkspaceAttachmentRemoveAccessibilityLabel(chatHistory, enT)).toBe(
+      "Remove chat history attachment",
+    );
+    expect(getWorkspaceAttachmentOpenAccessibilityLabel(chatHistory, zhT)).toBe("打开历史对话附件");
+    expect(getWorkspaceAttachmentRemoveAccessibilityLabel(chatHistory, zhT)).toBe(
+      "移除历史对话附件",
+    );
+    expect(getWorkspaceAttachmentOpenAccessibilityLabel(pullRequestContext, zhT)).toBe(
+      "打开上下文附件",
+    );
+    expect(getWorkspaceAttachmentRemoveAccessibilityLabel(pullRequestContext, zhT)).toBe(
+      "移除上下文附件",
+    );
   });
 });

@@ -90,7 +90,7 @@ never deletes it. The global `pluginsEnabled` switch remains available.
 
 ## ClawMuse Auto Resume extension
 
-`plugins/usage-auto-resume/` is the directory fork of the installed Usage Auto Resume plugin. It is not in the built-in registry. Its [source-switch procedure](../plugins/usage-auto-resume/README.md#switching-an-existing-installation) preserves the `usage-auto-resume` id, reservations and provider settings when replacing an upstream installation. Its [README](../plugins/usage-auto-resume/README.md) owns installation and source attribution; [behavior](../plugins/usage-auto-resume/docs/behavior.md) owns the durable follow-up queue contract.
+ClawMuse publishes `clawmuse/usage-auto-resume` in its official plugin directory. On the selected host, open **Settings → Plugins → Browse** and install **Usage Auto Resume** to continue interrupted conversations after a subscription quota resets. Its [README](../plugins/usage-auto-resume/README.md) covers setup and existing installations. See [behavior](../plugins/usage-auto-resume/docs/behavior.md) for resume timing and queued follow-ups.
 
 ## Model capacity retries
 

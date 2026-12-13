@@ -14,7 +14,9 @@ const SNAP_POINTS = ["85%"];
  */
 export function ClawMuseAccountButton({
   renderTrigger,
+  prominent = false,
 }: {
+  prominent?: boolean;
   renderTrigger?: (input: { open: () => void; label: string }) => ReactNode;
 } = {}) {
   const { t } = useTranslation();
@@ -31,7 +33,7 @@ export function ClawMuseAccountButton({
         renderTrigger({ open, label })
       ) : (
         <Button
-          variant="outline"
+          variant={prominent && !state.account ? "default" : "outline"}
           leftIcon={UserRound}
           onPress={open}
           testID="clawmuse-open-account"

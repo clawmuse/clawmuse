@@ -101,6 +101,7 @@ async function createMcpClient(url: string, authToken?: string): Promise<McpClie
 }
 
 interface OfflineDaemon {
+  daemon: Awaited<ReturnType<typeof createPaseoDaemon>>;
   mcpUrl: string;
   stop: () => Promise<void>;
 }
@@ -140,7 +141,7 @@ async function startOfflineDaemon(logger = pino({ level: "silent" })): Promise<O
     await stop();
     throw error;
   }
-  return { mcpUrl: `http://127.0.0.1:${port}/mcp/agents`, stop };
+  return { daemon, mcpUrl: `http://127.0.0.1:${port}/mcp/agents`, stop };
 }
 
 interface OfflineMcpDaemon {
@@ -1247,6 +1248,80 @@ describe("agent MCP protocol negotiation", () => {
       expect(session.listWorkspacesResult).toMatchObject({ workspaces: [] });
     } finally {
       await daemon.stop();
+    }
+  }, 30_000);
+
+  test("surfaces deduplicated Agent MCP transport errors in the caller agent conversation", async () => {
+    const { logger, logs } = createCapturingLogger();
+    const offline = await startOfflineDaemon(logger);
+    const agentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-mcp-err-cwd-"));
+    let agentId: string | null = null;
+    try {
+      const created = await offline.daemon.agentManager.createAgent(
+        {
+          provider: "claude",
+          cwd: agentCwd,
+          title: "MCP transport error visibility",
+        },
+        undefined,
+        { workspaceId: undefined },
+      );
+      agentId = created.id;
+
+      const getErrorNotifications = async (targetAgentId: string) =>
+        (await offline.daemon.agentManager.getTimeline(targetAgentId)).filter(
+          (item) => item.type === "notification" && item.level === "error",
+        );
+
+      // 2026-07-28 succeeds cleanly with callerAgentId and adds no error notice.
+      const session = await runStandardMcpSession(`${offline.mcpUrl}?callerAgentId=${agentId}`, {
+        pin: "2026-07-28",
+      });
+      expect(session.negotiatedProtocolVersion).toBe("2026-07-28");
+      expect(logs.filter((log) => log.msg === "Agent MCP transport error")).toEqual([]);
+      expect(await getErrorNotifications(agentId)).toEqual([]);
+
+      // An unsupported protocol version logs the transport error and surfaces a
+      // single deduplicated error notification in the caller agent's conversation.
+      const sendUnsupportedRequest = () =>
+        fetch(`${offline.mcpUrl}?callerAgentId=${agentId}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": "2099-01-01",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/list",
+            params: {},
+          }),
+        });
+
+      const firstResponse = await sendUnsupportedRequest();
+      expect(firstResponse.status).toBe(400);
+      const secondResponse = await sendUnsupportedRequest();
+      expect(secondResponse.status).toBe(400);
+
+      await expect
+        .poll(() => getErrorNotifications(agentId!))
+        .toEqual([
+          {
+            type: "notification",
+            level: "error",
+            message: expect.stringContaining("MCP tool error:"),
+          },
+        ]);
+      expect(
+        logs.filter((log) => log.msg === "Agent MCP transport error").length,
+      ).toBeGreaterThanOrEqual(2);
+    } finally {
+      if (agentId) {
+        await offline.daemon.agentManager.closeAgent(agentId);
+      }
+      await offline.stop();
+      await rm(agentCwd, { recursive: true, force: true });
     }
   }, 30_000);
 });

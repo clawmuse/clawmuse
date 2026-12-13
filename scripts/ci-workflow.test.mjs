@@ -1113,7 +1113,11 @@ test("electron-builder loads Developer ID signed beta and stable configurations"
         'ClawMuse-1.5.5+1108-arm64.zip');
     }).catch(error => { console.error(error); process.exitCode = 1; });
   `;
-  execFileSync(process.execPath, ["-e", script], { cwd: repoRoot, stdio: "pipe" });
+  execFileSync(process.execPath, ["-e", script], {
+    cwd: repoRoot,
+    env: { ...process.env, CLAWMUSE_DESKTOP_VARIANT: "release" },
+    stdio: "pipe",
+  });
 });
 
 test("release preflight rejects the historical node:test/Vitest mismatch before builds", async () => {

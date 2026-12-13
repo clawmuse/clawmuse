@@ -32,6 +32,28 @@ function clientWith(iconResult: typeof icon | null) {
 }
 
 describe("ProjectIconCache", () => {
+  it("only subscribes to missing revisions when switching between hosts", async () => {
+    const cache = new ProjectIconCache(new MemoryStorage());
+    const otherHost = { ...target, serverId: "host-b", projectViewKey: "b" };
+    const empty = { ...target, projectId: "empty", projectViewKey: "empty" };
+    await cache.query(target, true, () => clientWith(icon), true).queryFn();
+    await cache.query(empty, true, () => clientWith(null), true).queryFn();
+    const { cached, requests } = cache.plan([
+      target,
+      { ...target, projectViewKey: "row" },
+      empty,
+      otherHost,
+      { ...otherHost, projectViewKey: "b-row" },
+    ]);
+    expect(cached.get(target.projectViewKey)).toEqual(icon);
+    expect(cached.get("row")).toEqual(icon);
+    expect(cached.get("empty")).toBeNull();
+    expect(requests).toEqual([{ target: otherHost, viewKeys: ["b", "b-row"] }]);
+    expect(cache.plan([{ ...target, iconRevision: "new" }]).requests).toHaveLength(1);
+    expect(cache.plan([{ ...target, iconRevision: undefined }]).requests).toHaveLength(1);
+    await cache.flush();
+  });
+
   it("uses the shared target revision in its query key", () => {
     const cache = new ProjectIconCache(new MemoryStorage());
 

@@ -227,6 +227,23 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
 @end
 
 #if !TARGET_OS_OSX
+@implementation ENRMHeaderCopyButton
+
+- (void)resetCopyFeedback
+{
+  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(resetCopyFeedback) object:nil];
+  self.selected = NO;
+}
+
+- (void)showCopyFeedback
+{
+  [self resetCopyFeedback];
+  self.selected = YES;
+  [self performSelector:@selector(resetCopyFeedback) withObject:nil afterDelay:1.5];
+}
+
+@end
+
 @interface ENRMCodeBlockContainerView () <UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate>
 @end
 #endif
@@ -245,8 +262,7 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   CGSize _languageLabelSize;
 #if !TARGET_OS_OSX
   UIFont *_headerFont;
-  UIButton *_copyButton;
-  NSUInteger _copyFeedbackGeneration;
+  ENRMHeaderCopyButton *_copyButton;
   UITapGestureRecognizer *_tapRecognizer;
 #else
   NSFont *_headerFont;
@@ -262,7 +278,7 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
 + (ENRMHeaderCopyButton *)headerCopyButtonForConfig:(StyleConfig *)config target:(id)target action:(SEL)action
 {
 #if !TARGET_OS_OSX
-  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+  ENRMHeaderCopyButton *button = [[ENRMHeaderCopyButton alloc] initWithFrame:CGRectZero];
   CGFloat size = [config codeBlockFont].pointSize * kENRMHeaderIconScale;
   UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
   UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
@@ -270,6 +286,11 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   }];
   [button setImage:[image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
   button.tintColor = [[config codeBlockColor] colorWithAlphaComponent:kENRMHeaderSecondaryAlpha];
+  UIImageSymbolConfiguration *symbolConfig =
+      [UIImageSymbolConfiguration configurationWithPointSize:[config codeBlockFont].pointSize];
+  UIImage *checkmark = [UIImage systemImageNamed:@"checkmark" withConfiguration:symbolConfig];
+  [button setImage:[checkmark imageWithTintColor:[config codeBlockColor] renderingMode:UIImageRenderingModeAlwaysOriginal]
+          forState:UIControlStateSelected];
   [button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
 #else
   CGFloat size = [config codeBlockFont].pointSize * kENRMHeaderIconScale;
@@ -345,10 +366,6 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
     _copyButton = [ENRMCodeBlockContainerView headerCopyButtonForConfig:config
                                                                  target:self
                                                                  action:@selector(copyCodeToPasteboard)];
-    UIImageSymbolConfiguration *symbolConfig =
-        [UIImageSymbolConfiguration configurationWithPointSize:[config codeBlockFont].pointSize];
-    [_copyButton setImage:[UIImage systemImageNamed:@"checkmark" withConfiguration:symbolConfig]
-                 forState:UIControlStateSelected];
     [self addSubview:_copyButton];
 
     _tapRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleCodeBlockTap:)];
@@ -476,7 +493,7 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   NSString *newCode = ENRMCodeBlockExtractCode(node);
 #if !TARGET_OS_OSX
   if (![_cachedCode isEqualToString:newCode]) {
-    [self resetCopyFeedback];
+    [_copyButton resetCopyFeedback];
   }
 #endif
   _cachedCode = newCode;
@@ -603,15 +620,6 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   return ENRMCodeBlockFencedMarkdown(_cachedCode, _cachedLanguage, _fenceChar);
 }
 
-#if !TARGET_OS_OSX
-- (void)resetCopyFeedback
-{
-  _copyFeedbackGeneration++;
-  _copyButton.selected = NO;
-  _copyButton.tintColor = [[_config codeBlockColor] colorWithAlphaComponent:kENRMHeaderSecondaryAlpha];
-}
-#endif
-
 - (void)copyCodeToPasteboard
 {
   if (_pending || _cachedCode.length == 0) {
@@ -619,17 +627,7 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   }
   copyStringToPasteboard(_cachedCode);
 #if !TARGET_OS_OSX
-  [self resetCopyFeedback];
-  _copyButton.selected = YES;
-  _copyButton.tintColor = [_config codeBlockColor];
-  NSUInteger generation = _copyFeedbackGeneration;
-  __weak ENRMCodeBlockContainerView *weakSelf = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    ENRMCodeBlockContainerView *strongSelf = weakSelf;
-    if (strongSelf && strongSelf->_copyFeedbackGeneration == generation) {
-      [strongSelf resetCopyFeedback];
-    }
-  });
+  [_copyButton showCopyFeedback];
 #endif
   if (self.onCopyPress) {
     self.onCopyPress(_cachedCode ?: @"", _cachedLanguage ?: @"");

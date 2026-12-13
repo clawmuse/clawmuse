@@ -875,7 +875,7 @@ export function forgetUnreadableHost(
   };
 }
 
-function readStoredServerId(entry: unknown): string | null {
+export function readStoredServerId(entry: unknown): string | null {
   if (typeof entry !== "object" || entry === null || !("serverId" in entry)) return null;
   return typeof entry.serverId === "string" ? entry.serverId.trim() : null;
 }

@@ -29,6 +29,7 @@ import { sortUsageReportsByReset, type UsageHost } from "./model";
 import { UsageMonitoringSettings } from "./monitoring";
 import { useHostsUsage } from "./queries";
 import type { UsageView } from "./types";
+import { UsageWidgetOverview } from "./widget-overview";
 import { UsageBody, UsageMessage } from "./usage-section";
 import { useRelativeTimeTick } from "./use-relative-time-tick";
 
@@ -45,7 +46,7 @@ interface UsageModalProps {
  */
 export function UsageModal(props: UsageModalProps) {
   const { t } = useTranslation();
-  const { serverId, connectedHosts, select } = useUsageHostSelection();
+  const { serverId, hosts, select } = useUsageHostSelection();
   if (!serverId) {
     return (
       <UsageModalFrame {...props}>
@@ -53,9 +54,7 @@ export function UsageModal(props: UsageModalProps) {
       </UsageModalFrame>
     );
   }
-  return (
-    <HostUsageModal {...props} serverId={serverId} hosts={connectedHosts} onSelectHost={select} />
-  );
+  return <HostUsageModal {...props} serverId={serverId} hosts={hosts} onSelectHost={select} />;
 }
 
 const SELECTED_ACCESSIBILITY_STATE = { selected: true } as const;
@@ -163,7 +162,7 @@ function HostUsageModal({
 }) {
   const [monitoring, setMonitoring] = useState(false);
   const [activeTab, setActiveTab] = useState<UsageSurfaceTab>("quota");
-  const [sortByReset, setSortByReset] = useState(false);
+  const [sortByReset, setSortByReset] = useState(true);
   const toggleSortByReset = useCallback(() => setSortByReset((enabled) => !enabled), []);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const openOptions = useCallback(() => setOptionsOpen(true), []);
@@ -187,6 +186,7 @@ function HostUsageModal({
       views.map(({ host, dailyUsage }) => ({
         serverId: host.serverId,
         label: host.label,
+        offline: !host.isConnected,
         color: hostColors.get(host.serverId),
         dailyUsage,
       })),
@@ -195,7 +195,8 @@ function HostUsageModal({
   const hasAnyReadyHost = views.some(({ view }) => view.kind === "ready");
   const hasHistoryData =
     hasAnyReadyHost || hostHistories.some((entry) => entry.dailyUsage !== undefined);
-  const showTabs = views.some(({ view }) => view.kind !== "off" && view.kind !== "unavailable");
+  const showTabs =
+    hasHistoryData || views.some(({ view }) => view.kind !== "off" && view.kind !== "unavailable");
   const tabOptions = useMemo<SegmentedControlOption<UsageSurfaceTab>[]>(
     () => [
       { value: "quota", label: t("providerUsage.tabs.quota"), testID: "usage-view-tab-quota" },
@@ -209,19 +210,25 @@ function HostUsageModal({
   const now = useRelativeTimeTick({
     enabled: props.visible && showSortedQuotas,
   });
-  const sortedReports = showSortedQuotas
-    ? sortUsageReportsByReset(
-        views.flatMap(({ host, view }) =>
-          view.kind === "ready"
-            ? display
-                .arrange(view.reports)
-                .filter(display.isCardOn)
-                .map((entry) => ({ host, entry }))
-            : [],
-        ),
-        now,
-      )
-    : [];
+  const { reports: sortedReports, hostId: contentHostId } = useMemo(() => {
+    const ordered = showSortedQuotas
+      ? sortUsageReportsByReset(
+          views.flatMap(({ host, view }) =>
+            view.kind === "ready"
+              ? display
+                  .arrange(view.reports)
+                  .filter(display.isCardOn)
+                  .map((entry) => ({ host, entry }))
+              : [],
+          ),
+          now,
+        )
+      : [];
+    // A sorted list with one contributing device still belongs to that host.
+    const hostId =
+      selectedHosts.length === 1 && ordered.length ? selectedHosts[0].serverId : serverId;
+    return { reports: ordered, hostId };
+  }, [display, now, selectedHosts, serverId, showSortedQuotas, views]);
   const hostsWithSortedReports = new Set(sortedReports.map(({ host }) => host.serverId));
   const hostSelection = useMemo(
     () => ({ hosts, serverId, onSelect: onSelectHost }),
@@ -330,14 +337,23 @@ function HostUsageModal({
       ) : (
         <>
           {showTabs ? (
-            <SegmentedControl
-              options={tabOptions}
-              value={activeTab}
-              onValueChange={setActiveTab}
-              fill
-              style={styles.viewTabs}
-              testID="usage-view-tabs"
-            />
+            <>
+              <UsageWidgetOverview
+                visible={props.visible}
+                allHosts={serverId === ALL_HOSTS_OPTION_ID}
+                views={views}
+                display={display}
+                sortByReset={sortByReset}
+              />
+              <SegmentedControl
+                options={tabOptions}
+                value={activeTab}
+                onValueChange={setActiveTab}
+                fill
+                style={styles.viewTabs}
+                testID="usage-view-tabs"
+              />
+            </>
           ) : null}
           <UsageModalHostSwitcher
             hosts={hosts}
@@ -351,7 +367,7 @@ function HostUsageModal({
       {/* Keyed by host so state the cards hold, such as a refresh in flight, never shows on another
           host's cards. The frame is not keyed: remounting it would dismiss a compact sheet, and
           Usage with it. */}
-      <View key={serverId} style={styles.content} testID={`usage-host-${serverId}`}>
+      <View key={serverId} style={styles.content} testID={`usage-host-${contentHostId}`}>
         {modalBody}
       </View>
     </UsageModalFrame>

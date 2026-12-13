@@ -2702,6 +2702,7 @@ class ClaudeAgentSession implements AgentSession {
   private toolUseIndexToId = new Map<number, string>();
   private toolUseInputBuffers = new Map<string, string>();
   private subagentHandbackIds = new Set<string>();
+  private readonly reportedFailedMcpServers = new Set<string>();
   private pendingPermissions = new Map<string, PendingPermission>();
   private activeForegroundTurnId: string | null = null;
   private autonomousTurn: AutonomousTurnState | null = null;
@@ -5499,26 +5500,40 @@ class ClaudeAgentSession implements AgentSession {
     }
   }
 
+  private appendInitEvents(
+    message: Extract<SDKMessage, { type: "system"; subtype: "init" }>,
+    events: AgentStreamEvent[],
+  ): void {
+    const sessionUpdate = this.handleSystemMessage(message);
+    if (sessionUpdate.notice) {
+      events.push({
+        type: "timeline",
+        provider: "claude",
+        item: sessionUpdate.notice,
+      });
+    }
+    for (const mcpNotice of this.collectFailedMcpServerNotices(message)) {
+      events.push({
+        type: "timeline",
+        provider: "claude",
+        item: mcpNotice,
+      });
+    }
+    if (sessionUpdate.threadStartedSessionId) {
+      events.push({
+        type: "thread_started",
+        provider: "claude",
+        sessionId: sessionUpdate.threadStartedSessionId,
+      });
+    }
+  }
+
   private appendSystemMessageEvents(
     message: Extract<SDKMessage, { type: "system" }>,
     events: AgentStreamEvent[],
   ): void {
     if (message.subtype === "init") {
-      const sessionUpdate = this.handleSystemMessage(message);
-      if (sessionUpdate.notice) {
-        events.push({
-          type: "timeline",
-          provider: "claude",
-          item: sessionUpdate.notice,
-        });
-      }
-      if (sessionUpdate.threadStartedSessionId) {
-        events.push({
-          type: "thread_started",
-          provider: "claude",
-          sessionId: sessionUpdate.threadStartedSessionId,
-        });
-      }
+      this.appendInitEvents(message, events);
       return;
     }
     if (message.subtype === "api_retry") {
@@ -5958,6 +5973,34 @@ class ClaudeAgentSession implements AgentSession {
       this.cachedRuntimeInfo = null;
     }
     return { threadStartedSessionId, notice };
+  }
+
+  private collectFailedMcpServerNotices(message: SDKSystemMessage): AgentTimelineItem[] {
+    if (message.subtype !== "init" || !Array.isArray(message.mcp_servers)) {
+      return [];
+    }
+    const notices: AgentTimelineItem[] = [];
+    for (const server of message.mcp_servers) {
+      if (
+        !server ||
+        typeof server.name !== "string" ||
+        server.status !== "failed" ||
+        this.reportedFailedMcpServers.has(server.name)
+      ) {
+        continue;
+      }
+      this.reportedFailedMcpServers.add(server.name);
+      this.logger.warn(
+        { sessionId: this.claudeSessionId, serverName: server.name, status: server.status },
+        "Claude MCP server failed to connect",
+      );
+      notices.push({
+        type: "notification",
+        level: "error",
+        message: `MCP server "${server.name}" failed to connect`,
+      });
+    }
+    return notices;
   }
 
   /** Records a mode Claude Code reports, returning whether it differs from the current one. */

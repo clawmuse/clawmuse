@@ -16,7 +16,8 @@ import type {
 import {
   DEFAULT_MODE,
   inferModelContextWindowMaxTokens,
-  resolveLegacyModel,
+  resolveModelSelection,
+  splitModelEffort,
   validateSelection,
   type AntigravityModeId,
 } from "./catalog.js";
@@ -93,6 +94,19 @@ const AUTONOMOUS_TOOL_STALL_TIMEOUT_MS = 15_000;
 const SESSION_LOAD_SKIP_QUIET_MS = 45;
 const SESSION_LOAD_REPLAY_QUIET_MS = 150;
 const SESSION_LOAD_MAX_DRAIN_MS = 5_000;
+
+function offersAcpValue(options: unknown, value: string): boolean {
+  return (
+    Array.isArray(options) &&
+    options.some((entry: unknown) => {
+      if (!entry || typeof entry !== "object") return false;
+      return (
+        ("value" in entry && entry.value === value) ||
+        ("options" in entry && offersAcpValue(entry.options, value))
+      );
+    })
+  );
+}
 
 type TurnTokenUsage = Partial<
   Pick<ProviderUsage, "inputTokens" | "outputTokens" | "cachedInputTokens" | "totalCostUsd">
@@ -264,8 +278,12 @@ export class Session {
   ) {
     this.id = options.id;
     const catalog = options.catalog();
-    const selection = resolveLegacyModel(options.config.model, catalog);
-    const thinkingOption = options.config.thinkingOption ?? selection.thinkingOption;
+    const selection = resolveModelSelection(
+      options.config.model,
+      options.config.thinkingOption,
+      catalog,
+    );
+    const { thinkingOption } = selection;
     validateSelection({ ...selection, mode: options.config.mode, thinkingOption }, catalog);
     this.thinkingOption = thinkingOption ?? null;
     this.thinkingDirty = thinkingOption !== undefined;
@@ -355,9 +373,12 @@ export class Session {
 
   async configure(changes: ProviderConfigChanges): Promise<void> {
     const catalog = this.options.catalog();
-    const selection = resolveLegacyModel(changes.model ?? undefined, catalog);
-    const thinkingOption =
-      changes.thinkingOption === undefined ? selection.thinkingOption : changes.thinkingOption;
+    const selection = resolveModelSelection(
+      changes.model ?? undefined,
+      changes.thinkingOption ?? undefined,
+      catalog,
+    );
+    const thinkingOption = changes.thinkingOption === null ? null : selection.thinkingOption;
     validateSelection(
       {
         model:
@@ -375,18 +396,20 @@ export class Session {
     if (changes.model !== undefined) {
       await this.applyModelChange(selection.model ?? null);
     }
-    if (thinkingOption !== undefined) {
-      this.thinkingOption =
-        thinkingOption ??
-        this.options.catalog().models.find((model) => model.id === this.effectiveModelId())
-          ?.defaultThinkingOptionId ??
-        null;
-      this.thinkingDirty = this.thinkingOption !== null;
-      if (this.driver?.isAlive && !this.turn && !this.autonomousTurn) {
-        await this.syncThinkingOption(this.driver);
-      }
-    }
+    if (thinkingOption !== undefined) await this.applyThinkingChange(thinkingOption);
     this.emitConfig();
+  }
+
+  private async applyThinkingChange(thinkingOption: string | null): Promise<void> {
+    this.thinkingOption =
+      thinkingOption ??
+      this.options.catalog().models.find((model) => model.id === this.effectiveModelId())
+        ?.defaultThinkingOptionId ??
+      null;
+    this.thinkingDirty = this.thinkingOption !== null;
+    if (this.driver?.isAlive && !this.turn && !this.autonomousTurn) {
+      await this.syncThinkingOption(this.driver);
+    }
   }
 
   private async applyModeChange(nextMode: AntigravityModeId): Promise<void> {
@@ -1114,8 +1137,9 @@ export class Session {
     this.acpConfigOptions = sessionResult.configOptions ?? [];
     const acpModel = this.acpConfigOptions.find((option) => option.category === "model");
     const reportedModel =
+      (typeof acpModel?.currentValue === "string" ? acpModel.currentValue : null) ??
       sessionResult.models?.currentModelId ??
-      (typeof acpModel?.currentValue === "string" ? acpModel.currentValue : null);
+      null;
     await this.reconcileInitialModel(driver, reportedModel);
     if (this.thinkingOption !== null) this.thinkingDirty = true;
     await this.syncThinkingOption(driver);
@@ -1147,21 +1171,36 @@ export class Session {
     const options = this.acpConfigOptions.filter((option) => option.category === "model");
     const option = options.find((candidate) => candidate.id === "model") ?? options[0];
     if (typeof option?.id === "string") {
+      // A failed ACP catalog probe can leave us with flat CLI IDs while the live session
+      // still has separate model and thought_level controls.
+      const parts = splitModelEffort(model);
+      const split =
+        parts &&
+        this.acpConfigOptions.some((entry) => entry.category === "thought_level") &&
+        !offersAcpValue(option.options, model) &&
+        offersAcpValue(option.options, parts.model)
+          ? parts
+          : null;
+      const nativeModel = split?.model ?? model;
       const result = await driver.requestInit(
         "session/set_config_option",
         {
           sessionId: this.conversationId,
           configId: option.id,
-          value: model,
+          value: nativeModel,
         },
         acpSessionResultSchema,
       );
       this.acpConfigOptions = result.configOptions ?? this.acpConfigOptions;
       const committed = this.acpConfigOptions.find((candidate) => candidate.id === option.id);
       this.updateModelSelection(
-        typeof committed?.currentValue === "string" ? committed.currentValue : model,
+        typeof committed?.currentValue === "string" ? committed.currentValue : nativeModel,
       );
-      if (!this.thinkingDirty) this.readThinkingOption();
+      if (split) {
+        this.thinkingOption = split.effort;
+        this.thinkingDirty = true;
+        await this.syncThinkingOption(driver);
+      } else if (!this.thinkingDirty) this.readThinkingOption();
       return;
     }
     const result = await driver.requestInit(
@@ -2748,15 +2787,20 @@ export class Session {
 
   private emitConfig(): void {
     const catalog = this.options.catalog();
+    const selection = resolveModelSelection(
+      this.model ?? undefined,
+      this.thinkingOption ?? undefined,
+      catalog,
+    );
     this.options.emit({
       type: "session.config",
       sessionId: this.id,
       config: {
-        ...(this.model ? { model: this.model } : {}),
+        ...(selection.model ? { model: selection.model } : {}),
         mode: this.mode,
         models: catalog.models,
         modes: catalog.modes,
-        ...(this.thinkingOption !== null ? { thinkingOption: this.thinkingOption } : {}),
+        ...(selection.thinkingOption ? { thinkingOption: selection.thinkingOption } : {}),
         thinkingOptions:
           catalog.models.find((model) => model.id === this.effectiveModelId())?.thinkingOptions ??
           catalog.thinkingOptions ??

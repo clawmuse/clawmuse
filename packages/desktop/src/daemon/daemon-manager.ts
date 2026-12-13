@@ -14,6 +14,8 @@ import {
   readLocalCredentialForTarget,
   type DaemonInstance,
 } from "@getpaseo/server/daemon-control";
+import { editPersistedConfig, readPersistedConfig } from "@getpaseo/server/configuration";
+import { getDesktopBuildIdentity, isLocalDesktopBuild } from "../build-variant.js";
 import {
   copyAttachmentFileToManagedStorage,
   deleteManagedAttachmentFile,
@@ -70,6 +72,8 @@ import {
 import { tailFile } from "../diagnostics/tail-file.js";
 
 const DAEMON_LOG_FILENAME = "daemon.log";
+// The address @getpaseo/server writes into a home that has no configuration yet.
+const RELEASE_DAEMON_LISTEN = "127.0.0.1:6767";
 let ownedLaunch: { home: string; instance: DaemonInstance } | null = null;
 
 type DesktopDaemonState = "starting" | "running" | "stopped" | "errored";
@@ -314,6 +318,18 @@ function assertBuiltInDaemonManagementEnabled(settings: DesktopSettings): void {
   }
 }
 
+/**
+ * Keeps a local build's daemon off the port an installed release listens on. The daemon and
+ * the CLI both write the release address into a home that has no configuration yet, so that
+ * address is replaced; any other one was chosen on purpose and stays.
+ */
+export function pinLocalDaemonListen(home: string, listen: string): void {
+  const current = readPersistedConfig(home, { defaultsIfMissing: true }).daemon?.listen;
+  if (current !== listen && (current == null || current === RELEASE_DAEMON_LISTEN)) {
+    editPersistedConfig(home, "daemon.listen", { value: listen });
+  }
+}
+
 async function startDaemon(): Promise<DesktopDaemonStatus> {
   assertBuiltInDaemonManagementEnabled(await getDesktopSettingsStore().get());
 
@@ -343,6 +359,8 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
   // or a removed project). Source-mode --import tsx still resolves from the checkout.
   const cwd = app.isPackaged ? home : undefined;
   if (cwd) ensurePrivateDirectory(cwd);
+  const { daemonListen } = getDesktopBuildIdentity();
+  if (daemonListen) pinLocalDaemonListen(home, daemonListen);
   const invocation = createNodeEntrypointInvocation({
     entrypoint: resolveDaemonRunnerEntrypoint(),
     argvMode: "node-script",
@@ -584,6 +602,16 @@ async function resolveRequestedReleaseChannel(
 // IPC registration
 // ---------------------------------------------------------------------------
 
+/** The `clawmuse` commands on this machine point at the installed release. A local build must not move them. */
+function guardLocalBuildCliInstall(install: () => Promise<unknown>): Promise<unknown> {
+  if (!isLocalDesktopBuild()) return install();
+  return Promise.reject(
+    new Error(
+      "A local build does not install its CLI. The commands on this computer belong to the installed release.",
+    ),
+  );
+}
+
 export function createDaemonCommandHandlers(): Record<string, DesktopCommandHandler> {
   return {
     ...createDesktopSettingsCommandHandlers({ settingsStore: getDesktopSettingsStore() }),
@@ -664,8 +692,8 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     rollback_renderer_ota_update: () => rollbackRendererOtaUpdate(),
     confirm_renderer_ota_boot: () => confirmRendererOtaBoot(),
     get_local_daemon_version: () => getLocalDaemonVersion(),
-    install_cli: () => installCli(),
-    uninstall_cli: () => uninstallCli(),
+    install_cli: () => guardLocalBuildCliInstall(installCli),
+    uninstall_cli: () => guardLocalBuildCliInstall(uninstallCli),
     get_cli_install_status: () => getCliInstallStatus(),
     read_legacy_skill_selection: () => readLegacySkillSelection(),
     delete_legacy_skill_selection: () => deleteLegacySkillSelection(),

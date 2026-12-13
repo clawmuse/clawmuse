@@ -971,6 +971,63 @@ it("streams reasoning, usage updates, and resumes session via session/load with 
   expect(third.events.filter((event) => event.type === "timeline.item")).toEqual([]);
 });
 
+it.each([false, true])(
+  "restores a saved model and effort with a flat catalog (split ACP controls: %s)",
+  async (splitControls) => {
+    const h = await harness({ AGY_TEST_SPLIT_CONFIG: splitControls ? "yes" : "no" });
+    await h.request({
+      type: "session.open",
+      sessionId: "s",
+      requestId: "restore",
+      config: {
+        cwd: h.cwd,
+        env: {},
+        mcpServers: {},
+        settings: {},
+        model: "gemini-3.8-flash",
+        thinkingOption: "low",
+        persist: true,
+      },
+      persistence: { version: 1, data: { conversationId: "e5cf1e2d-c715-4328-8e67-4a85c8dc3cda" } },
+      history: "replay",
+    });
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        type: "timeline.item",
+        item: expect.objectContaining({ text: "REPLAYED_ASSISTANT" }),
+      }),
+    );
+    expect(h.events.findLast((event) => event.type === "session.config")?.config.model).toBe(
+      "gemini-3.8-flash-low",
+    );
+    await h.request({
+      type: "session.configure",
+      sessionId: "s",
+      requestId: "switch-effort",
+      changes: { model: "gemini-3.8-flash-high" },
+    });
+    expect(h.events.findLast((event) => event.type === "session.config")?.config.model).toBe(
+      "gemini-3.8-flash-high",
+    );
+    if (splitControls) {
+      const configs = (await h.records()).filter(
+        (entry) => entry.rpc?.method === "session/set_config_option",
+      );
+      expect(configs.map((entry) => entry.rpc.params.value)).toEqual([
+        "gemini-3.8-flash",
+        "low",
+        "gemini-3.8-flash",
+        "high",
+      ]);
+    } else {
+      expect((await h.modelChanges()).map(({ modelId }) => modelId)).toEqual([
+        "gemini-3.8-flash-low",
+        "gemini-3.8-flash-high",
+      ]);
+    }
+  },
+);
+
 it("maps subagent steps to a tool carrying the child conversation ID", async () => {
   const h = await harness();
   await h.open();
@@ -1694,3 +1751,35 @@ it("falls back to session/load when session/resume returns method-not-found", as
   expect(await resumed.hasRpcMethod("session/resume")).toBe(true);
   expect(await resumed.hasRpcMethod("session/load")).toBe(true);
 });
+
+it(
+  "discovers modern model and thinking options when a command override omits acp",
+  { timeout: 30_000 },
+  async () => {
+    const h = await harness({ AGY_TEST_VERSION: "1.5.14", AGY_TEST_SPLIT_CONFIG: "yes" });
+    const result = new Promise<ProviderEvent>((resolve) => {
+      h.connection.onEvent((event) => {
+        if (event.type === "catalog" || event.type === "request.failed") resolve(event);
+      });
+    });
+    await h.connection.send({ type: "catalog", requestId: "bare-catalog", cwd: h.cwd });
+
+    expect(await result).toMatchObject({
+      type: "catalog",
+      catalog: {
+        models: [
+          {
+            id: "gemini-3.8-flash",
+            defaultThinkingOptionId: "medium",
+            thinkingOptions: [{ id: "high" }, { id: "medium" }, { id: "low" }],
+          },
+        ],
+      },
+    });
+    expect((await h.acpLaunches()).map((launch) => launch.args)).toContainEqual([
+      "--launch-prefix",
+      "acp",
+      "--stdio",
+    ]);
+  },
+);

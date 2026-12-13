@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.2-beta.17 - 2026-12-12
+
+- Switch computers faster on mobile and retry stalled conversations without reopening the panel.
+- Keep recent daily usage available offline, with dated charts and a separate total for yesterday.
+- Show image upload progress without shifting the conversation. Improve copying quoted text on iOS and preserve table cells in Markdown.
+- Clarify provider and MCP errors, improve Codex update checks, and preserve Antigravity reasoning settings.
+
+## 1.6.2-beta.16 - 2026-12-11
+
+- Compact the large iOS subscription widget. Show 5-hour and weekly quota reset times side by side, plus token totals for today, yesterday, and the last 7 days.
+
 ## 1.6.2-beta.15 - 2026-12-10
 
 ### Fixed

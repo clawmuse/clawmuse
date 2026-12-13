@@ -803,6 +803,29 @@ it("stops account activity on an externally switched authenticated account", asy
   expect(sample.model.getState().account?.id).toBe("bob");
 });
 
+it("keeps cloud actions disabled before discovery and for accounts outside the pilot", async () => {
+  const paths: string[] = [];
+  const f = fixture(async (path) => {
+    paths.push(path);
+    return {
+      status: 200,
+      data:
+        path === "/get-session"
+          ? {}
+          : {
+              account: { id: "alice", email: "a@example.test", name: "Alice" },
+              devices: [],
+              cloud: { enabled: false },
+            },
+    };
+  });
+  await f.model.startCloud();
+  await f.model.refresh();
+  await f.model.startCloud();
+  await f.model.pauseCloud();
+  expect(paths).toEqual(["/get-session", "/clawmuse/devices"]);
+});
+
 it("automatically prepares a cloud space, keeps it across directory refresh, and clears it on logout", async () => {
   const offer = {
     v: 2 as const,

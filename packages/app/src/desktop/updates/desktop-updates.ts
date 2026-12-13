@@ -1,5 +1,5 @@
 import { brand } from "@/brand.generated";
-import { isElectronRuntime } from "@/desktop/host";
+import { isElectronRuntime, isLocalDesktopBuild } from "@/desktop/host";
 import { listenToDesktopEvent, type DesktopEventUnlisten } from "@/desktop/electron/events";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 import { isWeb } from "@/constants/platform";
@@ -92,7 +92,8 @@ function parseDownloadProgress(raw: unknown): DesktopAppUpdateDownloadProgress |
 }
 
 export function shouldShowDesktopUpdateSection(): boolean {
-  return brand.automaticUpdates && isWeb && isElectronRuntime();
+  // A local build has no update feed and must not be offered a release renderer or bundle.
+  return brand.automaticUpdates && isWeb && isElectronRuntime() && !isLocalDesktopBuild();
 }
 
 export function parseLocalDaemonVersionResult(raw: unknown): LocalDaemonVersionResult {

@@ -30,6 +30,11 @@ export interface NavigateToWorkspaceInput {
 }
 
 export interface NavigateToWorkspaceDeps extends PrepareWorkspaceTabDeps {
+  prepareLocalHistory?: (
+    serverId: string,
+    workspaceKey: string,
+    target?: WorkspaceTabTarget,
+  ) => void;
   getSessionWorkspaces: (serverId: string) => Map<string, WorkspaceDescriptor> | null | undefined;
   isWorkspaceLayoutHydrated: () => boolean;
   deferOpenTab: (input: OpenWorkspaceTabInput) => null;
@@ -92,6 +97,15 @@ export function navigateToWorkspace(
     workspaceId: input.workspaceId,
   });
   const shouldDeferOpen = !resolvedWorkspaceId || !deps.isWorkspaceLayoutHydrated();
+  // Start the same coalesced local read the mounted pane will use. Never await
+  // storage or send a network request on the navigation path.
+  if (!input.surface && (input.target || !shouldDeferOpen)) {
+    deps.prepareLocalHistory?.(
+      input.serverId,
+      input.serverId + ":" + (resolvedWorkspaceId ?? input.workspaceId),
+      input.target,
+    );
+  }
   const openTab: NavigateToWorkspaceDeps["openTab"] = (request) => {
     if (shouldDeferOpen) return deps.deferOpenTab(request);
     const tabId = deps.openTab(request);

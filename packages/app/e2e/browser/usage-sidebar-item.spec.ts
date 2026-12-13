@@ -364,7 +364,10 @@ test.describe("Usage item", () => {
       await qaScreenshot(page, "compact-footer");
       await openUsageFromItem(page);
       const sheet = usageModal(page);
-      await expect(sheet.getByText("Codex", { exact: true })).toBeInViewport();
+      await expect(sheet.getByTestId("usage-widget-overview")).toBeInViewport();
+      const codex = sheet.getByTestId("usage-report-codex:default");
+      await codex.scrollIntoViewIfNeeded();
+      await expect(codex.getByText("Codex", { exact: true })).toBeInViewport();
       await expect(sheet.getByText("88% left")).toBeVisible();
       await expect(pinRow(sheet, "Claude", "Session")).toBeChecked();
       await expect(pinRow(sheet, "Claude", "Weekly")).not.toBeChecked();

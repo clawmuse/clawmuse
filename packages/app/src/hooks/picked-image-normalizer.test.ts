@@ -1,11 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_PASSTHROUGH_IMAGE_BYTES,
   MAX_PICKED_IMAGE_EDGE,
   normalizePickedImageAssetsWith,
+  type ReadPickedImageFileSize,
   type ReadPickedImageHeader,
   type RenderPickedImage,
   type RenderPickedImageOptions,
 } from "./picked-image-normalizer";
+
+function pngHeaderWithDimensions(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(26);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  bytes.set([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 8);
+  bytes[16] = (width >>> 24) & 0xff;
+  bytes[17] = (width >>> 16) & 0xff;
+  bytes[18] = (width >>> 8) & 0xff;
+  bytes[19] = width & 0xff;
+  bytes[20] = (height >>> 24) & 0xff;
+  bytes[21] = (height >>> 16) & 0xff;
+  bytes[22] = (height >>> 8) & 0xff;
+  bytes[23] = height & 0xff;
+  bytes[24] = 8;
+  bytes[25] = 6;
+  return bytes;
+}
 
 const PNG_HEADER = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -22,6 +41,10 @@ const HEIC_HEADER = new Uint8Array([
 
 function headerReader(headers: Record<string, Uint8Array | null>): ReadPickedImageHeader {
   return async (uri) => headers[uri] ?? null;
+}
+
+function fileSizeReader(sizes: Record<string, number | null>): ReadPickedImageFileSize {
+  return async (uri) => sizes[uri] ?? null;
 }
 
 function fakeRenderer(): {
@@ -146,7 +169,7 @@ describe("native image attachment picker", () => {
     ]);
   });
 
-  it("preserves a full-resolution portrait JPEG without resizing or re-encoding", async () => {
+  it("downscales an oversized portrait JPEG to MAX_PICKED_IMAGE_EDGE", async () => {
     const { render, calls } = fakeRenderer();
 
     const result = await normalizePickedImageAssetsWith(
@@ -164,15 +187,20 @@ describe("native image attachment picker", () => {
 
     expect(result).toEqual([
       {
-        source: { kind: "file_uri", uri: "file:///camera/photo.jpg" },
+        source: { kind: "file_uri", uri: "file:///cache/ImageManipulator/rendered.jpg" },
         mimeType: "image/jpeg",
         fileName: "photo.jpg",
       },
     ]);
-    expect(calls).toEqual([]);
+    expect(calls).toEqual([
+      {
+        uri: "file:///camera/photo.jpg",
+        options: { format: "jpeg", compress: 0.85, resize: { height: MAX_PICKED_IMAGE_EDGE } },
+      },
+    ]);
   });
 
-  it("preserves a full-resolution PNG screenshot without resizing or re-encoding", async () => {
+  it("downscales and converts an oversized PNG screenshot to JPEG", async () => {
     const { render, calls } = fakeRenderer();
 
     const result = await normalizePickedImageAssetsWith(
@@ -190,15 +218,100 @@ describe("native image attachment picker", () => {
 
     expect(result).toEqual([
       {
-        source: { kind: "file_uri", uri: "file:///photos/screenshot.png" },
-        mimeType: "image/png",
-        fileName: "screenshot.png",
+        source: { kind: "file_uri", uri: "file:///cache/ImageManipulator/rendered.jpg" },
+        mimeType: "image/jpeg",
+        fileName: "screenshot.jpg",
       },
     ]);
-    expect(calls).toEqual([]);
+    expect(calls).toEqual([
+      {
+        uri: "file:///photos/screenshot.png",
+        options: { format: "jpeg", compress: 0.85, resize: { height: MAX_PICKED_IMAGE_EDGE } },
+      },
+    ]);
   });
 
-  it("converts other unsupported formats to full-resolution PNG so transparency survives", async () => {
+  it("compresses a large within-dimension PNG above the byte budget to JPEG", async () => {
+    const { render, calls } = fakeRenderer();
+
+    const result = await normalizePickedImageAssetsWith(
+      [
+        {
+          uri: "file:///photos/large-ui.png",
+          mimeType: "image/png",
+          fileName: "large-ui.png",
+          width: 1080,
+          height: 1920,
+        },
+        {
+          uri: "file:///photos/small-icon.png",
+          mimeType: "image/png",
+          fileName: "small-icon.png",
+          width: 512,
+          height: 512,
+        },
+      ],
+      render,
+      undefined,
+      fileSizeReader({
+        "file:///photos/large-ui.png": MAX_PASSTHROUGH_IMAGE_BYTES + 1,
+        "file:///photos/small-icon.png": 120 * 1024,
+      }),
+    );
+
+    expect(result).toEqual([
+      {
+        source: { kind: "file_uri", uri: "file:///cache/ImageManipulator/rendered.jpg" },
+        mimeType: "image/jpeg",
+        fileName: "large-ui.jpg",
+      },
+      {
+        source: { kind: "file_uri", uri: "file:///photos/small-icon.png" },
+        mimeType: "image/png",
+        fileName: "small-icon.png",
+      },
+    ]);
+    expect(calls).toEqual([
+      {
+        uri: "file:///photos/large-ui.png",
+        options: { format: "jpeg", compress: 0.85, resize: null },
+      },
+    ]);
+  });
+
+  it("reads PNG IHDR dimensions from header bytes when the picker omits width and height", async () => {
+    const { render, calls } = fakeRenderer();
+
+    const result = await normalizePickedImageAssetsWith(
+      [
+        {
+          uri: "file:///photos/no-meta-screenshot.png",
+          mimeType: "image/png",
+          fileName: "no-meta-screenshot.png",
+        },
+      ],
+      render,
+      headerReader({
+        "file:///photos/no-meta-screenshot.png": pngHeaderWithDimensions(1179, 2556),
+      }),
+    );
+
+    expect(result).toEqual([
+      {
+        source: { kind: "file_uri", uri: "file:///cache/ImageManipulator/rendered.jpg" },
+        mimeType: "image/jpeg",
+        fileName: "no-meta-screenshot.jpg",
+      },
+    ]);
+    expect(calls).toEqual([
+      {
+        uri: "file:///photos/no-meta-screenshot.png",
+        options: { format: "jpeg", compress: 0.85, resize: { height: MAX_PICKED_IMAGE_EDGE } },
+      },
+    ]);
+  });
+
+  it("converts other unsupported formats to PNG resized to MAX_PICKED_IMAGE_EDGE so transparency survives", async () => {
     const { render, calls } = fakeRenderer();
 
     const result = await normalizePickedImageAssetsWith(
@@ -207,7 +320,11 @@ describe("native image attachment picker", () => {
     );
 
     expect(result[0]?.mimeType).toBe("image/png");
-    expect(calls[0]?.options).toEqual({ format: "png", compress: 0.85, resize: null });
+    expect(calls[0]?.options).toEqual({
+      format: "png",
+      compress: 0.85,
+      resize: { width: MAX_PICKED_IMAGE_EDGE },
+    });
   });
 
   it("converts Android RawImageExporter AVIF and HEIC files copied with a .jpeg URI", async () => {

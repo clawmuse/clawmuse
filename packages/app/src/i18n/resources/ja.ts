@@ -307,6 +307,8 @@ export const ja: TranslationResources = {
       dropFilesHere: "ここにファイルをドロップ",
       openImage: "画像添付ファイルを開く",
       removeAttachment: "添付を削除",
+      uploadingImage: "画像をアップロード中…",
+      uploadingImages: "画像をアップロード中 ({{current}}/{{total}})…",
       removeImage: "画像添付ファイルを削除",
       removeFile: "ファイル添付ファイルを削除",
       openGithub: "{{kind}} {{number}}を開く",
@@ -314,6 +316,10 @@ export const ja: TranslationResources = {
       element: "要素",
       openBrowserElement: "ブラウザ要素の添付ファイルを開く",
       removeBrowserElement: "ブラウザ要素の添付ファイルを削除",
+      openContext: "コンテキスト添付ファイルを開く",
+      removeContext: "コンテキスト添付ファイルを削除",
+      openChatHistory: "チャット履歴の添付ファイルを開く",
+      removeChatHistory: "チャット履歴の添付ファイルを削除",
       openReview: "レビュー添付ファイルを開く",
       removeReview: "レビュー添付ファイルを削除",
     },
@@ -509,8 +515,12 @@ export const ja: TranslationResources = {
       imagePreviewUnavailable: "画像プレビューは利用できません。",
       imagePreviewLoadFailed: "画像プレビューを読み込めません。",
       review: "レビュー",
+      comment: "コメント",
+      checkLogs: "チェックログ",
       commentsOne: "1件のコメント",
       commentsMany: "{{count}}件のコメント",
+      chatHistory: "チャット履歴",
+      previousConversation: "前回の会話",
       textAttachment: "テキスト添付ファイル",
       text: "テキスト",
       file: "ファイル",
@@ -1568,12 +1578,6 @@ export const ja: TranslationResources = {
       search: "検索",
       schedules: "スケジュール",
       goals: "ゴール",
-    },
-    worktreeSetup: {
-      title: "ワークツリースクリプトを設定",
-      description:
-        "新しいワークツリーが依存関係をインストールして自動的に準備できるようにセットアップコマンドを追加してください。",
-      openProjectSettings: "プロジェクト設定を開く",
     },
     project: {
       actions: {
@@ -2844,6 +2848,8 @@ export const ja: TranslationResources = {
     displayAs: "割合",
     displayUsed: "使用済み",
     displayRemaining: "残り",
+    hideEmail: "メールを隠す",
+    showEmail: "メールを表示",
     showInSidebar: "サイドバーに概要を表示",
     showInSidebarHint: "ピン留めした期間をサイドバーの下部に表示します",
     runToRefresh: "{{command}} を実行して更新してください。",
@@ -2873,8 +2879,12 @@ export const ja: TranslationResources = {
     clientUnavailable: "ホスト接続の準備ができていません",
     retry: "再試行",
     tooltipLoading: "プラン使用状況を読み込み中...",
+    antigravityAcpRequired:
+      "このホストの Antigravity 起動設定で ACP を有効にしてから、使用状況を更新してください。",
+    fetchTimedOut:
+      "使用状況の取得に時間がかかりすぎました。少し待ってからもう一度更新してください。",
     status: {
-      error: "エラー",
+      readFailed: "使用状況を取得できません",
       unavailable: "利用不可",
     },
     values: {

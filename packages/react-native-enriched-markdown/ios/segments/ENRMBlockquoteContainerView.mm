@@ -90,11 +90,20 @@ static CGFloat ENRMBlockquoteHeaderReservedHeight(StyleConfig *config, BOOL isAd
   return ENRMAdmonitionHeaderContentHeight(config) + ENRMAdmonitionHeaderToBodyGap(config);
 }
 
+#if !TARGET_OS_OSX
+static const CGFloat kENRMQuoteCopyMinimumTargetSize = 44;
+#endif
+
 static UIEdgeInsets ENRMBlockquoteContentInsetsForNode(StyleConfig *config, BOOL isAdmonition)
 {
   CGFloat padding = config.blockquotePadding;
   CGFloat left = ceil(config.blockquoteBorderWidth + config.blockquoteGapWidth + padding);
   CGFloat top = ceil(padding + ENRMBlockquoteHeaderReservedHeight(config, isAdmonition));
+#if !TARGET_OS_OSX
+  if (!isAdmonition) {
+    top = MAX(top, kENRMQuoteCopyMinimumTargetSize);
+  }
+#endif
   CGFloat vertical = ceil(padding);
   CGFloat right = ceil(padding);
   return UIEdgeInsetsMake(top, left, vertical, right);
@@ -158,7 +167,14 @@ static UIEdgeInsets ENRMBlockquoteContentInsets(StyleConfig *config)
 {
   self.admonitionType = ENRMAdmonitionTypeForNode(node);
   self.contentInsets = ENRMBlockquoteContentInsetsForNode(self.config, self.admonitionType != nil);
-  self.cachedBodyMarkdown = markdownFromBlockquoteBody(node);
+  NSString *bodyMarkdown = markdownFromBlockquoteBody(node);
+#if !TARGET_OS_OSX
+  if (self.headerCopyButton.selected &&
+      (self.admonitionType != nil || ![self.cachedBodyMarkdown isEqualToString:bodyMarkdown])) {
+    [self.headerCopyButton resetCopyFeedback];
+  }
+#endif
+  self.cachedBodyMarkdown = bodyMarkdown;
   self.headerCopyButton.hidden = self.admonitionType != nil;
   self.headerCopyButton.enabled = self.cachedBodyMarkdown.length > 0;
   // The host sets dynamicProps after init, so read the label on each content update.
@@ -181,9 +197,11 @@ static UIEdgeInsets ENRMBlockquoteContentInsets(StyleConfig *config)
 - (void)layoutSubviews
 {
   [super layoutSubviews];
-  [ENRMCodeBlockContainerView layoutHeaderCopyButton:self.headerCopyButton
-                                               width:self.bounds.size.width
-                                              config:self.config];
+  CGFloat width = self.bounds.size.width;
+  CGFloat targetSize = MAX(kENRMQuoteCopyMinimumTargetSize,
+                           [ENRMCodeBlockContainerView headerCopyBandHeightForConfig:self.config]);
+  CGFloat buttonWidth = MIN(targetSize, width);
+  self.headerCopyButton.frame = CGRectMake(width - buttonWidth, 0, buttonWidth, targetSize);
 }
 #else
 - (void)layout
@@ -199,6 +217,9 @@ static UIEdgeInsets ENRMBlockquoteContentInsets(StyleConfig *config)
 {
   if (self.cachedBodyMarkdown.length > 0) {
     copyStringToPasteboard(self.cachedBodyMarkdown);
+#if !TARGET_OS_OSX
+    [self.headerCopyButton showCopyFeedback];
+#endif
   }
 }
 

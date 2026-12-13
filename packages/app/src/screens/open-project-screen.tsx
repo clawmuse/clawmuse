@@ -16,6 +16,9 @@ import { useSidebarWorkspacesList } from "@/hooks/use-sidebar-workspaces-list";
 import { builtinSidebarNavShortcutAction } from "@/sidebar-nav/model";
 import { settingsStyles } from "@/styles/settings";
 import { ClawMuseLogo } from "@/components/icons/clawmuse-logo";
+import { useClawMuseAccount } from "@/clawmuse/account-provider";
+import { WelcomeScreen } from "@/components/welcome-screen";
+import { useShowPublicSignIn } from "@/clawmuse/public-sign-in";
 import { ClawMuseAccountButton } from "@/clawmuse/account-button";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
@@ -43,6 +46,9 @@ type IconComponent = ComponentProps<typeof DensityIcon>["icon"];
 
 export function OpenProjectScreen() {
   const { t } = useTranslation();
+  const { state } = useClawMuseAccount();
+  const publicSignIn = useShowPublicSignIn();
+  const guest = !state.account;
   const hosts = useVisibleHosts();
   const router = useRouter();
   const openDesktopAgentList = usePanelStore((s) => s.openDesktopAgentList);
@@ -75,7 +81,7 @@ export function OpenProjectScreen() {
     () => (
       <View style={styles.mobileSupport}>
         {hosts.map((host) => (
-          <HostError key={host.serverId} host={host} />
+          <HostError key={host.serverId} host={host} manageOnly={guest} />
         ))}
         <Button
           variant="outline"
@@ -84,13 +90,16 @@ export function OpenProjectScreen() {
         >
           {t("openProject.tiles.setupProviders.title")}
         </Button>
-        <ClawMuseAccountButton />
+        {!guest && <ClawMuseAccountButton />}
       </View>
     ),
-    [hosts, handleOpenProviders, t],
+    [guest, hosts, handleOpenProviders, t],
   );
 
-  if (isCompactLayout) return <MobileHomeScreen supportContent={mobileSupport} />;
+  if (publicSignIn) return <WelcomeScreen />;
+  if (isCompactLayout) {
+    return <MobileHomeScreen supportContent={mobileSupport} showSignIn={guest} />;
+  }
 
   return (
     <View style={styles.container}>
@@ -106,11 +115,13 @@ export function OpenProjectScreen() {
               <ClawMuseLogo size={40} />
               <Text style={styles.heroTitle}>{t("openProject.onboarding.title")}</Text>
               <Text style={styles.heroSubtitle}>{t("openProject.onboarding.subtitle")}</Text>
+              {guest && <ClawMuseAccountButton prominent />}
             </View>
             {hosts.map((host) => (
-              <HostError key={host.serverId} host={host} />
+              <HostError key={host.serverId} host={host} manageOnly={guest} />
             ))}
             <OnboardingChecklist
+              prioritizeSetup={!guest}
               serverId={hosts[0]?.serverId ?? null}
               onSetupProviders={handleOpenProviders}
               onAddProject={handleOpenPicker}
@@ -119,9 +130,11 @@ export function OpenProjectScreen() {
             <ShortcutHints />
           </View>
         </View>
-        <View style={styles.communityRow}>
-          <ClawMuseAccountButton />
-        </View>
+        {!guest && (
+          <View style={styles.communityRow}>
+            <ClawMuseAccountButton />
+          </View>
+        )}
       </ScrollView>
       {importSession.sheet}
     </View>
@@ -145,10 +158,12 @@ interface OnboardingStep {
  * their done state from live host data, and the first unfinished one carries the page's CTA.
  */
 function OnboardingChecklist({
+  prioritizeSetup,
   serverId,
   onSetupProviders,
   onAddProject,
 }: {
+  prioritizeSetup: boolean;
   serverId: string | null;
   onSetupProviders: () => void;
   onAddProject: () => void;
@@ -211,7 +226,7 @@ function OnboardingChecklist({
             key={step.id}
             step={step}
             number={index + 1}
-            primary={step.id === primaryId}
+            primary={prioritizeSetup && step.id === primaryId}
             bordered={index > 0}
           />
         ))}
@@ -322,13 +337,13 @@ function ShortcutHints() {
   );
 }
 
-function HostError({ host }: { host: HostProfile }) {
+function HostError({ host, manageOnly }: { host: HostProfile; manageOnly: boolean }) {
   const router = useRouter();
   const manageHost = useCallback(
     (serverId: string) => router.push(buildClientHostSettingsRoute(serverId)),
     [router],
   );
-  return <SavedHostRecoveryNotice host={host} onManageHost={manageHost} />;
+  return <SavedHostRecoveryNotice host={host} onManageHost={manageHost} manageOnly={manageOnly} />;
 }
 
 const styles = StyleSheet.create((theme) => ({

@@ -709,6 +709,8 @@ export const en = {
       dropFilesHere: "Drop files here",
       openImage: "Open image attachment",
       removeAttachment: "Remove attachment",
+      uploadingImage: "Uploading image…",
+      uploadingImages: "Uploading images ({{current}}/{{total}})…",
       removeImage: "Remove image attachment",
       removeFile: "Remove file attachment",
       openGithub: "Open {{kind}} {{number}}",
@@ -716,6 +718,10 @@ export const en = {
       element: "Element",
       openBrowserElement: "Open browser element attachment",
       removeBrowserElement: "Remove browser element attachment",
+      openContext: "Open context attachment",
+      removeContext: "Remove context attachment",
+      openChatHistory: "Open chat history attachment",
+      removeChatHistory: "Remove chat history attachment",
       openReview: "Open review attachment",
       removeReview: "Remove review attachment",
     },
@@ -908,8 +914,12 @@ export const en = {
       imagePreviewUnavailable: "Image preview unavailable.",
       imagePreviewLoadFailed: "Unable to load image preview.",
       review: "Review",
+      comment: "Comment",
+      checkLogs: "Check logs",
       commentsOne: "1 comment",
       commentsMany: "{{count}} comments",
+      chatHistory: "Chat history",
+      previousConversation: "Previous conversation",
       textAttachment: "Text attachment",
       text: "Text",
       file: "File",
@@ -1969,12 +1979,6 @@ export const en = {
       search: "Search",
       schedules: "Schedules",
       goals: "Tasks & Goals",
-    },
-    worktreeSetup: {
-      title: "Set up worktree scripts",
-      description:
-        "Add setup commands so new worktrees can install dependencies and prepare themselves automatically.",
-      openProjectSettings: "Open project settings",
     },
     project: {
       actions: {
@@ -3252,6 +3256,8 @@ export const en = {
     displayAs: "Percentages",
     displayUsed: "Used",
     displayRemaining: "Remaining",
+    hideEmail: "Hide email",
+    showEmail: "Show email",
     showInSidebar: "Summary in sidebar",
     showInSidebarHint: "Pinned windows show in the sidebar footer",
     runToRefresh: "Run {{command}} to refresh it.",
@@ -3281,8 +3287,11 @@ export const en = {
     clientUnavailable: "Host connection is not ready",
     retry: "Try again",
     tooltipLoading: "Loading plan usage...",
+    antigravityAcpRequired:
+      "Enable ACP in the Antigravity launch configuration on this host, then refresh usage.",
+    fetchTimedOut: "Reading usage took too long. Try refreshing in a moment.",
     status: {
-      error: "Error",
+      readFailed: "Couldn't read usage",
       unavailable: "Unavailable",
     },
     values: {

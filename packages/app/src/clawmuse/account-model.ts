@@ -301,6 +301,7 @@ export class AccountModel {
       await this.deps.beforeAccountChange();
       this.clearCloud();
     }
+    if (!directory.cloud?.enabled) this.clearCloud();
     const keep = directory.devices.map((device) => device.serverId);
     if (this.cloudHostId && directory.cloud?.enabled) keep.push(this.cloudHostId);
     await this.clearManagedHosts(keep);
@@ -342,8 +343,10 @@ export class AccountModel {
         });
       }
     }
-    if (directory.cloud?.enabled) await this.syncCloud("", background);
-    else if (this.state.cloudEnabled) this.clearCloud();
+    if (directory.cloud?.enabled) {
+      this.publish({ cloudEnabled: true });
+      await this.syncCloud("", background);
+    }
     if (!background && failures.length) this.publish({ error: failures.join("\n") });
   }
 
@@ -355,8 +358,7 @@ export class AccountModel {
 
   private async syncCloud(operation: "" | "/start" | "/pause" = "", background = false) {
     const accountId = this.state.account?.id;
-    if (!accountId) return;
-    this.publish({ cloudEnabled: true });
+    if (!accountId || !this.state.cloudEnabled) return;
     try {
       let snapshot = cloudSpaceSchema.parse(
         await this.request(`/clawmuse/cloud${operation}`, operation ? {} : undefined),

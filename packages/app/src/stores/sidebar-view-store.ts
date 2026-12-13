@@ -227,7 +227,7 @@ export function createSidebarViewStorage(
 
 export const useSidebarViewStore = create<SidebarViewStoreState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       showBackground: false,
       groupMode: "project",
       workspaceSort: "lastPrompt",
@@ -239,8 +239,14 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
       setWorkspaceSort: (workspaceSort) => set({ workspaceSort }),
       toggleHostFilter: (serverId) =>
         set((state) => ({ hostFilters: toggleFilterEntry(state.hostFilters, serverId) })),
-      selectOnlyHost: (serverId) => set({ hostFilters: [serverId] }),
-      clearHostFilters: () => set({ hostFilters: [] }),
+      selectOnlyHost: (serverId) => {
+        const { hostFilters } = get();
+        if (hostFilters.length === 1 && hostFilters[0] === serverId) return;
+        set({ hostFilters: [serverId] });
+      },
+      clearHostFilters: () => {
+        if (get().hostFilters.length > 0) set({ hostFilters: [] });
+      },
       // An explicit navigation target must not be hidden by another host's facets.
       focusHost: (serverId) =>
         set({ hostFilters: [serverId], projectFilters: [], labelFilter: emptyLabelFilter() }),

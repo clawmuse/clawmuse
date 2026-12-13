@@ -6,7 +6,7 @@ import type {
   CreationSnapshot,
   FirstAgentContext,
 } from "@getpaseo/protocol/messages";
-import { prepareImageAttachmentsForSend } from "@/attachments/service";
+import { prepareImageAttachmentsForSend, type ImageUploadProgress } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -445,6 +445,7 @@ interface CreateChatAgentInput {
   supportsForgeSearch: boolean;
   resolveClient: () => DaemonClient;
   isStillOnCreateScreen: () => boolean;
+  onImageUploadProgress?: (progress: ImageUploadProgress | null) => void;
   labels: {
     composerStateRequired: string;
     selectModel: string;
@@ -538,10 +539,17 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
   });
   const imagePayload =
     wirePayload.images.length > 0
-      ? await prepareImageAttachmentsForSend({
-          client: input.resolveClient(),
-          images: wirePayload.images,
-        })
+      ? await (async () => {
+          try {
+            return await prepareImageAttachmentsForSend({
+              client: input.resolveClient(),
+              images: wirePayload.images,
+              onProgress: (progress) => input.onImageUploadProgress?.(progress),
+            });
+          } finally {
+            input.onImageUploadProgress?.(null);
+          }
+        })()
       : {};
   const mergedAttachments = [
     ...(wirePayload.attachments ?? []),
@@ -1003,6 +1011,7 @@ export function NewWorkspaceScreen({
     WorkspaceCreationResult | { workspace: null }
   >({ workspace: null });
   const [pendingAction, setPendingAction] = useState<"chat" | "voice" | "terminal" | null>(null);
+  const [imageUploadProgress, setImageUploadProgress] = useState<ImageUploadProgress | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const openAddProjectPicker = useOpenAddProject();
@@ -1439,6 +1448,7 @@ export function NewWorkspaceScreen({
           supportsForgeSearch,
           resolveClient: withConnectedClient,
           isStillOnCreateScreen,
+          onImageUploadProgress: setImageUploadProgress,
           labels: {
             composerStateRequired: t("newWorkspace.errors.composerStateRequired"),
             selectModel: t("newWorkspace.errors.selectModel"),
@@ -1786,6 +1796,7 @@ export function NewWorkspaceScreen({
       commandDraft={composerState?.commandDraft}
       agentControls={agentControlsWithDisabled}
       error={errorMessage}
+      imageUploadProgress={imageUploadProgress}
     />
   );
   return (

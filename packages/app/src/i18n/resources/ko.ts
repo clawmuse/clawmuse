@@ -303,6 +303,8 @@ export const ko: TranslationResources = {
       dropFilesHere: "여기에 파일을 끌어다 놓으세요",
       openImage: "이미지 첨부 열기",
       removeAttachment: "첨부 파일 삭제",
+      uploadingImage: "이미지 업로드 중…",
+      uploadingImages: "이미지 업로드 중 ({{current}}/{{total}})…",
       removeImage: "이미지 첨부 제거",
       removeFile: "파일 첨부 제거",
       openGithub: "{{kind}} {{number}} 열기",
@@ -310,6 +312,10 @@ export const ko: TranslationResources = {
       element: "요소",
       openBrowserElement: "브라우저 요소 첨부 열기",
       removeBrowserElement: "브라우저 요소 첨부 제거",
+      openContext: "컨텍스트 첨부 열기",
+      removeContext: "컨텍스트 첨부 제거",
+      openChatHistory: "대화 기록 첨부 열기",
+      removeChatHistory: "대화 기록 첨부 제거",
       openReview: "리뷰 첨부 열기",
       removeReview: "리뷰 첨부 제거",
     },
@@ -502,8 +508,12 @@ export const ko: TranslationResources = {
       imagePreviewUnavailable: "이미지 미리보기를 사용할 수 없습니다.",
       imagePreviewLoadFailed: "이미지 미리보기를 불러올 수 없습니다.",
       review: "리뷰",
+      comment: "댓글",
+      checkLogs: "검사 로그",
       commentsOne: "댓글 1개",
       commentsMany: "댓글 {{count}}개",
+      chatHistory: "대화 기록",
+      previousConversation: "이전 대화",
       textAttachment: "텍스트 첨부",
       text: "텍스트",
       file: "파일",
@@ -1557,12 +1567,6 @@ export const ko: TranslationResources = {
       search: "검색",
       schedules: "일정",
       goals: "목표",
-    },
-    worktreeSetup: {
-      title: "워크트리 스크립트 설정",
-      description:
-        "새 워크트리가 의존성을 설치하고 자동으로 준비될 수 있도록 설정 명령을 추가하세요.",
-      openProjectSettings: "프로젝트 설정 열기",
     },
     project: {
       actions: {
@@ -2829,6 +2833,8 @@ export const ko: TranslationResources = {
     displayAs: "백분율",
     displayUsed: "사용됨",
     displayRemaining: "남음",
+    hideEmail: "이메일 숨기기",
+    showEmail: "이메일 표시",
     showInSidebar: "사이드바에 요약 표시",
     showInSidebarHint: "고정된 기간이 사이드바 하단에 표시됩니다",
     runToRefresh: "{{command}} 명령을 실행하여 새로 고치세요.",
@@ -2858,8 +2864,11 @@ export const ko: TranslationResources = {
     clientUnavailable: "호스트 연결이 준비되지 않았습니다",
     retry: "다시 시도",
     tooltipLoading: "플랜 사용량 불러오는 중...",
+    antigravityAcpRequired:
+      "이 호스트의 Antigravity 실행 설정에서 ACP를 활성화한 후 사용량을 새로 고치세요.",
+    fetchTimedOut: "사용량을 읽는 데 시간이 너무 오래 걸렸습니다. 잠시 후 다시 새로 고치세요.",
     status: {
-      error: "오류",
+      readFailed: "사용량을 읽을 수 없음",
       unavailable: "사용할 수 없음",
     },
     values: {

@@ -108,6 +108,9 @@ import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { SidebarGroupToggleRow } from "@/components/sidebar/sidebar-group-toggle-row";
 import {
+  buildSidebarProjectRows,
+  sidebarProjectRowKey,
+  type SidebarProjectRow,
   createWorkspaceVisibilityPolicy,
   selectSidebarGroupVisibility,
 } from "@/components/sidebar/sidebar-group-visibility";
@@ -178,7 +181,7 @@ import { useSidebarRowItems } from "@/components/sidebar/display-preferences/mod
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { bySizing } from "@/components/ui/control-geometry";
 
-const projectKeyExtractor = (project: SidebarProjectEntry) => project.viewKey;
+const EMPTY_PROJECT_ROWS: SidebarWorkspacePlacement[] = [];
 const workspaceKeyExtractor = (workspace: SidebarWorkspacePlacement) => workspace.workspaceKey;
 
 const WORKSPACE_STATUS_DOT_WIDTH = 14;
@@ -1653,6 +1656,7 @@ function ProjectBlock({
   supportsPinningByServerId: ReadonlyMap<string, boolean>;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
 }) {
+  const separateRows = platformIsNative && !manualSort;
   const visibilityPolicy = useMemo(
     () => createWorkspaceVisibilityPolicy<SidebarWorkspacePlacement>(workspaceEntriesByKey),
     [workspaceEntriesByKey],
@@ -1662,7 +1666,7 @@ function ProjectBlock({
     visibleItems: visibleWorkspaces,
     canToggle: canToggleWorkspaces,
   } = useLimitedSidebarGroup({
-    items: project.workspaces,
+    items: separateRows ? EMPTY_PROJECT_ROWS : project.workspaces,
     selection: selectionEnabled ? activeWorkspaceSelection : null,
     expanded: workspacesExpanded,
     policy: visibilityPolicy,
@@ -1826,7 +1830,7 @@ function ProjectBlock({
   }, [onToggleWorkspacesExpanded, project.viewKey]);
 
   let projectChildren = null;
-  if (!collapsed) {
+  if (!collapsed && (!separateRows || project.workspaces.length === 0)) {
     if (project.workspaces.length > 0) {
       const leadingWorkspaceRow = leadingWorkspace ? renderWorkspaceRow(leadingWorkspace) : null;
       projectChildren = (
@@ -2213,6 +2217,27 @@ function SidebarGroupedModeList({
 
 const EMPTY_STATUS_GROUPS: SidebarWorkspaceGroup[] = [];
 
+function WindowedProjectToggle({
+  projectKey,
+  expanded,
+  onToggle,
+}: {
+  projectKey: string;
+  expanded: boolean;
+  onToggle: (key: string) => void;
+}) {
+  const toggle = useCallback(() => onToggle(projectKey), [onToggle, projectKey]);
+  return (
+    <View style={styles.projectBlockExpanded}>
+      <SidebarGroupToggleRow
+        expanded={expanded}
+        onPress={toggle}
+        testID={"sidebar-project-show-more-" + projectKey}
+      />
+    </View>
+  );
+}
+
 function ProjectModeList({
   projects,
   statusGroups,
@@ -2529,10 +2554,11 @@ function ProjectModeList({
     ],
   );
 
-  const renderPinnedChatRow = useCallback(
+  const renderChatRow = useCallback(
     (
       workspace: SidebarWorkspacePlacement,
       input?: {
+        underProject?: boolean;
         drag?: () => void;
         isDragging?: boolean;
         dragHandleProps?: DraggableListDragHandleProps;
@@ -2543,9 +2569,11 @@ function ProjectModeList({
         workspace={workspace}
         workspaceEntry={workspaceEntriesByKey.get(workspace.workspaceKey) ?? null}
         hostBadge={hostBadgeByServerId.get(workspace.serverId) ?? null}
-        leadingProjectName={workspace.projectName}
+        leadingProjectName={input?.underProject ? undefined : workspace.projectName}
         leadingProjectIconDataUri={
-          projectIconByProjectViewKey.get(sidebarWorkspaceProjectIconKey(workspace)) ?? null
+          input?.underProject
+            ? null
+            : (projectIconByProjectViewKey.get(sidebarWorkspaceProjectIconKey(workspace)) ?? null)
         }
         shortcutNumber={shortcutIndexByWorkspaceKey.get(workspace.workspaceKey) ?? null}
         showShortcutBadge={showShortcutBadges}
@@ -2585,14 +2613,59 @@ function ProjectModeList({
       isActive,
       dragHandleProps,
     }: DraggableRenderItemInfo<SidebarWorkspacePlacement>) => {
-      return renderPinnedChatRow(workspace, {
+      return renderChatRow(workspace, {
         drag,
         isDragging: isActive,
         dragHandleProps,
       });
     },
-    [renderPinnedChatRow],
+    [renderChatRow],
   );
+  const projectRows = useMemo(
+    () =>
+      platformIsNative && !manualSort
+        ? buildSidebarProjectRows({
+            projects: unpinnedProjects,
+            entries: workspaceEntriesByKey,
+            collapsed: collapsedProjectKeys,
+            expanded: expandedProjectKeys,
+            selection: selectionEnabled ? activeWorkspaceSelection : null,
+          })
+        : null,
+    [
+      manualSort,
+      unpinnedProjects,
+      workspaceEntriesByKey,
+      collapsedProjectKeys,
+      expandedProjectKeys,
+      selectionEnabled,
+      activeWorkspaceSelection,
+    ],
+  );
+  const renderProjectRow = useCallback(
+    (row: SidebarProjectRow) => {
+      if (row.kind === "project") return renderProjectBlock(row.project);
+      if (row.kind === "toggle") {
+        return (
+          <WindowedProjectToggle
+            projectKey={row.projectKey}
+            expanded={row.expanded}
+            onToggle={toggleProjectWorkspacesExpanded}
+          />
+        );
+      }
+      return (
+        <View
+          testID={row.first ? "sidebar-workspace-list-" + row.workspace.projectViewKey : undefined}
+          style={row.last ? styles.projectBlockExpanded : undefined}
+        >
+          {renderChatRow(row.workspace, { underProject: true })}
+        </View>
+      );
+    },
+    [renderProjectBlock, renderChatRow, toggleProjectWorkspacesExpanded],
+  );
+
   const projectBody =
     projects.length === 0 ? (
       <SidebarProjectEmptyState
@@ -2602,13 +2675,13 @@ function ProjectModeList({
       />
     ) : (
       <View testID="sidebar-project-list" style={styles.projectListContainer}>
-        {manualSort ? (
+        {!projectRows ? (
           unpinnedProjects.map(renderProjectBlock)
         ) : (
           <SidebarWindowedRows
-            items={unpinnedProjects}
-            keyExtractor={projectKeyExtractor}
-            renderRow={renderProjectBlock}
+            items={projectRows}
+            keyExtractor={sidebarProjectRowKey}
+            renderRow={renderProjectRow}
           />
         )}
       </View>
@@ -2626,7 +2699,7 @@ function ProjectModeList({
           />
           {pinnedCollapsed ? null : (
             <>
-              {leadingPinnedChat ? renderPinnedChatRow(leadingPinnedChat) : null}
+              {leadingPinnedChat ? renderChatRow(leadingPinnedChat) : null}
               <DraggableList
                 testID="sidebar-pinned-list"
                 data={visiblePinnedChats}

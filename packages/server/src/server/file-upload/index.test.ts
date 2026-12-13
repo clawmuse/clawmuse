@@ -243,6 +243,42 @@ describe("file uploads", () => {
     });
     expect(readFileSync(path, "utf8")).toBe("hello world");
   });
+
+  it("handles zero-byte uploads and closes open handles when cancelled mid-stream", async () => {
+    const paseoHome = makePaseoHome();
+    const uploads = new FileUploadStore({ paseoHome });
+
+    uploads.beginUpload({
+      type: "file.upload.request",
+      fileName: "empty.txt",
+      mimeType: "text/plain",
+      size: 0,
+      modifiedAt: "2026-05-02T00:00:00.000Z",
+      requestId: "req-empty",
+    });
+    await expect(uploads.receiveFrame(uploadBegins("req-empty"))).resolves.toBeNull();
+    const emptyResponse = await uploads.receiveFrame(uploadEnds("req-empty"));
+    expect(emptyResponse?.payload.error).toBeNull();
+    expect(readFileSync(emptyResponse!.payload.file!.path, "utf8")).toBe("");
+
+    const cancel = uploads.beginUpload({
+      type: "file.upload.request",
+      fileName: "cancelled.txt",
+      mimeType: "text/plain",
+      size: 11,
+      modifiedAt: "2026-05-02T00:00:00.000Z",
+      requestId: "req-cancel",
+    });
+    await expect(uploads.receiveFrame(uploadBegins("req-cancel"))).resolves.toBeNull();
+    await expect(uploads.receiveFrame(uploadChunk("req-cancel", "hello"))).resolves.toBeNull();
+    const partialPath = uploadedPath(paseoHome, "cancelled.txt");
+    const partialDir = dirname(partialPath);
+
+    await cancel();
+
+    expect(existsSync(partialPath)).toBe(false);
+    expect(existsSync(partialDir)).toBe(false);
+  });
 });
 
 let uploadCount = 0;

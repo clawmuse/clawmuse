@@ -1,11 +1,9 @@
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import {
-  daemonInstallOriginRuntime,
-  resolveNpmGlobalPrefix,
-  validateDaemonInstallOrigin,
-  type DaemonInstallOriginRuntime,
-} from "./install-origin.js";
-import { npmGlobalPaseoCli, type NpmGlobalPaseoCli } from "./npm-global-cli.js";
+  clawMuseDaemonFeedUpdater,
+  type ClawMuseDaemonFeedUpdater,
+} from "./clawmuse-daemon-feed.js";
+import { daemonInstallOriginRuntime, type DaemonInstallOriginRuntime } from "./install-origin.js";
 import { brand } from "../../../brand.generated.js";
 
 export type DaemonSelfUpdatePhase = "starting" | "downloading" | "installing" | "complete";
@@ -29,7 +27,7 @@ export interface DaemonSelfUpdateLogger {
 }
 
 export interface DaemonSelfUpdateRuntime {
-  npm: NpmGlobalPaseoCli;
+  feed: ClawMuseDaemonFeedUpdater;
   installOrigin: DaemonInstallOriginRuntime;
 }
 
@@ -41,7 +39,7 @@ export class DaemonSelfUpdateInProgressError extends Error {
 }
 
 const defaultRuntime: DaemonSelfUpdateRuntime = {
-  npm: npmGlobalPaseoCli,
+  feed: clawMuseDaemonFeedUpdater,
   installOrigin: daemonInstallOriginRuntime,
 };
 
@@ -64,42 +62,22 @@ export class DaemonSelfUpdater {
     this.inProgress = true;
     try {
       input.onProgress("starting");
-      const npmOptions = {
-        prefix: resolveNpmGlobalPrefix(
-          this.runtime.installOrigin.resolveCurrentServerPackageRoot(),
-        ),
-      };
-      const install = await this.runtime.npm.inspect(npmOptions);
-      const unsupportedReason = validateDaemonInstallOrigin(
-        install,
+      const currentServerPackageRoot = this.runtime.installOrigin.resolveCurrentServerPackageRoot();
+      const installTarget = await this.runtime.feed.resolveInstallTarget(currentServerPackageRoot);
+      const { manifest, target, archiveUrl } = await this.runtime.feed.fetchManifest(
         input.daemonVersion,
-        this.runtime.installOrigin,
       );
-      if (unsupportedReason) {
-        return { success: false, error: unsupportedReason, newVersion: null };
-      }
 
-      input.onProgress("downloading");
-      input.onProgress("installing");
-
-      const result = await this.runtime.npm.installLatest(npmOptions);
-      if (result.exitCode !== 0) {
-        const error =
-          result.stderr.trim() || result.stdout.trim() || `npm exited with code ${result.exitCode}`;
-        input.logger.error(
-          { exitCode: result.exitCode, stderr: result.stderr },
-          "Daemon self-update failed",
-        );
-        return { success: false, error, newVersion: null };
-      }
-
-      const updatedInstall = await this.runtime.npm.inspect(npmOptions).catch((error: unknown) => {
-        input.logger.warn({ err: error }, "Unable to read updated npm package version");
-        return null;
+      const { newVersion } = await this.runtime.feed.downloadAndInstall({
+        installTarget,
+        manifest,
+        target,
+        archiveUrl,
+        onProgress: (phase) => input.onProgress(phase),
       });
 
       input.onProgress("complete");
-      return { success: true, error: null, newVersion: updatedInstall?.version ?? null };
+      return { success: true, error: null, newVersion };
     } catch (error) {
       input.logger.error({ err: error }, "Daemon self-update failed with exception");
       return { success: false, error: getErrorMessage(error), newVersion: null };

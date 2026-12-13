@@ -36,7 +36,7 @@ import { useRelativeTimeTick } from "./use-relative-time-tick";
 function statusText(report: UsageReport, t: TFunction): string | null {
   if (report.status === "available" || report.status === "not_fetched") return null;
   return report.status === "error"
-    ? t("providerUsage.status.error")
+    ? t("providerUsage.status.readFailed")
     : t("providerUsage.status.unavailable");
 }
 
@@ -167,7 +167,8 @@ function UsageCardBody({
   const { t } = useTranslation();
   const { windows, balances, details, retained, successfulAt, forecastAt, messages, notice } =
     report;
-  const footer = entry.account.label ?? null;
+  const rawFooter = entry.account.label ?? null;
+  const footer = !display.showAccountEmail && rawFooter?.includes("@") ? null : rawFooter;
   // A notice already says the report was never fetched.
   const showsFreshness = showsFreshnessInline && !notice;
   return (
@@ -179,7 +180,7 @@ function UsageCardBody({
       ) : null}
 
       {messages.length > 0 ? (
-        <Text style={styles.error} testID="usage-login-error">
+        <Text style={styles.notice} testID="usage-login-error">
           {messages.join("\n")}
         </Text>
       ) : null}

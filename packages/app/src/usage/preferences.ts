@@ -22,6 +22,8 @@ export interface UsagePreferences {
   cardOrder: string[];
   /** Explicit per-report visibility overrides; absent IDs follow the host's `defaultEnabled` hint. */
   cardVisibility: Record<string, boolean>;
+  /** Whether account email addresses are shown in usage cards and the quota overview. */
+  showAccountEmail: boolean;
 }
 
 export const DEFAULT_USAGE_PREFERENCES: UsagePreferences = {
@@ -30,6 +32,7 @@ export const DEFAULT_USAGE_PREFERENCES: UsagePreferences = {
   serverId: null,
   cardOrder: [],
   cardVisibility: {},
+  showAccountEmail: true,
 };
 
 const pinsSchema = z.array(z.object({ sourceId: z.string(), windowId: z.string() }));
@@ -48,6 +51,7 @@ export const UsagePreferencesSchema = z
     cardVisibility: cardVisibilitySchema,
     // COMPAT(usageCardsOff): replaced by cardVisibility in v0.18, remove after 2027-05-22.
     cardsOff: reportIdsSchema,
+    showAccountEmail: z.boolean().optional().catch(true),
   })
   .transform(
     ({
@@ -58,6 +62,7 @@ export const UsagePreferencesSchema = z
       cardOrder,
       cardVisibility,
       cardsOff,
+      showAccountEmail,
     }): UsagePreferences => {
       const legacyPins = pinned && pinned.length > 0 ? pinned : null;
       const legacyVisibility =
@@ -70,6 +75,7 @@ export const UsagePreferencesSchema = z
         serverId,
         cardOrder: cardOrder ?? [],
         cardVisibility: cardVisibility ?? legacyVisibility,
+        showAccountEmail: showAccountEmail ?? true,
       };
     },
   )
@@ -224,4 +230,11 @@ export function setUsageCardOn(
     ...preferences,
     cardVisibility: { ...preferences.cardVisibility, [reportId]: on },
   };
+}
+
+export function setUsageShowAccountEmail(
+  preferences: UsagePreferences,
+  showAccountEmail: boolean,
+): UsagePreferences {
+  return { ...preferences, showAccountEmail };
 }

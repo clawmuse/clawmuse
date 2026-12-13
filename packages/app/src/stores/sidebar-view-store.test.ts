@@ -58,6 +58,19 @@ describe("sidebar view store", () => {
     expect(useSidebarViewStore.getState().hostFilters).toEqual([]);
   });
 
+  it("keeps the current selection stable when tapping the active host or all hosts again", () => {
+    const store = useSidebarViewStore.getState();
+    store.clearHostFilters();
+    expect(useSidebarViewStore.getState()).toBe(store);
+    store.selectOnlyHost("host-a");
+    const selected = useSidebarViewStore.getState();
+    store.selectOnlyHost("host-a");
+    expect(useSidebarViewStore.getState()).toBe(selected);
+    store.toggleHostFilter("host-b");
+    store.selectOnlyHost("host-a");
+    expect(useSidebarViewStore.getState().hostFilters).toEqual(["host-a"]);
+  });
+
   it("replaces a multi-host filter with one host", () => {
     const store = useSidebarViewStore.getState();
     store.toggleHostFilter("host-a");

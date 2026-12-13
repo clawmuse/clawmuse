@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { Usage } from "./usage.js";
+import { parseLoginStatusEmail, Usage } from "./usage.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -16,7 +16,13 @@ it("discovers the resolved account and maps the CLI's quota buckets", async () =
   await writeFile(
     cli,
     `
-    if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(['-p', '/usage', '--output-format', 'json'])) process.exit(2);
+    const args = process.argv.slice(2);
+    if (JSON.stringify(args) === JSON.stringify(['login', '--status'])) {
+      const email = process.env.HOME?.endsWith('-other') ? 'other@gmail.com' : 'alice@gmail.com';
+      console.log('Signed in as ' + email + ' (Google OAuth).');
+      process.exit(0);
+    }
+    if (JSON.stringify(args) !== JSON.stringify(['usage', '--json'])) process.exit(2);
     console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [
       { name: 'Gemini Models', buckets: [
         { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.25, reset_time: '2026-11-19T14:25:08Z' },
@@ -35,6 +41,7 @@ it("discovers the resolved account and maps the CLI's quota buckets", async () =
   const source = usage.registration();
   const accounts = await source.discover({ kind: "global", launch });
   expect(accounts).toHaveLength(1);
+  expect(accounts[0]?.label).toBe("alice@gmail.com");
   expect(
     await source.discover({
       kind: "session",
@@ -60,6 +67,7 @@ it("discovers the resolved account and maps the CLI's quota buckets", async () =
     env: otherLaunch.env,
     launch: otherLaunch,
   });
+  expect(other[0]?.label).toBe("other@gmail.com");
   expect(other[0]?.key).not.toBe(accounts[0]?.key);
   expect(other[0]?.input).not.toEqual(accounts[0]?.input);
   expect(await source.fetch(accounts[0]!.input)).toMatchObject({
@@ -110,14 +118,14 @@ it("uses compact group and period shorthands when multiple groups are reported",
   expect(await source.fetch(account!.input)).toMatchObject({
     status: "available",
     windows: [
+      { id: "gemini-5h", label: "Gemini · 5h", shortLabel: "Gemini 5h" },
       {
         id: "gemini-weekly",
         label: "Gemini · Weekly",
         shortLabel: "Gemini wk",
         durationSeconds: 604_800,
       },
-      { id: "gemini-5h", label: "Gemini · 5h", shortLabel: "Gemini 5h" },
-      { id: "3p-weekly", label: "Claude and GPT · Weekly", shortLabel: "Claude and GPT wk" },
+      { id: "3p-weekly", label: "Claude/GPT · Weekly", shortLabel: "Claude/GPT wk" },
     ],
   });
 });
@@ -176,15 +184,15 @@ it("maps agy's real /usage output and hides the reset time of an untouched windo
   expect(await source.fetch(account!.input)).toMatchObject({
     status: "available",
     windows: [
+      { id: "gemini-5h", label: "Gemini · 5h", resetsAt: "2026-12-01T11:03:55Z" },
       {
         id: "gemini-weekly",
         label: "Gemini · Weekly",
         usedPct: expect.closeTo(6.76, 2),
         resetsAt: "2026-12-08T06:03:55Z",
       },
-      { id: "gemini-5h", label: "Gemini · 5h", resetsAt: "2026-12-01T11:03:55Z" },
-      { id: "3p-weekly", label: "Claude and GPT · Weekly", usedPct: 0, resetsAt: null },
-      { id: "3p-5h", label: "Claude and GPT · 5h", usedPct: 0, resetsAt: null },
+      { id: "3p-5h", label: "Claude/GPT · 5h", usedPct: 0, resetsAt: null },
+      { id: "3p-weekly", label: "Claude/GPT · Weekly", usedPct: 0, resetsAt: null },
     ],
   });
 });
@@ -195,11 +203,18 @@ it("reports API key sign-in as having no subscription quota", async () => {
   const cli = path.join(directory, "cli.cjs");
   await writeFile(
     cli,
-    `console.log(JSON.stringify({ status: 'ERROR', error: '/usage is not supported when authenticated with GEMINI_API_KEY' }));`,
+    `
+    if (process.argv[2] === 'login') {
+      process.stderr.write("Error: not signed in; run 'agy login' to sign in\\n");
+      process.exit(1);
+    }
+    console.log(JSON.stringify({ status: 'ERROR', error: '/usage is not supported when authenticated with GEMINI_API_KEY' }));
+    `,
   );
   const launch = { command: process.execPath, args: [cli, "acp"], env: { HOME: directory } };
   const source = new Usage().registration();
   const [account] = await source.discover({ kind: "global", launch });
+  expect(account?.label).toBeUndefined();
   expect(await source.fetch(account!.input)).toEqual({
     status: "unavailable",
     problem: {
@@ -208,4 +223,71 @@ it("reports API key sign-in as having no subscription quota", async () => {
         "Antigravity reports quota only for Google sign-in. API key billing has no subscription quota.",
     },
   });
+});
+
+it("deduplicates launches signed in to the same Google account and updates after account switch", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "paseo-antigravity-usage-"));
+  directories.push(directory);
+  const stateFile = path.join(directory, "email.txt");
+  const cli = path.join(directory, "cli.cjs");
+  await writeFile(stateFile, "Alice@gmail.com");
+  await writeFile(
+    cli,
+    `
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    if (args[0] === 'login' && args[1] === '--status') {
+      const email = fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8').trim();
+      console.log('Signed in as ' + email + ' (Google OAuth).');
+      process.exit(0);
+    }
+    console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [
+      { name: 'Gemini Models', buckets: [
+        { id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.9 }
+      ] }
+    ] } } }));
+    `,
+  );
+  let now = 1_000;
+  const source = new Usage({ now: () => now, statusCacheTtlMs: 10_000 }).registration();
+  const launchA = {
+    command: process.execPath,
+    args: [cli, "acp"],
+    env: { HOME: `${directory}-a` },
+  };
+  const launchB = {
+    command: process.execPath,
+    args: [cli, "acp"],
+    env: { HOME: `${directory}-b` },
+  };
+
+  const [firstA] = await source.discover({ kind: "global", launch: launchA });
+  await writeFile(stateFile, "alice@gmail.com");
+  const [firstB] = await source.discover({ kind: "global", launch: launchB });
+  expect(firstA?.label).toBe("Alice@gmail.com");
+  expect(firstB?.label).toBe("alice@gmail.com");
+  expect(firstA?.key).toBe(firstB?.key);
+
+  // Switching account and refreshing invalidates the cached email on the next discovery.
+  await writeFile(stateFile, "bob@gmail.com");
+  await source.fetch(firstA!.input);
+  const [switched] = await source.discover({ kind: "global", launch: launchA });
+  expect(switched?.label).toBe("bob@gmail.com");
+  expect(switched?.key).not.toBe(firstA?.key);
+
+  // Cache also refreshes once TTL elapses.
+  await writeFile(stateFile, "carol@gmail.com");
+  now += 10_001;
+  const [afterTtl] = await source.discover({ kind: "global", launch: launchA });
+  expect(afterTtl?.label).toBe("carol@gmail.com");
+  expect(afterTtl?.key).not.toBe(switched?.key);
+});
+
+it("parses email addresses from agy login --status output", () => {
+  expect(parseLoginStatusEmail("Signed in as endtonet@gmail.com (Google OAuth).\n")).toBe(
+    "endtonet@gmail.com",
+  );
+  expect(parseLoginStatusEmail("Signed in as user+work@company.co.")).toBe("user+work@company.co");
+  expect(parseLoginStatusEmail("Error: not signed in; run 'agy login' to sign in")).toBeUndefined();
+  expect(parseLoginStatusEmail("")).toBeUndefined();
 });

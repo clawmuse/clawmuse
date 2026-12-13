@@ -23,11 +23,23 @@ export interface MobileUsageWidgetDetail {
   legend: { label: string; color: string }[];
 }
 
+interface MobileUsageWidgetWindow {
+  id?: string;
+  period?: "session" | "weekly";
+  label: string;
+  remainingPercent: number;
+  color: string;
+  resetsAtMs: number | null;
+  unusedAtReset: boolean;
+}
+
 export interface MobileUsageWidgetSource {
   id: string;
   kind: "subscription" | "balance";
   name: string;
-  logo: "claude" | "codex" | "grok" | "kimi" | "cindy" | null;
+  providerLabel?: string;
+  hostNames?: string[];
+  logo: "claude" | "codex" | "antigravity" | "grok" | "kimi" | "cindy" | null;
   monogram: string;
   value: string | null;
   unit: string | null;
@@ -42,6 +54,7 @@ export interface MobileUsageWidgetSource {
   resetsAtMs: number | null;
   unusedAtReset?: boolean;
   detail?: MobileUsageWidgetDetail;
+  windows?: MobileUsageWidgetWindow[];
 }
 
 export interface MobileUsageWidgetDay {
@@ -229,6 +242,21 @@ function shouldReplaceMergedSource(
   return candidate.updatedAtMs > existing.updatedAtMs;
 }
 
+function mergeHostNames(
+  first: readonly string[] | undefined,
+  second: readonly string[] | undefined,
+): string[] | undefined {
+  const merged: string[] = [];
+  for (const list of [first, second]) {
+    if (!list) continue;
+    for (const raw of list) {
+      const name = raw.trim();
+      if (name && !merged.includes(name)) merged.push(name);
+    }
+  }
+  return merged.length > 0 ? merged : undefined;
+}
+
 function upsertMergedSource(
   map: Map<string, MergedSourceRecord>,
   key: string,
@@ -240,21 +268,31 @@ function upsertMergedSource(
     return;
   }
   const emphasized = existing.source.emphasized || candidate.source.emphasized;
+  const hostNames = mergeHostNames(existing.source.hostNames, candidate.source.hostNames);
   if (shouldReplaceMergedSource(existing, candidate)) {
+    const nextSource: MobileUsageWidgetSource = {
+      ...candidate.source,
+      emphasized,
+      ...(hostNames ? { hostNames } : {}),
+    };
     map.set(key, {
       deviceId: candidate.deviceId,
-      source:
-        emphasized === candidate.source.emphasized
-          ? candidate.source
-          : { ...candidate.source, emphasized },
+      source: nextSource,
       updatedAtMs: candidate.updatedAtMs,
     });
     return;
   }
-  if (emphasized !== existing.source.emphasized) {
+  const hostNamesChanged =
+    (hostNames?.length ?? 0) !== (existing.source.hostNames?.length ?? 0) ||
+    (hostNames?.some((name, idx) => existing.source.hostNames?.[idx] !== name) ?? false);
+  if (emphasized !== existing.source.emphasized || hostNamesChanged) {
     map.set(key, {
       ...existing,
-      source: { ...existing.source, emphasized },
+      source: {
+        ...existing.source,
+        emphasized,
+        ...(hostNames ? { hostNames } : {}),
+      },
     });
   }
 }
@@ -280,6 +318,17 @@ function assignUniqueMergedSourceIds(
   return result;
 }
 
+function extractSourceGroupKey(sourceId: string): string | null {
+  const marker = ":group:";
+  const index = sourceId.lastIndexOf(marker);
+  if (index < 0) return null;
+  const slug = sourceId
+    .slice(index + marker.length)
+    .trim()
+    .toLowerCase();
+  return slug || null;
+}
+
 function mergeWidgetSources(
   entries: readonly {
     id: string;
@@ -291,11 +340,17 @@ function mergeWidgetSources(
 
   for (const entry of entries) {
     const updatedAtMs = entry.state.snapshot.updatedAtMs ?? entry.state.snapshot.generatedAtMs;
-    for (const source of entry.state.snapshot.sources) {
+    const fallbackHostNames = entry.state.deviceName.trim() ? [entry.state.deviceName.trim()] : [];
+    for (const rawSource of entry.state.snapshot.sources) {
+      const hostNames = mergeHostNames(rawSource.hostNames, fallbackHostNames);
+      const source = hostNames ? { ...rawSource, hostNames } : rawSource;
       const normalizedName = source.name.trim().toLowerCase();
       const candidate: MergedSourceRecord = { deviceId: entry.id, source, updatedAtMs };
       if (source.kind === "subscription") {
-        const key = `${source.logo ?? ""}:${normalizedName}`;
+        const groupKey = extractSourceGroupKey(source.id);
+        const key = groupKey
+          ? `${source.logo ?? ""}:${normalizedName}:${groupKey}`
+          : `${source.logo ?? ""}:${normalizedName}`;
         upsertMergedSource(subscriptions, key, candidate);
       } else {
         const key = `${source.logo ?? ""}:${normalizedName}:${(source.unit ?? "").trim().toLowerCase()}`;
@@ -985,6 +1040,7 @@ function mapSourceLogo(providerId: string): MobileUsageWidgetSource["logo"] {
   const normalized = providerId.toLowerCase();
   if (normalized.includes("claude")) return "claude";
   if (normalized.includes("codex") || normalized.includes("openai")) return "codex";
+  if (normalized.includes("antigravity")) return "antigravity";
   if (normalized.includes("grok") || normalized.includes("xai")) return "grok";
   if (normalized.includes("kimi") || normalized.includes("moonshot")) return "kimi";
   if (
@@ -1086,7 +1142,7 @@ function computeLegendSubLevel(unusedAtReset: boolean, leftHours: number): Usage
   return "normal";
 }
 
-function formatShortResetDuration(
+export function formatShortResetDuration(
   resetsAtMs: number | null,
   nowMs: number,
   strings: Record<string, string>,
@@ -1118,8 +1174,85 @@ function formatShortResetDuration(
   return render("durationShort.minutes", { m: String(m) });
 }
 
-function shortWindowTag(window: UsageWindow): string {
-  if (window.shortLabel) return window.shortLabel;
+function shortenWidgetWindowLabel(label: string): string {
+  return label
+    .trim()
+    .replace(/\bclaude\s*(?:and|&)\s*gpt\b/gi, "Claude/GPT")
+    .replace(/\s+/g, " ");
+}
+
+function normalizeAntigravityGroupLabel(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/(?:^|\s+)models$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (/^claude\s*(?:and|&|\/)\s*gpt$/i.test(cleaned)) return "Claude/GPT";
+  return cleaned;
+}
+
+function extractAntigravityWindowGroup(window: UsageWindow): string | null {
+  const dotIndex = window.label.indexOf(" · ");
+  if (dotIndex > 0) {
+    return normalizeAntigravityGroupLabel(window.label.slice(0, dotIndex));
+  }
+  const shortMatch = /^(.+?)\s+(?:5h|wk|mo|7d|30d|weekly|monthly)$/i.exec(
+    (window.shortLabel ?? "").trim(),
+  );
+  if (shortMatch?.[1]) {
+    return normalizeAntigravityGroupLabel(shortMatch[1]);
+  }
+  const id = window.id.toLowerCase();
+  if (id.startsWith("gemini-") || id.startsWith("gemini_")) return "Gemini";
+  if (id.startsWith("3p-") || id.startsWith("3p_")) return "Claude/GPT";
+  return null;
+}
+
+function antigravityGroupSlug(label: string): string {
+  return (
+    label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "group"
+  );
+}
+
+function widgetWindowPeriod(
+  window: UsageWindow,
+  stripGroup = false,
+): MobileUsageWidgetWindow["period"] {
+  const id = window.id.toLowerCase().replaceAll("-", "_");
+  const tag = (window.shortLabel || window.label).trim().toLowerCase();
+  if (id === "five_hour" || id === "session" || tag === "5h") return "session";
+  if (id === "weekly" || tag === "wk" || tag === "7d") return "weekly";
+  if (stripGroup) {
+    if (
+      window.durationSeconds === 18_000 ||
+      /(?:^|[-_ ·])(?:5h|five[_ -]?hour|session)\b/i.test(
+        `${window.id} ${window.shortLabel ?? ""} ${window.label}`,
+      )
+    ) {
+      return "session";
+    }
+    if (
+      window.durationSeconds === 604_800 ||
+      /(?:^|[-_ ·])(?:wk|7d|weekly)\b/i.test(
+        `${window.id} ${window.shortLabel ?? ""} ${window.label}`,
+      )
+    ) {
+      return "weekly";
+    }
+  }
+  return undefined;
+}
+
+function shortWindowTag(window: UsageWindow, stripGroup = false): string {
+  if (stripGroup) {
+    const period = widgetWindowPeriod(window, true);
+    if (period === "session") return "5h";
+    if (period === "weekly") return "wk";
+  }
+  if (window.shortLabel) return shortenWidgetWindowLabel(window.shortLabel);
   const id = `${window.id} ${window.label}`.toLowerCase();
   if (
     id.includes("5h") ||
@@ -1135,7 +1268,13 @@ function shortWindowTag(window: UsageWindow): string {
   if (id.includes("month") || id.includes("30d") || id.includes("月")) {
     return "30d";
   }
-  return window.label.slice(0, 6);
+  return shortenWidgetWindowLabel(window.label).slice(0, 6);
+}
+
+function windowPeriodSortRank(period: MobileUsageWidgetWindow["period"]): number {
+  if (period === "session") return 0;
+  if (period === "weekly") return 1;
+  return 2;
 }
 
 function resolveQuotaReading(entry: UsageReportEntry): {
@@ -1174,27 +1313,39 @@ function buildSubscriptionSourceFromReport(
   activeProviders: ReadonlySet<string>,
   nowMs: number,
   strings: Record<string, string>,
+  options?: {
+    idOverride?: string;
+    subOverride?: string | null;
+    stripGroup?: boolean;
+  },
 ): MobileUsageWidgetSource | null {
   const { windows } = content;
   if (windows.length === 0) return null;
 
+  const stripGroup = options?.stripGroup ?? false;
   const logo = mapSourceLogo(entry.sourceId);
   const displayName = entry.account.label?.trim() || entry.sourceLabel || entry.sourceId;
   const monogram = (displayName[0] ?? entry.sourceId[0] ?? "?").toUpperCase();
+  const subLabel =
+    options?.subOverride !== undefined ? options.subOverride : (content.planLabel ?? null);
 
-  const evaluated = windows.map((window) => {
-    const remainingPct = resolveWindowRemainingPct(window);
-    const resetsAtMs = parseResetsAtMs(window.resetsAt);
-    const durationMin = windowDurationMinutes(window);
-    return {
-      window,
-      remainingPct,
-      resetsAtMs,
-      durationMin,
-      timeFraction: computeTimeFraction(durationMin, resetsAtMs, nowMs),
-      unusedAtReset: willLeaveQuotaUnused(remainingPct, durationMin, resetsAtMs, nowMs),
-    };
-  });
+  const evaluated = windows
+    .map((window) => {
+      const remainingPct = resolveWindowRemainingPct(window);
+      const resetsAtMs = parseResetsAtMs(window.resetsAt);
+      const durationMin = windowDurationMinutes(window);
+      const period = widgetWindowPeriod(window, stripGroup);
+      return {
+        window,
+        period,
+        remainingPct,
+        resetsAtMs,
+        durationMin,
+        timeFraction: computeTimeFraction(durationMin, resetsAtMs, nowMs),
+        unusedAtReset: willLeaveQuotaUnused(remainingPct, durationMin, resetsAtMs, nowMs),
+      };
+    })
+    .sort((left, right) => windowPeriodSortRank(left.period) - windowPeriodSortRank(right.period));
 
   // Choose the tightest window (lowest remaining percentage) for the primary tube reading.
   const tightest = evaluated.reduce((best, current) =>
@@ -1224,7 +1375,7 @@ function buildSubscriptionSourceFromReport(
     const leftHours =
       item.resetsAtMs !== null ? (item.resetsAtMs - nowMs) / 3_600_000 : Number.POSITIVE_INFINITY;
     return {
-      window: shortWindowTag(item.window),
+      window: shortWindowTag(item.window, stripGroup),
       value: String(Math.round(item.remainingPct)),
       unit: "%",
       sub: sub || null,
@@ -1235,7 +1386,7 @@ function buildSubscriptionSourceFromReport(
 
   const detail: MobileUsageWidgetDetail = {
     title: displayName,
-    plan: content.planLabel ?? "",
+    plan: subLabel ?? "",
     rings,
     bigValue: String(remaining),
     bigUnit: "%",
@@ -1248,16 +1399,29 @@ function buildSubscriptionSourceFromReport(
     })),
   };
 
+  const widgetWindows = evaluated.map(
+    (item, index): MobileUsageWidgetWindow => ({
+      id: item.window.id,
+      period: item.period,
+      label: shortWindowTag(item.window, stripGroup) || shortenWidgetWindowLabel(item.window.label),
+      remainingPercent: Math.round(item.remainingPct),
+      color: ringColorForSource(logo, index, levelFromRemainingPercent(item.remainingPct)),
+      resetsAtMs: item.resetsAtMs,
+      unusedAtReset: item.unusedAtReset,
+    }),
+  );
+
   return {
-    id: entry.id,
+    id: options?.idOverride ?? entry.id,
     kind: "subscription",
     name: displayName,
+    providerLabel: entry.sourceLabel || entry.sourceId,
     logo,
     monogram,
     value: String(remaining),
     unit: "%",
     label: null,
-    sub: content.planLabel ?? null,
+    sub: subLabel,
     level,
     fill,
     reserve: false,
@@ -1267,7 +1431,76 @@ function buildSubscriptionSourceFromReport(
     resetsAtMs: tightest.resetsAtMs,
     unusedAtReset: anyUnusedAtReset,
     detail,
+    windows: widgetWindows.slice(0, 3),
   };
+}
+
+function buildSubscriptionSourcesFromReport(
+  entry: Pick<UsageReportEntry, "id" | "sourceId" | "sourceLabel" | "account">,
+  content: AvailableUsageReport,
+  stale: boolean,
+  activeProviders: ReadonlySet<string>,
+  nowMs: number,
+  strings: Record<string, string>,
+): MobileUsageWidgetSource[] {
+  if (entry.sourceId.toLowerCase() === "antigravity") {
+    const activeWindows = content.windows.filter(
+      (window) => window.remainingPct != null || window.usedPct != null,
+    );
+    if (activeWindows.length === 0) return [];
+    const grouped = new Map<string, UsageWindow[]>();
+    for (const window of activeWindows) {
+      const group = extractAntigravityWindowGroup(window) ?? "";
+      const bucket = grouped.get(group);
+      if (bucket) {
+        bucket.push(window);
+      } else {
+        grouped.set(group, [window]);
+      }
+    }
+    const namedGroups = [...grouped.entries()].filter(([group]) => group.length > 0);
+    if (namedGroups.length > 1 && namedGroups.length === grouped.size) {
+      const rows: MobileUsageWidgetSource[] = [];
+      for (const [groupLabel, groupWindows] of namedGroups) {
+        const sub = content.planLabel ? `${groupLabel} · ${content.planLabel}` : groupLabel;
+        const built = buildSubscriptionSourceFromReport(
+          entry,
+          { ...content, windows: groupWindows },
+          stale,
+          activeProviders,
+          nowMs,
+          strings,
+          {
+            idOverride: `${entry.id}:group:${antigravityGroupSlug(groupLabel)}`,
+            subOverride: sub,
+            stripGroup: true,
+          },
+        );
+        if (built) rows.push(built);
+      }
+      return rows;
+    }
+    const built = buildSubscriptionSourceFromReport(
+      entry,
+      { ...content, windows: activeWindows },
+      stale,
+      activeProviders,
+      nowMs,
+      strings,
+      { stripGroup: true },
+    );
+    return built ? [built] : [];
+  }
+
+  const built = buildSubscriptionSourceFromReport(
+    entry,
+    content,
+    stale,
+    activeProviders,
+    nowMs,
+    strings,
+  );
+  return built ? [built] : [];
 }
 
 function resolveBalanceTotal(balance: UsageBalance): number | null {
@@ -1325,6 +1558,7 @@ function buildBalanceSource(
     id: `${entry.id}:balance:${balance.id}`,
     kind: "balance",
     name: displayName,
+    providerLabel: entry.sourceLabel || entry.sourceId,
     logo,
     monogram,
     value: formatBalanceAmount(rawAmount),
@@ -1398,6 +1632,8 @@ export function buildWidgetLocalizedStrings(locale: string): Record<string, stri
   if (isZh) {
     return {
       today: "今天",
+      yesterday: "昨天",
+      lastSevenDays: "近 7 天",
       dailyAverage: "日均",
       paid: "实付",
       reportedCost: "已上报费用",
@@ -1426,6 +1662,8 @@ export function buildWidgetLocalizedStrings(locale: string): Record<string, stri
   }
   return {
     today: "Today",
+    yesterday: "Yesterday",
+    lastSevenDays: "Last 7 days",
     dailyAverage: "Daily avg",
     paid: "Paid",
     reportedCost: "Reported cost",
@@ -1460,6 +1698,7 @@ export interface BuildHostUsageWidgetSnapshotInput {
   serviceUsages?: readonly ClawMuseStatusUsage[];
   agents: readonly AgentUsageSample[];
   dailyUsage?: UsageDailyHistory;
+  deviceName?: string;
   locale: string;
   nowMs?: number;
 }
@@ -1478,7 +1717,7 @@ function collectSourcesFromReports(
     if (!reading) continue;
     const { report, stale, fetchedAt } = reading;
     const countBefore = sources.length;
-    const subscription = buildSubscriptionSourceFromReport(
+    const subscriptions = buildSubscriptionSourcesFromReport(
       entry,
       report,
       stale,
@@ -1487,8 +1726,10 @@ function collectSourcesFromReports(
       strings,
     );
     // A transient failure can retain a visible reading, but must not restore one already removed.
-    if (subscription && (!stale || !previousSourceIds || previousSourceIds.has(subscription.id))) {
-      sources.push(subscription);
+    for (const subscription of subscriptions) {
+      if (!stale || !previousSourceIds || previousSourceIds.has(subscription.id)) {
+        sources.push(subscription);
+      }
     }
     for (const balance of report.balances ?? []) {
       const builtBalance = buildBalanceSource(
@@ -1513,6 +1754,44 @@ function collectSourcesFromReports(
     }
   }
   return { sources, updatedAtMs };
+}
+
+function widgetSourceResetOrder(source: MobileUsageWidgetSource, nowMs: number): [number, number] {
+  let weekly = Number.POSITIVE_INFINITY;
+  let other = Number.POSITIVE_INFINITY;
+  for (const window of source.windows ?? []) {
+    const resetsAt = window.resetsAtMs;
+    if (resetsAt == null || !Number.isFinite(resetsAt) || resetsAt <= nowMs) continue;
+    const isWeekly =
+      window.period === "weekly" ||
+      /(^|[:_-])weekly($|[:_-])/i.test(window.id ?? "") ||
+      /\b(?:wk|7d|weekly)\b/i.test(window.label);
+    if (isWeekly) {
+      weekly = Math.min(weekly, resetsAt);
+    } else {
+      other = Math.min(other, resetsAt);
+    }
+  }
+  if (weekly !== Number.POSITIVE_INFINITY) return [0, weekly];
+  if (other !== Number.POSITIVE_INFINITY) return [1, other];
+  return [2, 0];
+}
+
+/**
+ * Sorts overview rows by soonest upcoming weekly reset, followed by other upcoming resets,
+ * then balances or accounts without a future reset time. Ties keep their existing order.
+ */
+export function sortWidgetSourcesByReset(
+  sources: readonly MobileUsageWidgetSource[],
+  nowMs: number,
+): MobileUsageWidgetSource[] {
+  return sources
+    .map((source) => {
+      const [group, resetsAt] = widgetSourceResetOrder(source, nowMs);
+      return { source, group, resetsAt };
+    })
+    .sort((a, b) => a.group - b.group || a.resetsAt - b.resetsAt)
+    .map(({ source }) => source);
 }
 
 export function buildHostUsageWidgetSnapshot(input: BuildHostUsageWidgetSnapshotInput): {
@@ -1541,16 +1820,24 @@ export function buildHostUsageWidgetSnapshot(input: BuildHostUsageWidgetSnapshot
     );
   }
 
+  const trimmedDeviceName = input.deviceName?.trim();
+  const annotatedSources = trimmedDeviceName
+    ? sources.map((source) => ({
+        ...source,
+        hostNames: mergeHostNames(source.hostNames, [trimmedDeviceName]),
+      }))
+    : sources;
+
   const usage = toWidgetUsageHistory(input.dailyUsage, "local");
 
   return {
     snapshot: {
       version: 1,
       generatedAtMs: nowMs,
-      updatedAtMs: updatedAtMs ?? (sources.length > 0 ? nowMs : null),
+      updatedAtMs: updatedAtMs ?? (annotatedSources.length > 0 ? nowMs : null),
       locale: input.locale,
       moneySymbol: "$",
-      sources,
+      sources: annotatedSources,
       usage,
       strings,
     },

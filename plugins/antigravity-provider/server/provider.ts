@@ -19,7 +19,7 @@ import {
   modes,
   DEFAULT_MODE,
 } from "./internal/catalog.js";
-import { DriverProcess } from "./internal/process.js";
+import { acpStdioArgs, DriverProcess } from "./internal/process.js";
 import { Session } from "./internal/session.js";
 import { CredentialMonitor } from "./internal/credentials.js";
 import { resolveAntigravityDataDir } from "./internal/data-dir.js";
@@ -157,14 +157,13 @@ async function discoverAcpCatalog(
   launch: ProviderLaunch,
   cwd?: string,
 ): Promise<ProviderCatalog | undefined> {
-  if (!launch.args.includes("acp")) return undefined;
   const version = await readAgyVersion(launch).catch(() => undefined);
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "");
   if (!match) return undefined;
   const [, major, minor, patch] = match.map(Number);
   if (major < 1 || (major === 1 && (minor < 5 || (minor === 5 && patch < 14)))) return undefined;
   const connection = await acpCatalogProvider.connect({
-    launch,
+    launch: { ...launch, args: acpStdioArgs(launch.args) },
     versions: [1],
     capabilities: [],
   });

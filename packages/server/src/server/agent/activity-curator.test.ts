@@ -442,8 +442,8 @@ second line'`,
       type: "text",
       mimeType: "text/plain",
       contextKind: "chat_history",
-      title: "Chat history",
     });
+    expect(result.attachment.title).toBeUndefined();
     expect(result.attachment.text).toMatch(/^<chat-history-summary>\n/);
     expect(result.attachment.text).toMatch(/\n<\/chat-history-summary>$/);
     expect(result.attachment.text).toContain("Source agent: Source Agent");

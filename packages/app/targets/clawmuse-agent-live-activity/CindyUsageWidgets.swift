@@ -390,7 +390,7 @@ struct QuotaAccessoryStrip: View {
     }
     .frame(maxWidth: .infinity)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(source.name), \(source.value ?? source.label ?? "—") \(source.unit ?? ""), \(when)")
+    .accessibilityLabel("\(source.isSplitGroup && source.sub != nil ? "\(source.name) \(source.sub!)" : source.name), \(source.value ?? source.label ?? "—") \(source.unit ?? ""), \(when)")
   }
 
 }
@@ -460,14 +460,25 @@ extension WidgetState {
     let now = Date().timeIntervalSince1970 * 1000
     let hour = 3_600_000.0
     func source(_ id: String, _ logo: String, _ name: String, _ value: Double, reset: Double, emphasized: Bool = false) -> WidgetSource {
-      WidgetSource(id: id, kind: "subscription", name: name, logo: logo, monogram: String(name.prefix(1)).uppercased(),
+      let weekly = reset > 5
+      let color = logo == "claude" ? "claude" : "codex"
+      let reading = WidgetQuotaWindow(period: weekly ? "weekly" : "session", label: weekly ? "wk" : "5h",
+                                      remainingPercent: Int(value * 100), color: color,
+                                      resetsAtMs: now + reset * hour, unusedAtReset: false)
+      let companion = WidgetQuotaWindow(period: weekly ? "session" : "weekly", label: weekly ? "5h" : "wk",
+                                        remainingPercent: min(100, Int(value * 100) + 10), color: color,
+                                        resetsAtMs: now + (weekly ? 3 : 48) * hour, unusedAtReset: false)
+      return WidgetSource(id: id, kind: "subscription", name: name, logo: logo, monogram: String(name.prefix(1)).uppercased(),
                    value: String(Int(value * 100)), unit: "%", label: nil, level: value <= 0.1 ? "error" : value <= 0.3 ? "warn" : "normal",
-                   fill: value, reserve: false, emphasized: emphasized, when: "", resetsAtMs: now + reset * hour)
+                   fill: value, reserve: false, emphasized: emphasized, when: "", resetsAtMs: now + reset * hour,
+                   windows: weekly ? [companion, reading] : [reading, companion])
     }
     var days: [String] = []
     var daily: [WidgetDay] = []
     let calendar = Calendar.current
     let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
     formatter.dateFormat = "yyyy-MM-dd"
     for i in 0..<30 {
       let date = calendar.date(byAdding: .day, value: i - 29, to: Date()) ?? Date()

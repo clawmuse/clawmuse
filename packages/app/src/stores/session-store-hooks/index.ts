@@ -97,10 +97,22 @@ export function useWorkspaceDirectory(
 export function useWorkspaceStructure(
   serverIds: string[],
   workspaceSort?: WorkspaceSort,
+  allServerIds?: readonly string[],
 ): WorkspaceStructure {
+  // Keep just the "All" selector alongside the current filter. A host switch
+  // should not discard its merged directory, or keep every filter combination.
+  const selectAll = useMemo(
+    () => allServerIds && createWorkspaceStructureProjectsSelector(allServerIds, workspaceSort),
+    [allServerIds, workspaceSort],
+  );
   const selectProjects = useMemo(
-    () => createWorkspaceStructureProjectsSelector(serverIds, workspaceSort),
-    [serverIds, workspaceSort],
+    () =>
+      selectAll &&
+      allServerIds?.length === serverIds.length &&
+      serverIds.every((id, index) => id === allServerIds[index])
+        ? selectAll
+        : createWorkspaceStructureProjectsSelector(serverIds, workspaceSort),
+    [serverIds, workspaceSort, allServerIds, selectAll],
   );
   const projects = useStoreWithEqualityFn(
     useSessionStore,

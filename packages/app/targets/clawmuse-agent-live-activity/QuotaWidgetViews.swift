@@ -148,16 +148,17 @@ struct SourceColumn: View {
         .frame(height: valueSize + 2, alignment: .bottom)
       TubeView(source: source, width: tubeWidth, height: tubeHeight)
         .padding(.top, stacked ? 6 : 4)
+      let columnName = source.isSplitGroup ? (source.sub ?? source.name) : source.name
       Group {
         if stacked {
           VStack(spacing: 4) {
             LogoMark(source: source, size: nameSize + 1.5).foregroundStyle(WidgetPalette.ink)
-            Text(source.name).lineLimit(1).truncationMode(.tail)
+            Text(columnName).lineLimit(1).truncationMode(.tail)
           }
         } else {
           HStack(spacing: 3) {
             LogoMark(source: source, size: 10).foregroundStyle(WidgetPalette.ink)
-            Text(source.name).lineLimit(1).truncationMode(.tail)
+            Text(columnName).lineLimit(1).truncationMode(.tail)
           }
         }
       }
@@ -220,7 +221,12 @@ struct QuotaWidgetView: View {
         EmptyStateView(title: WidgetText.text("emptyTitle"), body_: WidgetText.text("emptyBody"))
           .padding(16)
       case .snapshot(_, _, let snapshot):
-        if snapshot.sources.isEmpty {
+        if family == .systemLarge {
+          LargeQuotaWidgetView(
+            snapshot: snapshot,
+            format: WidgetFormat(snapshot: snapshot, now: now, language: Locale(identifier: Locale.preferredLanguages.first ?? "en"))
+          )
+        } else if snapshot.sources.isEmpty {
           EmptyStateView(title: WidgetText.text("noSources", locale: format.locale), body_: WidgetText.text("emptyBody", locale: format.locale))
             .padding(16)
         } else if snapshot.sources.count == 1, let source = snapshot.sources.first, let detail = source.detail {
@@ -252,25 +258,6 @@ struct QuotaWidgetView: View {
         }
       }
       .padding(EdgeInsets(top: 13, leading: 8, bottom: 12, trailing: 8))
-    case .systemLarge:
-      let list = Array(sources.prefix(7))
-      VStack(spacing: 0) {
-        let stale = format.staleLabel(minimumHours: 6) != nil
-        Text(format.updatedLabel())
-          .font(.system(size: 11, weight: stale ? .medium : .regular))
-          .foregroundStyle(stale ? WidgetPalette.warn : WidgetPalette.ink3)
-          .frame(maxWidth: .infinity, alignment: .trailing)
-        HStack(alignment: .top, spacing: list.count > 6 ? 2 : 4) {
-          ForEach(list) { source in
-            SourceColumn(source: source, format: format, tubeWidth: 38, tubeHeight: 140,
-                         valueSize: 20, unitSize: 12, nameSize: 10.5, whenSize: 10.5, stacked: true)
-          }
-        }
-        .padding(.top, 10)
-        Spacer(minLength: 8)
-        MonthCard(snapshot: format.snapshot, format: format)
-      }
-      .padding(EdgeInsets(top: 16, leading: 14, bottom: 14, trailing: 14))
     default:
       let list = Array(sources.prefix(6))
       let stale = format.staleLabel(minimumHours: 6)
@@ -289,37 +276,226 @@ struct QuotaWidgetView: View {
   }
 }
 
-/// "Last 30 days · All devices" total with the stacked area chart, as on the Mac panel.
 @available(iOS 17.0, *)
-struct MonthCard: View {
-  let snapshot: WidgetSnapshot?
+private struct LargeQuotaWidgetView: View {
+  let snapshot: WidgetSnapshot
   let format: WidgetFormat
 
   var body: some View {
-    let daily = snapshot?.usage.daily ?? []
-    let totalTokens = daily.reduce(0) { $0 + $1.totalTokens }
-    HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 0) {
-        Text(format.s(snapshot?.usage.scope == "local" ? "monthScopeLocal" : "monthScopeAll"))
-          .font(.system(size: 10.5))
-          .foregroundStyle(WidgetPalette.ink3)
+    let sources = snapshot.sources.prefix(7)
+    let columnCount = 2
+    let stale = format.staleLabel(minimumHours: 6) != nil
+    VStack(spacing: 6) {
+      if sources.isEmpty {
+        EmptyStateView(title: format.s("noSources"), body_: format.s("emptyBody"))
+      } else {
+        Text(format.updatedLabel())
+          .font(.system(size: 10.5, weight: stale ? .medium : .regular))
+          .foregroundStyle(stale ? WidgetPalette.warn : WidgetPalette.ink3)
           .lineLimit(1)
-        if daily.isEmpty {
-          Text(format.s("noHistoryTitle")).font(.system(size: 12)).foregroundStyle(WidgetPalette.ink3)
-        } else {
-          HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(format.tokens(totalTokens)).font(WidgetNumFont.font(22))
-            Text(format.s("tokenUnit")).font(.system(size: 10))
-          }.foregroundStyle(WidgetPalette.ink)
-          Text(format.reportedCost(daily)).font(.system(size: 9)).foregroundStyle(WidgetPalette.ink3)
+          .frame(maxWidth: .infinity, alignment: .trailing)
+        VStack(spacing: sources.count > 5 ? 2 : 5) {
+          ForEach(sources) { source in
+            LargeQuotaAccountRow(source: source, format: format, columnCount: columnCount)
+          }
         }
       }
-      .fixedSize()
-      StackedAreaChart(daily: daily, breakdown: UsageBreakdown(snapshot: snapshot, locale: format.locale, metric: .tokens))
-        .frame(height: 28)
+      if !sources.isEmpty && snapshot.usage.daily.count < 2 {
+        Spacer(minLength: 0)
+      }
+      MonthCard(snapshot: snapshot, format: format)
     }
-    .padding(EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12))
+    .padding(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+  }
+}
+
+@available(iOS 17.0, *)
+private struct LargeQuotaAccountRow: View {
+  let source: WidgetSource
+  let format: WidgetFormat
+  let columnCount: Int
+  @Environment(\.widgetRenderingMode) private var renderingMode
+
+  var body: some View {
+    let subtitle = source.sub ?? source.detail?.plan
+    HStack(spacing: 8) {
+      HStack(spacing: 4) {
+        LogoMark(source: source, size: 11).foregroundStyle(WidgetPalette.ink)
+        VStack(alignment: .leading, spacing: 0) {
+          Text(source.name).font(.system(size: 11, weight: .semibold))
+          if let subtitle, !subtitle.isEmpty {
+            Text(subtitle).font(.system(size: 9)).foregroundStyle(WidgetPalette.ink3)
+          }
+        }
+        .lineLimit(1)
+      }
+      .frame(width: 74, alignment: .leading)
+      if let windows = source.windows, !windows.isEmpty {
+        VStack(alignment: .leading, spacing: 3) {
+          ForEach(Array(stride(from: 0, to: windows.count, by: columnCount)), id: \.self) { start in
+            let end = min(start + columnCount, windows.count)
+            HStack(spacing: 8) {
+              ForEach(Array(start..<end), id: \.self) { index in
+                reading(windows[index])
+              }
+              ForEach(Array((end - start)..<columnCount), id: \.self) { _ in
+                Color.clear.frame(maxWidth: .infinity).frame(height: 1).accessibilityHidden(true)
+              }
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } else if let legend = source.detail?.legend, !legend.isEmpty {
+        // Cached snapshots already carry window readings in the detail legend.
+        VStack(alignment: .leading, spacing: 3) {
+          ForEach(Array(stride(from: 0, to: legend.count, by: columnCount)), id: \.self) { start in
+            let end = min(start + columnCount, legend.count)
+            HStack(spacing: 8) {
+              ForEach(Array(start..<end), id: \.self) { index in
+                let parts = legend[index].label.components(separatedBy: " · ")
+                VStack(alignment: .leading, spacing: 0) {
+                  Text(parts[0]).font(.system(size: 10, weight: .medium))
+                  if parts.count > 1 {
+                    SourceWhen(text: parts.last ?? "", level: "normal", size: 9)
+                  }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              ForEach(Array((end - start)..<columnCount), id: \.self) { _ in
+                Color.clear.frame(maxWidth: .infinity).frame(height: 1).accessibilityHidden(true)
+              }
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } else {
+        HStack(spacing: 5) {
+          SourceValue(source: source, size: 14, unitSize: 9)
+          let time = format.when(source)
+          if !time.isEmpty {
+            SourceWhen(text: time, level: format.resetLevel(source), size: 9)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    .frame(minHeight: 22)
+    .foregroundStyle(WidgetPalette.ink)
+    .opacity(source.stale == true ? 0.55 : 1)
+    .accessibilityElement(children: .combine)
+  }
+
+  private func reading(_ window: WidgetQuotaWindow) -> some View {
+    let label = switch window.period {
+    case "session": format.s("quotaSession")
+    case "weekly": format.s("quotaWeekly")
+    default: window.label
+    }
+    let countdown = format.countdown(to: window.resetsAtMs)
+    let value = "\(window.remainingPercent)%"
+    let tint = renderingMode == .accented ? WidgetPalette.liquid : WidgetPalette.named(window.color)
+    return HStack(spacing: 4) {
+      ZStack {
+        Circle().strokeBorder(WidgetPalette.ink4, lineWidth: 1.5)
+        RingArc(progress: Double(window.remainingPercent) / 100, lineWidth: 1.5)
+          .fill(tint)
+          .widgetAccentable()
+      }
+      .frame(width: 12, height: 12)
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+          Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(WidgetPalette.ink2)
+          Text(value).font(WidgetNumFont.font(13)).layoutPriority(1)
+        }
+        SourceWhen(text: countdown ?? "—",
+                   level: format.resetLevel(to: window.resetsAtMs, unusedAtReset: window.unusedAtReset), size: 9)
+      }
+      .lineLimit(1)
+      .minimumScaleFactor(0.75)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel([label, value, resetDescription(window, countdown: countdown)].compactMap { $0 }.joined(separator: ", "))
+  }
+
+  private func resetDescription(_ window: WidgetQuotaWindow, countdown: String?) -> String? {
+    guard let countdown, let reset = window.resetsAtMs else { return nil }
+    return reset > format.now.timeIntervalSince1970 * 1000 ? format.s("resetsIn", ["duration": countdown]) : countdown
+  }
+}
+
+@available(iOS 17.0, *)
+private struct MonthCard: View {
+  let snapshot: WidgetSnapshot
+  let format: WidgetFormat
+
+  var body: some View {
+    let daily = snapshot.usage.daily
+    let totals = snapshot.usage.tokenTotals(at: format.now)
+    VStack(alignment: .leading, spacing: 5) {
+      if daily.count > 1 {
+        ViewThatFits(in: .vertical) {
+          VStack(alignment: .leading, spacing: 5) {
+            monthTotal(daily)
+            chart(daily).frame(minHeight: 60)
+          }
+          HStack(spacing: 10) {
+            monthTotal(daily)
+            chart(daily).frame(minHeight: 26)
+          }
+        }
+      } else {
+        monthTotal(daily)
+      }
+      HStack(spacing: 8) {
+        tokenTotal("today", value: totals.today)
+        tokenTotal("yesterday", value: totals.yesterday)
+        tokenTotal("lastSevenDays", value: totals.week)
+      }
+    }
+    .padding(EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10))
     .background(RoundedRectangle(cornerRadius: 14, style: .circular).fill(WidgetPalette.tile))
     .overlay(RoundedRectangle(cornerRadius: 14, style: .circular).strokeBorder(WidgetPalette.line, lineWidth: 0.5))
+  }
+
+  private func chart(_ daily: [WidgetDay]) -> some View {
+    StackedAreaChart(daily: daily, breakdown: UsageBreakdown(snapshot: snapshot, locale: format.locale, metric: .tokens))
+      .accessibilityHidden(true)
+  }
+
+  private func monthTotal(_ daily: [WidgetDay]) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(format.s(snapshot.usage.scope == "local" ? "monthScopeLocal" : "monthScopeAll"))
+        .font(.system(size: 10.5))
+        .foregroundStyle(WidgetPalette.ink3)
+      if daily.isEmpty {
+        Text(format.s("noHistoryTitle")).font(.system(size: 12)).foregroundStyle(WidgetPalette.ink3)
+      } else {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+          Text(format.quotaTokens(daily.reduce(0) { $0 + $1.totalTokens })).font(WidgetNumFont.font(20))
+          Text(format.s("tokenUnit")).font(.system(size: 10))
+        }.foregroundStyle(WidgetPalette.ink)
+        Text(format.reportedCost(daily)).font(.system(size: 9)).foregroundStyle(WidgetPalette.ink3)
+      }
+    }
+    .lineLimit(1)
+    .minimumScaleFactor(0.75)
+    .layoutPriority(1)
+  }
+
+  private func tokenTotal(_ key: String, value: Double?) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(format.s(key)).font(.system(size: 10)).foregroundStyle(WidgetPalette.ink2)
+      Text(value.map(format.quotaTokens) ?? "—")
+        .font(WidgetNumFont.font(17))
+        .foregroundStyle(WidgetPalette.ink)
+        .accessibilityLabel(value.map { "\(format.quotaTokens($0)) \(format.s("tokenUnit"))" } ?? format.s("noHistoryTitle"))
+    }
+    .lineLimit(1)
+    .minimumScaleFactor(0.75)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
   }
 }

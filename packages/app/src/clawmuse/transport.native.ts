@@ -1,7 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 import { brand } from "@/brand.generated";
+import { ACCOUNT_SESSION_KEY } from "./account-storage";
 
-const key = "clawmuse.account.session";
 export const accountSupported = true;
 
 async function readResponseJson(response: Response): Promise<unknown> {
@@ -17,9 +17,9 @@ export async function accountRequest(
   path: string,
   body?: unknown,
 ): Promise<{ status: number; data: unknown }> {
-  const token = await SecureStore.getItemAsync(key);
+  const token = await SecureStore.getItemAsync(ACCOUNT_SESSION_KEY);
   if (path === "/get-session" && !token) return { status: 200, data: null };
-  if (path === "/sign-out") await SecureStore.deleteItemAsync(key);
+  if (path === "/sign-out") await SecureStore.deleteItemAsync(ACCOUNT_SESSION_KEY);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), path === "/delete-user" ? 90000 : 20000);
   try {
@@ -36,14 +36,14 @@ export async function accountRequest(
     });
     const next = response.headers.get("set-auth-token");
     if (response.ok && next)
-      await SecureStore.setItemAsync(key, next, {
+      await SecureStore.setItemAsync(ACCOUNT_SESSION_KEY, next, {
         keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
       });
     if (
       response.status === 401 ||
       ((path === "/sign-out" || path === "/delete-user") && response.ok)
     )
-      await SecureStore.deleteItemAsync(key);
+      await SecureStore.deleteItemAsync(ACCOUNT_SESSION_KEY);
     return { status: response.status, data: await readResponseJson(response) };
   } finally {
     clearTimeout(timeout);

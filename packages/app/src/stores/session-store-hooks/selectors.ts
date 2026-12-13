@@ -181,6 +181,18 @@ export function selectWorkspaceStructureProjects(
   return buildWorkspaceStructureProjects({ sessions, workspaceSort });
 }
 
+// Switching hosts recreates the selector. Keep one single-host result per live directory
+// snapshot, without retaining old workspace maps or caching combinations of hosts.
+const singleHostStructures = new WeakMap<
+  Map<string, WorkspaceDescriptor>,
+  {
+    serverId: string;
+    projects: Map<string, ProjectDescriptor>;
+    sort: WorkspaceSort | undefined;
+    result: WorkspaceStructureProject[];
+  }
+>();
+
 export function createWorkspaceStructureProjectsSelector(
   serverIds: readonly string[],
   workspaceSort?: WorkspaceSort,
@@ -209,12 +221,37 @@ export function createWorkspaceStructureProjectsSelector(
     }
 
     previousInputs = inputs;
+    const directory = inputs.length === 1 ? inputs[0] : undefined;
+    if (!previousProjects && directory?.workspaces) {
+      const cached = singleHostStructures.get(directory.workspaces);
+      if (
+        cached &&
+        cached.serverId === serverIds[0] &&
+        cached.projects === directory.projects &&
+        cached.sort === workspaceSort
+      ) {
+        previousProjects = cached.result;
+        return previousProjects;
+      }
+    }
     const next = selectWorkspaceStructureProjects(state, serverIds, workspaceSort);
-    const previousByKey = new Map(previousProjects?.map((project) => [project.viewKey, project]));
-    previousProjects = next.map((project) => {
-      const previous = previousByKey.get(project.viewKey);
-      return previous && equal(previous, project) ? previous : project;
-    });
+    if (previousProjects) {
+      const previousByKey = new Map(previousProjects.map((project) => [project.viewKey, project]));
+      previousProjects = next.map((project) => {
+        const previous = previousByKey.get(project.viewKey);
+        return previous && equal(previous, project) ? previous : project;
+      });
+    } else {
+      previousProjects = next;
+    }
+    if (directory?.workspaces && directory.projects) {
+      singleHostStructures.set(directory.workspaces, {
+        serverId: serverIds[0],
+        projects: directory.projects,
+        sort: workspaceSort,
+        result: previousProjects,
+      });
+    }
     return previousProjects;
   };
 }
@@ -249,6 +286,17 @@ export function selectProjectOrder(state: SidebarOrderSnapshot): string[] {
   return state.projectOrder ?? EMPTY_WORKSPACE_KEYS;
 }
 
+// A directory snapshot can be revisited after looking at a different host. Keep
+// the ordered array stable so downstream sidebar projections can reuse it too.
+const orderedStructures = new WeakMap<
+  WorkspaceStructureProject[],
+  {
+    projectOrder: readonly string[];
+    workspaceOrderByProject?: Readonly<Record<string, string[]>>;
+    result: WorkspaceStructure;
+  }
+>();
+
 export function composeWorkspaceStructure(input: {
   projects: WorkspaceStructureProject[];
   projectOrder: readonly string[];
@@ -258,13 +306,21 @@ export function composeWorkspaceStructure(input: {
     return EMPTY_WORKSPACE_STRUCTURE;
   }
 
+  const cached = orderedStructures.get(input.projects);
+  if (
+    cached &&
+    cached.projectOrder === input.projectOrder &&
+    cached.workspaceOrderByProject === input.workspaceOrderByProject
+  )
+    return cached.result;
+
   const orderedProjects = applyStoredOrdering({
     items: input.projects,
     storedOrder: input.projectOrder,
     getKey: (project) => project.viewKey,
   });
 
-  return {
+  const result = {
     // Keep the shared automatic projection immutable when applying a sidebar preference.
     // eslint-disable-next-line oxc/no-map-spread
     projects: orderedProjects.map((project) => {
@@ -279,6 +335,12 @@ export function composeWorkspaceStructure(input: {
       return orderedProject;
     }),
   };
+  orderedStructures.set(input.projects, {
+    projectOrder: input.projectOrder,
+    workspaceOrderByProject: input.workspaceOrderByProject,
+    result,
+  });
+  return result;
 }
 
 export function selectWorkspaceKeys(state: SessionsSnapshot, serverId: string | null): string[] {

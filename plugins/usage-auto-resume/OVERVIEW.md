@@ -2,7 +2,11 @@ Usage Auto Resume schedules a continue prompt for the same Codex, Claude, or Ant
 
 The Auto Resume sidebar screen groups reservations by day, showing time, status, conversation, provider and workspace. Switch a reservation off, delay it by ten minutes, enter another time, or turn the displayed reservations off together. Verification waits show the next check time.
 
+When a reservation is created, updated, paused, canceled, or sent, the plugin updates an inline status card directly inside the conversation timeline and shows a live status control above the composer while a schedule is active. Inline controls pause or resume the reservation, delay it by ten minutes, or open the full schedule screen. When the host supports plugin notifications, new live schedules and delivery failures also send a notification.
+
 ## Setup
+
+Select the host that runs your agents, open **Settings → Host → Plugins → Browse**, and install **Usage Auto Resume**. Each host manages the plugin independently.
 
 Requires Paseo daemon and app 0.12.0 or later, plugins enabled, existing CLI logins and a running daemon host. Built-in and derived providers start on; per-provider switches apply immediately. Turning a provider off cancels its pending reservations. Turning it back on does not restore them.
 

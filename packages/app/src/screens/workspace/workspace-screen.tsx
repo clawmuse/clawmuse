@@ -134,12 +134,11 @@ import type { CheckoutStatusPayload } from "@/git/use-status-query";
 import { useWorkspaceArchiveUndoRunning } from "@/workspace/archive-undo";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { createWorkspaceBrowser, getBrowserRecord } from "@/desktop/browser/store";
-import { getDesktopHost } from "@/desktop/host";
+import { getDesktopAppName, getDesktopHost } from "@/desktop/host";
 import { buildProviderCommand } from "@/utils/provider-command-templates";
 import { generateDraftId } from "@/stores/draft-keys";
 import { resolveWorkspaceRouteId } from "@/utils/workspace-identity";
 import { useOpenAgentTabLabels } from "@/subagents/use-open-agent-tab-labels";
-import { brand } from "@/brand.generated";
 import {
   useWorkspaceTabRename,
   WorkspaceTabRenameModal,
@@ -329,7 +328,7 @@ function WorkspaceDocumentTitleEffect() {
     if (isNative || typeof document === "undefined") {
       return;
     }
-    document.title = brand.name;
+    document.title = getDesktopAppName();
   }, []);
 
   return null;
@@ -2594,7 +2593,7 @@ function WorkspaceScreenContent({
     if (!isRouteFocused || isNative || typeof document === "undefined") {
       return;
     }
-    document.title = brand.name;
+    document.title = getDesktopAppName();
   }, [isRouteFocused]);
   const buildPaneContentModel = useCallback(
     (input: {

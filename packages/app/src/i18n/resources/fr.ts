@@ -309,6 +309,8 @@ export const fr: TranslationResources = {
       dropFilesHere: "Déposez des fichiers ici",
       openImage: "Ouvrir l’image jointe",
       removeAttachment: "Supprimer la pièce jointe",
+      uploadingImage: "Envoi de l’image…",
+      uploadingImages: "Envoi des images ({{current}}/{{total}})…",
       removeImage: "Retirer l’image jointe",
       removeFile: "Retirer le fichier joint",
       openGithub: "Ouvrir {{kind}} {{number}}",
@@ -316,6 +318,10 @@ export const fr: TranslationResources = {
       element: "Élément",
       openBrowserElement: "Ouvrir l’élément de navigateur joint",
       removeBrowserElement: "Retirer l’élément de navigateur joint",
+      openContext: "Ouvrir le contexte joint",
+      removeContext: "Retirer le contexte joint",
+      openChatHistory: "Ouvrir l’historique de discussion joint",
+      removeChatHistory: "Retirer l’historique de discussion joint",
       openReview: "Ouvrir la revue jointe",
       removeReview: "Retirer la revue jointe",
     },
@@ -510,8 +516,12 @@ export const fr: TranslationResources = {
       imagePreviewUnavailable: "Aperçu de l’image indisponible.",
       imagePreviewLoadFailed: "Impossible de charger l’aperçu de l’image.",
       review: "Revue",
+      comment: "Commentaire",
+      checkLogs: "Journaux de vérification",
       commentsOne: "1 commentaire",
       commentsMany: "{{count}} commentaires",
+      chatHistory: "Historique de discussion",
+      previousConversation: "Conversation précédente",
       textAttachment: "Pièce jointe texte",
       text: "Texte",
       file: "Fichier",
@@ -1584,12 +1594,6 @@ export const fr: TranslationResources = {
       search: "Recherche",
       schedules: "Planifications",
       goals: "Objectifs",
-    },
-    worktreeSetup: {
-      title: "Configurer les scripts de worktree",
-      description:
-        "Ajoutez des commandes de configuration pour que les nouveaux worktrees installent leurs dépendances et se préparent automatiquement.",
-      openProjectSettings: "Ouvrir les paramètres du projet",
     },
     project: {
       actions: {
@@ -2877,6 +2881,8 @@ export const fr: TranslationResources = {
     displayAs: "Pourcentages",
     displayUsed: "Utilisé",
     displayRemaining: "Restant",
+    hideEmail: "Masquer l'e-mail",
+    showEmail: "Afficher l'e-mail",
     showInSidebar: "Résumé dans la barre latérale",
     showInSidebarHint: "Les périodes épinglées apparaissent en bas de la barre latérale",
     runToRefresh: "Exécutez {{command}} pour actualiser.",
@@ -2906,8 +2912,12 @@ export const fr: TranslationResources = {
     clientUnavailable: "La connexion à l’hôte n’est pas prête",
     retry: "Réessayer",
     tooltipLoading: "Chargement de l’utilisation du forfait...",
+    antigravityAcpRequired:
+      "Activez ACP dans la configuration de lancement d’Antigravity sur cet hôte, puis actualisez les données d’utilisation.",
+    fetchTimedOut:
+      "La lecture des données d’utilisation a pris trop de temps. Réessayez dans un instant.",
     status: {
-      error: "Erreur",
+      readFailed: "Lecture impossible",
       unavailable: "Indisponible",
     },
     values: {

@@ -29,7 +29,6 @@ const source = [
   "##### Heading ***`MMMMiiii`***",
   "###### Heading `MMMMiiii`",
   "- List **`MMMMiiii`**",
-  "> Quote **`MMMMiiii`**",
   "Normal **bold** and *italic* prose.",
 ].join("\n\n");
 
@@ -57,6 +56,14 @@ export default function MarkdownFormattingRegression() {
             title={wrapping ? "Show formatting fixture" : "Show wrapping fixture"}
             onPress={toggleWrapping}
           />
+          {wrapping ? null : (
+            <View testID="markdown-formatting-quote">
+              <MarkdownRenderer
+                text={"> Quote **`MMMMiiii`**\n>\n> 取数状态：`OK`"}
+                compact={compact}
+              />
+            </View>
+          )}
           <View style={wrapping ? styles.wrapping : undefined}>
             <MarkdownRenderer text={wrapping ? wrappingSource : source} compact={compact} />
           </View>

@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { i18n } from "@/i18n/i18next";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker-constants";
+import { formatUsageErrorMessage } from "@/utils/error-messages";
 import { usageCopy } from "./copy";
 import { formatRetryLabel } from "./format";
 import type { UsageDisplayAs } from "./preferences";
@@ -271,14 +272,10 @@ export function resolveUsageHostId(choice: UsageHostChoice): string | null {
   );
 }
 
-/**
- * The modal defaults to all connected hosts. An explicit single-host choice stays selected
- * while connected, including hosts that need an update to report usage.
- */
+/** The picker supplies the visible computers with a connection or saved history. */
 export function resolveUsageModalHostId(choice: UsageHostChoice): string | null {
-  const connected = choice.hosts.filter((host) => host.isConnected);
-  if (connected.length === 0) return null;
-  const picked = connected.find((host) => host.serverId === choice.pickedServerId);
+  if (choice.hosts.length === 0) return null;
+  const picked = choice.hosts.find((host) => host.serverId === choice.pickedServerId);
   return picked?.serverId ?? ALL_HOSTS_OPTION_ID;
 }
 
@@ -374,12 +371,12 @@ export function resolveUsageReport(entry: UsageReportEntry, t: TFunction, now = 
 function usageFailureMessages(entry: UsageReportEntry, t: TFunction, now: number): string[] {
   const { report } = entry;
   if (report.status !== "error" && report.status !== "unavailable") return [];
-  if (entry.loginErrors)
-    return entry.loginErrors.map(
-      (login) => `${login.harness}: ${usageProblemText(login.report, t, now)}`,
-    );
-  // COMPAT(usageLoginErrors): added in v0.11.0, remove after 2027-04-05 once daemon floor >= v0.11.0.
-  return [usageProblemText(report, t, now)];
+  if (!entry.loginErrors?.length) return [usageProblemText(report, t, now)];
+  const messages = entry.loginErrors.map(({ harness, report: loginReport }) => {
+    const message = usageProblemText(loginReport, t, now);
+    return harness === entry.sourceLabel ? message : `${harness}: ${message}`;
+  });
+  return [...new Set(messages)];
 }
 
 function usageProblemText(
@@ -389,7 +386,8 @@ function usageProblemText(
 ): string {
   if (report.status === "error") {
     const retry = report.retryAt ? formatRetryLabel(report.retryAt, now, t) : null;
-    return retry ? `${report.error} ${retry}` : report.error;
+    const message = formatUsageErrorMessage(report.error, t);
+    return retry ? `${message} ${retry}` : message;
   }
   if (report.status === "unavailable") return usageCopy.problem(report.problem, new Date(), t);
   return "";

@@ -16,6 +16,54 @@ function makeHostHistory(
 }
 
 describe("history-model", () => {
+  it("counts an offline host once, only on recorded days in the current calendar window", () => {
+    const saved = {
+      serverId: "mac",
+      label: "Mac",
+      offline: true,
+      dailyUsage: makeHostHistory(
+        ["2026-12-05", "2026-12-06", "2026-12-10"],
+        [700, 100, 50].map((tokens) => ({ money: [], paid: 0, tokens: [0, tokens, 0, 0] })),
+        [],
+      ),
+    };
+    const input = {
+      scope: "all",
+      rangeDays: 7,
+      selectedHostIds: [],
+      selectedHarness: "all",
+      selectedModelKey: null,
+      activeTab: "hosts",
+      selectedDay: "2026-12-10",
+      locale: "en",
+      nowMs: new Date(2026, 11, 12, 12).getTime(),
+    } as const;
+    const cached = buildUsageHistoryViewModel({ ...input, hosts: [saved, saved] });
+    expect(cached.rangeTotalTokens).toBe(150);
+    expect(cached.todayCaption).toBe("Today \u00b7 2026-12-12");
+    expect(cached.chartDays.at(-1)?.reported).toBe(false);
+    expect(cached.selectedDayDetail?.caption).toBe("2026-12-10");
+    const live = {
+      serverId: "mac",
+      label: "Mac",
+      dailyUsage: makeHostHistory(
+        ["2026-12-12"],
+        [{ money: [], paid: 0, tokens: [0, 250, 0, 0] }],
+        [],
+      ),
+    };
+    for (const hosts of [
+      [saved, live],
+      [live, saved],
+    ]) {
+      expect(buildUsageHistoryViewModel({ ...input, hosts }).rangeTotalTokens).toBe(250);
+    }
+    expect(
+      buildUsageHistoryViewModel({ ...input, hosts: [saved, { ...live, serverId: "win" }] })
+        .rangeTotalTokens,
+    ).toBe(400);
+  });
+
   it("formats token numbers with smart precision without 1000K/1000M artifacts", () => {
     expect(formatHistoryTokens(0)).toBe("0");
     expect(formatHistoryTokens(950)).toBe("950");
@@ -301,7 +349,9 @@ describe("history-model", () => {
         true,
       );
     }
-    expect(vm.chartDays[1]?.segments).toEqual([
+    expect(vm.chartDays).toHaveLength(30);
+    expect(vm.chartDays.filter((day) => day.reported).map((day) => day.date)).toEqual(days);
+    expect(vm.chartDays.find((day) => day.date === "2026-11-26")?.segments).toEqual([
       {
         key: "family:gemini",
         tokens: 700,

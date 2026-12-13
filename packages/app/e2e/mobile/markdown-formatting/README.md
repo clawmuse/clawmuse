@@ -32,6 +32,16 @@ agent-device open sh.paseo.debug 'exp+voice-mobile://expo-development-client/?ur
 
 Open the same Metro URL in a browser to compare web. Restore `index.ts` afterward.
 
+With the default formatting fixture visible on an iOS simulator, run its quote
+copy check from the Mac hosting the simulator.
+
+```sh
+node packages/app/e2e/mobile/markdown-formatting/quote-copy.ios.mjs <session> <simulator-udid>
+```
+
+The check sets the simulator pasteboard to a sentinel, taps two points inside the
+quote’s top and trailing edges, then reads back the expected two-paragraph Markdown.
+
 With this fixture open in an Android Agent Device session, run:
 
 ```sh

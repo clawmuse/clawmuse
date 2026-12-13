@@ -137,26 +137,6 @@ struct SingleSourceView: View {
         DetailRings(detail: detail, size: 104)
       }
       .padding(EdgeInsets(top: 14, leading: 14, bottom: 13, trailing: 14))
-    case .systemLarge:
-      VStack(spacing: 0) {
-        HStack {
-          DetailHeader(source: source, detail: detail)
-          Spacer(minLength: 8)
-          Text(format.updatedLabel())
-            .font(.system(size: 11, weight: stale == nil ? .regular : .medium))
-            .foregroundStyle(stale == nil ? WidgetPalette.ink3 : WidgetPalette.warn)
-            .lineLimit(1)
-        }
-        Spacer(minLength: 6)
-        DetailRings(detail: detail, size: 170)
-        if !detail.legend.isEmpty {
-          DetailLegend(detail: detail).padding(.top, 10)
-        }
-        SourceWhen(text: resetLine, level: format.resetLevel(source), size: 11).padding(.top, 4)
-        Spacer(minLength: 8)
-        MonthCard(snapshot: format.snapshot, format: format)
-      }
-      .padding(EdgeInsets(top: 16, leading: 14, bottom: 14, trailing: 14))
     default:
       HStack(spacing: 16) {
         DetailRings(detail: detail, size: 124, showCaption: false)

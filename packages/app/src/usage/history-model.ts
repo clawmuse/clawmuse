@@ -10,7 +10,7 @@ import {
 import { GEMINI_BRAND_GRADIENT, resolveModelFamily, type UsageModelFamilyId } from "./model-family";
 
 export type UsageHistoryHarness = UsageDailyModelEntry["harness"];
-export type HistoryRangeDays = 1 | 7 | 14 | 30;
+export type HistoryRange = 1 | "yesterday" | 7 | 14 | 30;
 export type HistoryBreakdownTab = "models" | "harnesses" | "hosts";
 
 export const HISTORY_HARNESS_ORDER: readonly UsageHistoryHarness[] = [
@@ -43,6 +43,7 @@ export interface HostDailyHistoryEntry {
   serverId: string;
   label: string;
   color?: HostColor;
+  offline?: boolean;
   dailyUsage?: UsageDailyHistory;
 }
 
@@ -114,6 +115,7 @@ export interface HistoryChartLegendItem {
 }
 
 export interface HistoryChartDay {
+  reported: boolean;
   date: string;
   tokens: number;
   isToday: boolean;
@@ -489,7 +491,8 @@ function matchesFilter(
   return true;
 }
 
-function formatRangeLabel(rangeDays: HistoryRangeDays, isZh: boolean): string {
+function formatRangeLabel(rangeDays: HistoryRange, isZh: boolean): string {
+  if (rangeDays === "yesterday") return isZh ? "昨天" : "Yesterday";
   if (rangeDays === 1) return isZh ? "今天" : "Today";
   return isZh ? `近 ${rangeDays} 天` : `Last ${rangeDays} days`;
 }
@@ -531,15 +534,22 @@ function resolveScopeCaption(input: {
 function normalizeHostUsages(
   hosts: readonly HostDailyHistoryEntry[],
   scope: "all" | "local",
+  offlineStart: string,
 ): NormalizedHostUsage[] {
   const normalized: NormalizedHostUsage[] = [];
+  const byId = new Map<string, HostDailyHistoryEntry>();
   for (const entry of hosts) {
+    if (!entry.dailyUsage || (entry.offline && byId.has(entry.serverId))) continue;
+    byId.set(entry.serverId, entry);
+  }
+  for (const entry of byId.values()) {
     const usage = toWidgetUsageHistory(entry.dailyUsage, scope);
     const dayMap = new Map<string, MobileUsageWidgetDay>();
     const count = Math.min(usage.days.length, usage.daily.length);
     for (let i = 0; i < count; i += 1) {
       const dayKey = usage.days[i];
       const dayVal = usage.daily[i];
+      if (entry.offline && dayKey && dayKey < offlineStart) continue;
       if (dayKey && dayVal) dayMap.set(dayKey, dayVal);
     }
     if (dayMap.size > 0) {
@@ -1182,15 +1192,15 @@ function formatCostCaption(
     : (strings.noCostData ?? "Cost unavailable");
 }
 
-function collectWindowDays(
-  normalizedHosts: readonly NormalizedHostUsage[],
-  rangeDays: HistoryRangeDays,
-): string[] {
-  const daySet = new Set<string>();
-  for (const host of normalizedHosts) {
-    for (const dayKey of host.dayMap.keys()) daySet.add(dayKey);
-  }
-  return [...daySet].sort().slice(-30).slice(-rangeDays);
+function collectWindowDays(range: HistoryRange, nowMs: number): string[] {
+  const length = range === "yesterday" ? 1 : range;
+  const end = new Date(nowMs);
+  if (range === "yesterday") end.setDate(end.getDate() - 1);
+  return Array.from({ length }, (_, i) => {
+    const date = new Date(end);
+    date.setDate(date.getDate() + i + 1 - length);
+    return formatLocalDayKey(date.getTime());
+  });
 }
 
 function selectActiveHosts(
@@ -1246,7 +1256,7 @@ function buildEmptyViewModel(
 export function buildUsageHistoryViewModel(input: {
   hosts: readonly HostDailyHistoryEntry[];
   scope: "all" | "local";
-  rangeDays: HistoryRangeDays;
+  rangeDays: HistoryRange;
   selectedHostIds: readonly string[];
   selectedHarness: UsageHistoryHarness | "all";
   selectedModelKey: string | null;
@@ -1273,7 +1283,9 @@ export function buildUsageHistoryViewModel(input: {
   const otherLabel = isZh ? "其他" : "Other";
   const rangeCaption = formatRangeLabel(rangeDays, isZh);
 
-  const normalizedHosts = normalizeHostUsages(hosts, scope);
+  // A disconnected computer's last seven recorded days may be weeks old.
+  const windowDays = collectWindowDays(rangeDays, nowMs);
+  const normalizedHosts = normalizeHostUsages(hosts, scope, windowDays[0]);
   if (normalizedHosts.length === 0) {
     const emptyScope = resolveScopeCaption({
       rangeCaption,
@@ -1286,7 +1298,6 @@ export function buildUsageHistoryViewModel(input: {
     return buildEmptyViewModel(emptyScope, rangeCaption, strings);
   }
 
-  const windowDays = collectWindowDays(normalizedHosts, rangeDays);
   const lastDate = windowDays[windowDays.length - 1] ?? "";
   const firstDate = windowDays[0] ?? "";
   const lastDateIsActualToday = lastDate === formatLocalDayKey(nowMs);
@@ -1339,7 +1350,8 @@ export function buildUsageHistoryViewModel(input: {
     return {
       date,
       tokens,
-      isToday: date === lastDate,
+      reported: activeHosts.some((host) => host.dayMap.has(date)),
+      isToday: lastDateIsActualToday && date === lastDate,
       segments:
         tokens > 0
           ? buildChartSegmentsForDay({
@@ -1369,10 +1381,10 @@ export function buildUsageHistoryViewModel(input: {
 
   const selectedDayIndex = selectedDay === null ? -1 : windowDays.indexOf(selectedDay);
   const selectedDayDetail =
-    selectedDayIndex >= 0 && selectedDay !== null
+    chartDays[selectedDayIndex]?.reported && selectedDay !== null
       ? buildSelectedDayDetail({
           selectedDay,
-          isLastWindowDay: selectedDayIndex === windowDays.length - 1,
+          isLastWindowDay: lastDateIsActualToday && selectedDay === lastDate,
           activeHosts,
           selectedHarness,
           selectedModelKey,
@@ -1389,7 +1401,7 @@ export function buildUsageHistoryViewModel(input: {
     firstDate,
     lastDate,
     lastDateIsActualToday,
-    todayCaption: lastDate ? `${strings.today} · ${lastDate}` : (strings.today ?? "Today"),
+    todayCaption: `${rangeDays === "yesterday" ? strings.yesterday : strings.today} · ${lastDate}`,
     todayTokens: agg.dayTotals.get(lastDate) ?? 0,
     todayCostLabel: formatCostCaption(agg.todayHasReportedCost, agg.todayCostTotal, strings),
     todayHasReportedCost: agg.todayHasReportedCost,

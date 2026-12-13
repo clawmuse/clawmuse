@@ -46,12 +46,14 @@ interface InjectedUsageSourcesOptions {
   lookup: { home: string; env: Record<string, string> };
   /** Source of an `async function fetchApi(url, init)` the readers call instead of the network. */
   fetchApi: string;
+  /** Optional source defining `readStatus` and `readPlanUsage` for the Claude CLI source. */
+  claudeCli?: string;
   /** Optional NDJSON file path where each source logs every scope passed to discover(). */
   scopeLogPath?: string;
 }
 
 const SOURCE_PROVIDERS = {
-  claude: ["claude", "pi", "omp"],
+  claude: ["claude"],
   codex: ["codex", "opencode", "pi", "omp"],
 } as const;
 
@@ -59,6 +61,7 @@ async function injectedUsageSources({
   root,
   lookup,
   fetchApi,
+  claudeCli,
   scopeLogPath,
 }: InjectedUsageSourcesOptions): Promise<BuiltinPluginLoader> {
   const plugins = path.join(root, "plugins");
@@ -70,6 +73,33 @@ async function injectedUsageSources({
     const recordScope = scopeLogPath
       ? `await appendFile(${JSON.stringify(scopeLogPath)}, JSON.stringify({ source: ${JSON.stringify(source)}, scope }) + '\\n');`
       : "";
+    if (source === "claude") {
+      await writeFile(
+        path.join(directory, "index.server.ts"),
+        `
+import { appendFile } from 'node:fs/promises';
+import { inputSchema } from './shared/input.js';
+import { discover, fetchUsage } from './server/usage.js';
+${claudeCli ?? "async function readStatus() { return { loggedIn: false }; }\nasync function readPlanUsage() { return null; }"}
+const lookup = { home: ${JSON.stringify(lookup.home)}, env: ${JSON.stringify(lookup.env)}, platform: 'linux', binary: '/usr/local/bin/claude', readStatus, readPlanUsage };
+export default function contribute(server) {
+  server.registerUsageSource({
+    id: 'claude',
+    label: 'claude',
+    providers: ${JSON.stringify(SOURCE_PROVIDERS.claude)},
+    input: inputSchema,
+    discover: async (scope) => {
+      ${recordScope}
+      return discover(scope, lookup);
+    },
+    fetch: (input) => fetchUsage(inputSchema.parse(input), lookup),
+  });
+  return () => {};
+}
+`,
+      );
+      continue;
+    }
     await writeFile(
       path.join(directory, "index.server.ts"),
       `
@@ -86,7 +116,7 @@ export default function contribute(server) {
     input: inputSchema,
     discover: async (scope) => {
       ${recordScope}
-      return discover(scope, lookup${source === "claude" ? ", fetchApi" : ""});
+      return discover(scope, lookup);
     },
     fetch: (input) => fetchUsage(inputSchema.parse(input), fetchApi, lookup),
   });
@@ -305,6 +335,40 @@ test("built-in sources deduplicate cross-harness accounts and fall back without 
     await cp(path.join(resolveBuiltinPluginsRoot(), `${source}-usage-source`), directory, {
       recursive: true,
     });
+    if (source === "claude") {
+      await writeFile(
+        path.join(directory, "index.server.ts"),
+        `
+import { inputSchema } from './shared/input.js';
+import { discover, fetchUsage } from './server/usage.js';
+const lookup = {
+  home: ${JSON.stringify(home)},
+  env: ${JSON.stringify(env)},
+  platform: 'linux',
+  binary: '/usr/local/bin/claude',
+  readStatus: async () => ({
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    email: 'claude-one@example.com',
+    orgId: 'org-one',
+    subscriptionType: 'pro',
+  }),
+  readPlanUsage: async () => ({
+    subscriptionType: 'pro',
+    rateLimits: { five_hour: { utilization: 55 } },
+  }),
+};
+export default function contribute(server) {
+  server.registerUsageSource({ id: 'claude', label: 'claude', input: inputSchema,
+    discover: (scope) => discover(scope, lookup),
+    fetch: (input) => fetchUsage(inputSchema.parse(input), lookup),
+  });
+  return () => {};
+}
+`,
+      );
+      continue;
+    }
     // Inject home/env/HTTP at the source boundary; compile and register the real readers.
     await writeFile(
       path.join(directory, "index.server.ts"),
@@ -314,17 +378,13 @@ import { discover, fetchUsage } from './server/usage.js';
 const lookup = { home: ${JSON.stringify(home)}, env: ${JSON.stringify(env)}, platform: 'linux' };
 async function fetchApi(url, init) {
   const token = new Headers(init.headers).get('Authorization');
-  if (String(url).endsWith('/profile')) {
-    const second = token === 'Bearer fixture-pi-claude';
-    return new Response(JSON.stringify({ account: { uuid: second ? 'claude-two' : 'claude-one' }, organization: { uuid: second ? 'org-two' : 'org-one' } }));
-  }
   if (token === 'Bearer fixture-revoked') return new Response(null, { status: 401 });
-  const used = { 'Bearer fixture-codex': 11, 'Bearer fixture-opencode': 22, 'Bearer fixture-opencode-db': 23, 'Bearer fixture-pi-codex': 33, 'Bearer fixture-omp-codex': 44, 'Bearer fixture-omp-claude': 66, 'Bearer fixture-pi-claude': 77 }[token] || 55;
-  return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: used } }, five_hour: { utilization: used } }));
+  const used = { 'Bearer fixture-codex': 11, 'Bearer fixture-opencode': 22, 'Bearer fixture-opencode-db': 23, 'Bearer fixture-pi-codex': 33, 'Bearer fixture-omp-codex': 44 }[token] || 55;
+  return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: used } } }));
 }
 export default function contribute(server) {
   server.registerUsageSource({ id: '${source}', label: '${source}', input: inputSchema,
-    discover: (scope) => discover(scope, lookup${source === "claude" ? ", fetchApi" : ""}),
+    discover: (scope) => discover(scope, lookup),
     fetch: (input) => fetchUsage(inputSchema.parse(input), fetchApi, lookup),
   });
   return () => {};
@@ -340,26 +400,14 @@ export default function contribute(server) {
   try {
     await client.connect();
     const first = (await client.listUsageReports()).reports;
-    expect(first.map((entry) => entry.id).sort()).toEqual([
-      "claude:claude-one.org-one",
-      "claude:claude-two.org-two",
-      "codex:chatgpt-one",
-    ]);
-    expect(first.find((entry) => entry.sourceId === "codex")?.report.windows[0]?.usedPct).toBe(11);
+    const claudeEntry = first.find((entry) => entry.sourceId === "claude");
+    expect(claudeEntry?.account.label).toBe("claude-one@example.com");
     expect(
-      first.find((entry) => entry.id === "claude:claude-two.org-two")?.report.windows[0]?.usedPct,
-    ).toBe(77);
+      claudeEntry?.report.status === "available" ? claudeEntry.report.windows[0]?.usedPct : null,
+    ).toBe(55);
+    expect(first.find((entry) => entry.sourceId === "codex")?.id).toBe("codex:chatgpt-one");
+    expect(first.find((entry) => entry.sourceId === "codex")?.report.windows[0]?.usedPct).toBe(11);
     expect(JSON.stringify(first)).not.toContain("fixture-");
-    await json(path.join(home, ".claude", ".credentials.json"), {
-      claudeAiOauth: { accessToken: "fixture-revoked" },
-    });
-    const claudeFallback = (
-      await client.listUsageReports({
-        reportIds: ["claude:claude-one.org-one"],
-        forceRefresh: true,
-      })
-    ).reports;
-    expect(claudeFallback[0]?.report.windows[0]?.usedPct).toBe(66);
     await codexToken("fixture-revoked");
     const refresh = async () =>
       (await client.listUsageReports({ reportIds: ["codex:chatgpt-one"], forceRefresh: true }))
@@ -614,12 +662,12 @@ dns.lookup = function(host, ...args) {
             OPENAI_BASE_URL: "",
             NODE_OPTIONS: `--require=${JSON.stringify(guard.replaceAll("\\", "/"))}`,
             https_proxy: `http://127.0.0.1:${address.port}`,
+            HTTPS_PROXY: `http://127.0.0.1:${address.port}`,
             no_proxy: "",
             NO_PROXY: "",
           },
         },
       );
-      expect(tunnels).toContain("api.anthropic.com:443");
       expect(tunnels).toContain("chatgpt.com:443");
       expect(tunnels.filter((target) => target === "openrouter.ai:443")).toHaveLength(2);
     } finally {
@@ -998,14 +1046,42 @@ export default function contribute(server) {
     root,
     lookup: { home, env: {} },
     scopeLogPath,
+    claudeCli: `
+import { readFile } from 'node:fs/promises';
+import nodePath from 'node:path';
+async function readFixture(configDir) {
+  const target = configDir ?? nodePath.join(${JSON.stringify(home)}, '.claude');
+  try {
+    const raw = JSON.parse(await readFile(nodePath.join(target, '.credentials.json'), 'utf8'));
+    return raw.claudeAiOauth ?? null;
+  } catch {
+    return null;
+  }
+}
+async function readStatus({ configDir }) {
+  const oauth = await readFixture(configDir);
+  if (!oauth?.accessToken) return { loggedIn: false };
+  const name = oauth.accessToken.replace(/^fixture-/, '');
+  const account = name === 'same' ? 'default' : name;
+  return {
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    email: account + '@example.com',
+    orgId: 'org',
+    ...(oauth.expiresAt !== undefined ? { loginExpiresAt: new Date(oauth.expiresAt).toISOString() } : {}),
+  };
+}
+async function readPlanUsage({ configDir }) {
+  const oauth = await readFixture(configDir);
+  if (!oauth?.accessToken) return null;
+  const pct = { 'fixture-work': 24, 'fixture-personal': 68 }[oauth.accessToken] || 10;
+  return { rateLimits: { five_hour: { utilization: pct } } };
+}
+`,
     fetchApi: `async function fetchApi(url, init) {
   const token = new Headers(init.headers).get('Authorization');
-  if (String(url).endsWith('/profile')) {
-    const uuid = { 'Bearer fixture-work': 'work', 'Bearer fixture-personal': 'personal', 'Bearer fixture-off': 'off', 'Bearer fixture-oauth': 'oauth', 'Bearer fixture-wrapper': 'wrapper' }[token] || 'default';
-    return new Response(JSON.stringify({ account: { uuid }, organization: { uuid: 'org' } }));
-  }
-  const pct = { 'Bearer fixture-work': 24, 'Bearer fixture-personal': 68, 'Bearer fixture-codex-work': 41 }[token] || 10;
-  return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: pct } }, five_hour: { utilization: pct } }));
+  const pct = { 'Bearer fixture-codex-work': 41 }[token] || 10;
+  return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: pct } } }));
 }`,
   });
   const daemon = await createTestPaseoDaemon({
@@ -1092,10 +1168,10 @@ export default function contribute(server) {
   const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
   const listed = async (status: "available" | "unavailable") =>
     (await client.listUsageReports()).reports.filter((entry) => entry.report.status === status);
-  const availableById = async () =>
+  const availableByLabel = async () =>
     Object.fromEntries(
       (await listed("available")).map((entry) => [
-        entry.id,
+        entry.sourceId === "claude" ? `claude:${entry.account.label}` : entry.id,
         entry.report.status === "available" ? entry.report.windows[0]?.usedPct : undefined,
       ]),
     );
@@ -1103,10 +1179,10 @@ export default function contribute(server) {
     await client.connect();
     await client.installDirectoryPlugin(spyPluginDir, "spy-usage");
 
-    expect(await availableById()).toEqual({
-      "claude:default.org": 10,
-      "claude:work.org": 24,
-      "claude:personal.org": 68,
+    expect(await availableByLabel()).toEqual({
+      "claude:default@example.com": 10,
+      "claude:work@example.com": 24,
+      "claude:personal@example.com": 68,
       "codex:chatgpt-default": 10,
       "codex:chatgpt-work": 41,
     });
@@ -1172,9 +1248,9 @@ export default function contribute(server) {
     expect(serializedLog).not.toContain("shell-openai-secret");
 
     await client.patchDaemonConfig({ providers: { "claude-work": { enabled: false } } });
-    expect(Object.keys(await availableById()).sort()).toEqual([
-      "claude:default.org",
-      "claude:personal.org",
+    expect(Object.keys(await availableByLabel()).sort()).toEqual([
+      "claude:default@example.com",
+      "claude:personal@example.com",
       "codex:chatgpt-default",
       "codex:chatgpt-work",
     ]);
@@ -1194,11 +1270,20 @@ test("#3589: a provider whose agents talk to another API host has no login in th
   const builtinPlugins = await injectedUsageSources({
     root,
     lookup: { home: path.join(root, "home"), env: {} },
-    fetchApi: `async function fetchApi(url) {
-  if (String(url).endsWith('/profile')) {
-    return new Response(JSON.stringify({ account: { uuid: 'work' }, organization: { uuid: 'org' } }));
-  }
-  return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: 1 } }, five_hour: { utilization: 1 } }));
+    claudeCli: `
+import { existsSync } from 'node:fs';
+import nodePath from 'node:path';
+async function readStatus({ configDir }) {
+  const target = configDir ?? nodePath.join(${JSON.stringify(path.join(root, "home"))}, '.claude');
+  if (!existsSync(nodePath.join(target, '.credentials.json'))) return { loggedIn: false };
+  return { loggedIn: true, authMethod: 'claude.ai', email: 'work@example.com', orgId: 'org' };
+}
+async function readPlanUsage() {
+  return { rateLimits: { five_hour: { utilization: 1 } } };
+}
+`,
+    fetchApi: `async function fetchApi() {
+  return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: 1 } } }));
 }`,
   });
   const daemon = await createTestPaseoDaemon({
@@ -1241,11 +1326,27 @@ test("#3589: an empty default store and disabled built-in provider do not hide c
   const builtinPlugins = await injectedUsageSources({
     root,
     lookup: { home: path.join(root, "empty-home"), env: {} },
-    fetchApi: `async function fetchApi(url, init) {
-      const token = new Headers(init.headers).get('Authorization');
-      const uuid = token.slice('Bearer fixture-independent-'.length);
-      if (String(url).endsWith('/profile')) return new Response(JSON.stringify({account:{uuid},organization:{uuid:'independent'}}));
-      return new Response(JSON.stringify({five_hour:{utilization:7},seven_day:{utilization:13}}));
+    claudeCli: `
+import { readFile } from 'node:fs/promises';
+import nodePath from 'node:path';
+async function readStatus({ configDir }) {
+  if (!configDir) return { loggedIn: false };
+  try {
+    const raw = JSON.parse(await readFile(nodePath.join(configDir, '.credentials.json'), 'utf8'));
+    const token = raw.claudeAiOauth?.accessToken;
+    if (!token) return { loggedIn: false };
+    const idx = token.slice('fixture-independent-'.length);
+    return { loggedIn: true, authMethod: 'claude.ai', email: idx + '@independent.example', orgId: 'independent' };
+  } catch {
+    return { loggedIn: false };
+  }
+}
+async function readPlanUsage() {
+  return { rateLimits: { five_hour: { utilization: 7 }, seven_day: { utilization: 13 } } };
+}
+`,
+    fetchApi: `async function fetchApi() {
+      return new Response(JSON.stringify({}));
     }`,
   });
   const daemon = await createTestPaseoDaemon({
@@ -1257,8 +1358,8 @@ test("#3589: an empty default store and disabled built-in provider do not hide c
   try {
     await client.connect();
     const reports = (await client.listUsageReports()).reports;
-    expect(reports.map((x) => x.id).sort()).toEqual(
-      [0, 1, 2, 3, 4].map((i) => `claude:${i}.independent`),
+    expect(reports.map((x) => x.account.label).sort()).toEqual(
+      [0, 1, 2, 3, 4].map((i) => `${i}@independent.example`),
     );
     expect(reports.every((x) => x.report.status === "available")).toBe(true);
   } finally {

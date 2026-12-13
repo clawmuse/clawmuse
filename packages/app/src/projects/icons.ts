@@ -71,29 +71,25 @@ export function useProjectIcon({ serverId, cwd }: { serverId: string; cwd: strin
 export function useProjectIcons(input: {
   projects: readonly ProjectIconTarget[];
 }): Map<string, string | null> {
-  const serverIds = useMemo(
-    () => [...new Set(input.projects.map((project) => project.serverId))],
+  const { cached, requests } = useMemo(
+    () => projectIconCache.plan(input.projects),
     [input.projects],
   );
+  const serverIds = useMemo(
+    () => [...new Set(requests.map(({ target }) => target.serverId))],
+    [requests],
+  );
   const supportsCustomIcons = useHostFeatureAvailabilityMap(serverIds, "projectCustomIcon");
-  const requests = useMemo(() => {
-    const unique = new Map<string, ProjectIconTarget>();
-    for (const project of input.projects) {
-      if (!project.serverId || !project.projectId || !project.iconWorkingDir.trim()) continue;
-      unique.set(`${project.serverId}:${project.projectId}`, project);
-    }
-    return Array.from(unique.values());
-  }, [input.projects]);
 
   const data = useQueries({
     combine: selectIconData,
-    queries: requests.map((request) => {
+    queries: requests.map(({ target }) => {
       return {
         ...projectIconCache.query(
-          request,
-          supportsCustomIcons.get(request.serverId) ?? null,
-          () => getHostRuntimeStore().getClient(request.serverId),
-          isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(request.serverId)),
+          target,
+          supportsCustomIcons.get(target.serverId) ?? null,
+          () => getHostRuntimeStore().getClient(target.serverId),
+          isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(target.serverId)),
         ),
         select: projectIconDataUri,
       };
@@ -101,18 +97,11 @@ export function useProjectIcons(input: {
   });
 
   return useMemo(() => {
-    const byTarget = new Map<string, string | null>();
-    requests.forEach((request, index) => {
-      byTarget.set(`${request.serverId}:${request.projectId}`, data[index] ?? null);
-    });
-
     const byProject = new Map<string, string | null>();
-    for (const project of input.projects) {
-      byProject.set(
-        project.projectViewKey,
-        byTarget.get(`${project.serverId}:${project.projectId}`) ?? null,
-      );
-    }
+    for (const [key, icon] of cached) byProject.set(key, projectIconDataUri(icon));
+    requests.forEach(({ viewKeys }, index) => {
+      for (const key of viewKeys) byProject.set(key, data[index] ?? null);
+    });
     return byProject;
-  }, [data, input.projects, requests]);
+  }, [cached, data, requests]);
 }

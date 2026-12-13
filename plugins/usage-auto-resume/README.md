@@ -14,7 +14,7 @@ Actual Paseo web interface with sample reservations. Each row shows what is sche
 
 ## Install and start
 
-Requires **Paseo daemon and app 0.12.0 or later**, with plugins enabled, and the provider CLI already signed in on the daemon host. Enable plugins in **Settings → Plugins**, or set `pluginsEnabled` to `true` in the daemon configuration.
+Requires **Paseo daemon and app 0.12.0 or later**, with plugins enabled, and the provider CLI already signed in on the daemon host. Select the host running your agents, open **Settings → Host → Plugins → Browse**, and install **Usage Auto Resume**. You can also install from the same directory with the CLI below.
 
 | Provider    | Current behavior                                                                                                                           |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -25,7 +25,7 @@ Requires **Paseo daemon and app 0.12.0 or later**, with plugins enabled, and the
 API-key and external billing routes are excluded.
 
 ```bash
-paseo plugin install /absolute/path/to/clawmuse/plugins/usage-auto-resume --id usage-auto-resume
+clawmuse plugin add clawmuse/usage-auto-resume
 ```
 
 1. Open **Auto Resume** from the sidebar. An empty list is normal until an eligible limit stop is found.
@@ -38,11 +38,11 @@ A verification wait shows the **next check time**, not a promised resume. If you
 
 Use the chat composer’s **补充队列** button to save text while the provider has no quota. The queue lives on the daemon host and remains there when the phone disconnects. Auto Resume sends its normal continue prompt first, then sends one saved message after each completed turn. You can also manage queues from **Auto Resume**.
 
-See [behavior](docs/behavior.md) for pauses, uncertain deliveries, and recovery. Install this directory to receive the ClawMuse queue extension; updating from the upstream registry replaces it with the upstream implementation. It is not a built-in plugin and is not enabled automatically for other hosts.
+See [behavior](docs/behavior.md) for pauses, uncertain deliveries, and recovery. The official ClawMuse listing includes the queue extension. It is not a built-in plugin and is not enabled automatically for other hosts.
 
 ## Switching an existing installation
 
-Paseo refuses to install over an existing plugin id. Before switching sources, back up the installed source directory, `$PASEO_HOME/plugin-data/usage-auto-resume/` and `$PASEO_HOME/plugin-settings/usage-auto-resume/`. Disable the old plugin, remove its registration, restore the saved provider-settings directory, then install this directory with the same `usage-auto-resume` id. Removing a managed installation deletes its downloaded source and provider settings; the source backup is also your rollback path. Resume jobs and accepted messages remain in `plugin-data`.
+Paseo refuses to install over an existing plugin id. Before switching sources, back up the installed source directory, `$PASEO_HOME/plugin-data/usage-auto-resume/` and `$PASEO_HOME/plugin-settings/usage-auto-resume/`. Disable the old plugin, remove its registration, restore the saved provider-settings directory, then install the official ClawMuse listing with the same `usage-auto-resume` id. Removing a managed installation deletes its downloaded source and provider settings; the source backup is also your rollback path. Resume jobs and accepted messages remain in `plugin-data`.
 
 Do not restart the daemon for this source switch. After installing, open **Auto Resume** to reconnect the plugin API and restart due checks.
 
