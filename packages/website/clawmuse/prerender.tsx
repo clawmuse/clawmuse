@@ -161,7 +161,7 @@ function structuredData(page: Page, language: Language) {
         dateModified: date,
         author: organization,
         publisher: organization,
-        image: `${origin}/brand/clawmuse-social.png?v=cm2`,
+        image: `${origin}/brand/clawmuse-social.png?v=geist800`,
         citation: article.sections.flatMap(
           (section) => section.sources?.map((source) => source.url) ?? [],
         ),
@@ -263,14 +263,14 @@ async function renderPage(page: Page, language: Language, found = true) {
     `<meta property="og:title" content="${escapeAttribute(title)}" />`,
     `<meta property="og:description" content="${escapeAttribute(description)}" />`,
     `<meta property="og:url" content="${origin}${path}" />`,
-    `<meta property="og:image" content="${origin}/brand/clawmuse-social.png?v=cm2" />`,
+    `<meta property="og:image" content="${origin}/brand/clawmuse-social.png?v=geist800" />`,
     `<meta property="og:image:width" content="1200" />`,
     `<meta property="og:image:height" content="630" />`,
     `<meta property="og:locale" content="${locales[language].ogLocale}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeAttribute(title)}" />`,
     `<meta name="twitter:description" content="${escapeAttribute(description)}" />`,
-    `<meta name="twitter:image" content="${origin}/brand/clawmuse-social.png?v=cm2" />`,
+    `<meta name="twitter:image" content="${origin}/brand/clawmuse-social.png?v=geist800" />`,
   ];
   if (found)
     for (const lang of pageLanguages(page))

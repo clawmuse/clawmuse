@@ -10,12 +10,11 @@ const ink = "#173b34";
 const mint = "#8de0bf";
 const paper = "#f3f7f3";
 const sea = "#102827";
-const paths = (shape, color) =>
-  `<g fill="none" stroke="${color}" stroke-width="${shape.strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${shape.paths.map(({ id, d }) => `<path id="${id}" d="${d}"/>`).join("")}</g>`;
 const svg = (viewBox, title, body) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" role="img" aria-labelledby="title"><title id="title">${title}</title>${body}</svg>\n`;
 const symbol = (color) => `<g transform="${identity.symbol.transform}">${silhouette(color)}</g>`;
-const wordmark = (color) => paths(identity.wordmark, color);
+const wordmark = (color) =>
+  `<g transform="${identity.wordmark.transform}" fill="${color}">${identity.wordmark.paths.map(({ id, d }) => `<path id="${id}" d="${d}"/>`).join("")}</g>`;
 const lockup = (symbolColor, typeColor) =>
   `<g id="cm-symbol">${symbol(symbolColor)}</g><g id="clawmuse-lettering" transform="translate(104 0)">${wordmark(typeColor)}</g>`;
 const assets = {
@@ -25,14 +24,10 @@ const assets = {
     "ClawMuse CM symbol, forest ink",
     symbol(ink),
   ),
-  "clawmuse-wordmark.svg": svg(
-    identity.wordmark.viewBox,
-    "ClawMuse custom lettering",
-    wordmark(ink),
-  ),
+  "clawmuse-wordmark.svg": svg(identity.wordmark.viewBox, "CLAWMUSE wordmark", wordmark(ink)),
   "clawmuse-wordmark-light.svg": svg(
     identity.wordmark.viewBox,
-    "ClawMuse custom lettering, light",
+    "CLAWMUSE wordmark, light",
     wordmark(paper),
   ),
   "clawmuse-lockup.svg": svg("0 0 420 64", "ClawMuse horizontal lockup", lockup(ink, ink)),
@@ -58,6 +53,4 @@ await sharp(Buffer.from(social))
   .resize(1200, 630)
   .png()
   .toFile(fileURLToPath(new URL("clawmuse-social.png", output)));
-console.log(
-  "Generated CM, custom lettering, lockups, app icon, and social assets from identity.json.",
-);
+console.log("Generated CM, wordmark, lockups, app icon, and social assets from identity.json.");
