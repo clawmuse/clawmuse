@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from "@/components/icons/app-icons";
-import { isWeb } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
@@ -9,7 +9,9 @@ import { DensityIcon } from "@/components/ui/density-icon";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useProviderIcon } from "@/components/provider-icons";
+import { resolveDensity } from "@/styles/density";
 import { settingsStyles } from "@/styles/settings";
+import type { Theme } from "@/styles/theme";
 import {
   buildHostUsageWidgetSnapshot,
   buildMergedUsageWidgetState,
@@ -38,15 +40,86 @@ const LOGO_PROVIDER_NAMES: Record<string, string> = {
   cindy: "ClawMuse",
 };
 
-const RING_COLORS: Record<string, string> = {
-  claude: "#D97757",
-  claude2: "#E8A184",
-  claude3: "#F2C9B6",
-  codex: "#7A9DFF",
-  pi: "#14B8A6",
-  warn: "#F3A115",
-  error: "#EF4444",
+const PERIOD_LABELS = {
+  session: "5h",
+  weekly: "7d",
+} as const;
+
+const COMPACT_DURATION_STRINGS: Record<string, string> = {
+  "durationShort.daysHours": "{{d}}d {{h}}h",
+  "durationShort.days": "{{d}}d",
+  "durationShort.hoursMinutes": "{{h}}h {{m}}m",
+  "durationShort.hours": "{{h}}h",
+  "durationShort.minutes": "{{m}}m",
 };
+
+const RING_SIZE = { xs: 22, md: 20 } as const;
+const ICON_SLOT_SIZE = { xs: 24, md: 20 } as const;
+const READING_COLUMN_WIDTH = { xs: 92, md: 88 } as const;
+const READING_COLUMN_GAP = 4;
+const TWO_COLUMN_MAX_WIDTH = {
+  xs: READING_COLUMN_WIDTH.xs * 2 + READING_COLUMN_GAP,
+  md: READING_COLUMN_WIDTH.md * 2 + READING_COLUMN_GAP,
+} as const;
+const RING_VIEW_BOX = 24;
+const RING_STROKE_WIDTH = 3;
+const RING_CENTER = RING_VIEW_BOX / 2;
+const RING_RADIUS = (RING_VIEW_BOX - RING_STROKE_WIDTH) / 2;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+const ringPropsMapping = (theme: Theme, rt: { breakpoint?: string }) => ({
+  size: resolveDensity(rt, RING_SIZE),
+  progressColor: theme.colors.statusSuccess,
+  trackColor: theme.colors.surface3,
+});
+
+// Wrap the whole SVG: withUnistyles adds a div on web, which cannot sit inside an SVG.
+const QuotaRing = withUnistyles(function QuotaRing({
+  size,
+  remainingPercent,
+  progressColor,
+  trackColor,
+}: {
+  size: number;
+  remainingPercent: number;
+  progressColor: string;
+  trackColor: string;
+}) {
+  const pct = Math.max(0, Math.min(100, remainingPercent));
+  return (
+    <Svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${RING_VIEW_BOX} ${RING_VIEW_BOX}`}
+      {...(isNative
+        ? { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" }
+        : { "aria-hidden": true })}
+    >
+      <Circle
+        cx={RING_CENTER}
+        cy={RING_CENTER}
+        r={RING_RADIUS}
+        fill="none"
+        stroke={trackColor}
+        strokeWidth={RING_STROKE_WIDTH}
+      />
+      {pct > 0 ? (
+        <Circle
+          cx={RING_CENTER}
+          cy={RING_CENTER}
+          r={RING_RADIUS}
+          fill="none"
+          stroke={progressColor}
+          strokeWidth={RING_STROKE_WIDTH}
+          strokeLinecap="round"
+          strokeDasharray={RING_CIRCUMFERENCE}
+          strokeDashoffset={RING_CIRCUMFERENCE * (1 - pct / 100)}
+          transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
+        />
+      ) : null}
+    </Svg>
+  );
+});
 
 function resolveOverviewAccountName(
   source: MobileUsageWidgetSource,
@@ -65,12 +138,10 @@ function resolveOverviewAccountName(
 function QuotaRow({
   source,
   now,
-  strings,
   showAccountEmail,
 }: {
   source: MobileUsageWidgetSource;
   now: number;
-  strings: Record<string, string>;
   showAccountEmail: boolean;
 }) {
   const { t } = useTranslation();
@@ -83,9 +154,11 @@ function QuotaRow({
   return (
     <View style={[styles.row, source.stale && styles.stale]}>
       <View style={styles.account}>
-        <DensityIcon icon={Icon} size="sm" color="foregroundMuted" />
+        <View style={styles.iconSlot}>
+          <DensityIcon icon={Icon} size="lg" color="foregroundMuted" />
+        </View>
         <View style={styles.accountText}>
-          <Text numberOfLines={2} style={styles.label}>
+          <Text numberOfLines={1} style={styles.label}>
             {accountName}
           </Text>
           {metaLine ? (
@@ -98,43 +171,35 @@ function QuotaRow({
       <View style={styles.readings}>
         {source.windows?.length ? (
           source.windows.map((window) => {
-            const color = RING_COLORS[window.color] ?? RING_COLORS.pi;
             const reset =
               window.resetsAtMs == null
                 ? null
                 : formatResetLabel(new Date(window.resetsAtMs).toISOString(), source.stale, now, t);
-            const countdown = formatShortResetDuration(window.resetsAtMs, now, strings);
+            const countdown = formatShortResetDuration(
+              window.resetsAtMs,
+              now,
+              COMPACT_DURATION_STRINGS,
+            );
             const hoursLeft = ((window.resetsAtMs ?? now) - now) / 3600000;
             const warn = window.unusedAtReset && hoursLeft > 0 && hoursLeft <= 24;
-            const label = window.period ? t(`providerUsage.labels.${window.period}`) : window.label;
+            const label = window.period ? PERIOD_LABELS[window.period] : window.label;
+            const isStandardColumn = window.period === "session" || window.period === "weekly";
             return (
-              <View key={window.id ?? window.label} style={styles.reading}>
+              <View
+                key={window.id ?? window.label}
+                style={[
+                  styles.reading,
+                  isStandardColumn ? styles.readingFixed : styles.readingAuto,
+                ]}
+              >
                 <View style={styles.ring} testID="usage-overview-ring">
-                  <Svg width={14} height={14} viewBox="0 0 20 20" aria-hidden>
-                    <Circle
-                      cx={10}
-                      cy={10}
-                      r={8}
-                      fill="none"
-                      stroke={color}
-                      strokeOpacity={0.22}
-                      strokeWidth={2.5}
-                    />
-                    <Circle
-                      cx={10}
-                      cy={10}
-                      r={8}
-                      fill="none"
-                      stroke={color}
-                      strokeWidth={2.5}
-                      strokeDasharray={Math.PI * 16}
-                      strokeDashoffset={Math.PI * 16 * (1 - window.remainingPercent / 100)}
-                      transform="rotate(-90 10 10)"
-                    />
-                  </Svg>
+                  <QuotaRing
+                    remainingPercent={window.remainingPercent}
+                    uniProps={ringPropsMapping}
+                  />
                 </View>
-                <View style={styles.accountText}>
-                  <Text style={styles.label}>
+                <View style={styles.readingText}>
+                  <Text numberOfLines={1} style={[styles.label, styles.tabular]}>
                     {label} {window.remainingPercent}%
                   </Text>
                   <Text
@@ -142,18 +207,19 @@ function QuotaRow({
                     numberOfLines={1}
                     style={[
                       styles.meta,
+                      styles.tabular,
                       warn && styles.warning,
                       warn && hoursLeft <= 6 && styles.danger,
                     ]}
                   >
-                    {countdown || reset || "—"}
+                    {countdown || "—"}
                   </Text>
                 </View>
               </View>
             );
           })
         ) : (
-          <Text style={styles.label}>
+          <Text style={[styles.label, styles.tabular, styles.balanceValue]}>
             {source.value} {source.unit}
           </Text>
         )}
@@ -264,13 +330,7 @@ export function UsageWidgetOverview({
         ) : null}
       </View>
       {orderedSources.map((source) => (
-        <QuotaRow
-          key={source.id}
-          source={source}
-          now={now}
-          strings={snapshot.strings}
-          showAccountEmail={showAccountEmail}
-        />
+        <QuotaRow key={source.id} source={source} now={now} showAccountEmail={showAccountEmail} />
       ))}
     </View>
   );
@@ -281,7 +341,7 @@ const styles = StyleSheet.create((theme) => ({
     // Reordering quota rows above the list should not move the browser scroll position.
     ...(isWeb ? { overflowAnchor: "none" as const } : {}),
     padding: theme.spacing[3],
-    gap: theme.spacing[2],
+    gap: theme.spacing[3],
     marginBottom: theme.spacing[3],
   },
   caption: {
@@ -316,35 +376,57 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: theme.spacing[2],
+    gap: theme.spacing[1.5],
   },
   account: {
     flex: 1,
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[1],
+    gap: theme.spacing[1.5],
   },
-  accountText: { flexShrink: 1, minWidth: 0 },
+  iconSlot: {
+    width: ICON_SLOT_SIZE,
+    height: ICON_SLOT_SIZE,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  accountText: { flex: 1, minWidth: 0 },
   readings: {
     flexShrink: 0,
-    maxWidth: "58%",
+    maxWidth: TWO_COLUMN_MAX_WIDTH,
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "flex-end",
-    columnGap: theme.spacing[1.5],
+    columnGap: READING_COLUMN_GAP,
     rowGap: theme.spacing[1.5],
   },
   reading: {
-    minWidth: 84,
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[1],
+    gap: 4,
+  },
+  readingFixed: {
+    width: READING_COLUMN_WIDTH,
+  },
+  readingAuto: {
+    minWidth: READING_COLUMN_WIDTH,
+  },
+  readingText: {
+    flex: 1,
+    minWidth: 0,
   },
   ring: {
-    width: 14,
-    height: 14,
+    width: RING_SIZE,
+    height: RING_SIZE,
     flexShrink: 0,
+  },
+  tabular: {
+    fontVariant: ["tabular-nums"],
+  },
+  balanceValue: {
+    textAlign: "right",
   },
   warning: { color: theme.colors.statusWarning },
   danger: { color: theme.colors.statusDanger },
@@ -352,7 +434,12 @@ const styles = StyleSheet.create((theme) => ({
   label: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
+    lineHeight: Math.round(theme.fontSize.sm * 1.35),
     fontWeight: theme.fontWeight.medium,
   },
-  meta: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  meta: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    lineHeight: Math.round(theme.fontSize.sm * 1.35),
+  },
 }));

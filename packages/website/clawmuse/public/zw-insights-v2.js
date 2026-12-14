@@ -9,8 +9,9 @@
   } catch {
     return;
   }
-  var endpoint = "https://app.qo.cn/api/public/web-events";
+  var endpoint = "https://vsm.0qo.com/api/public/web-events";
   var host = location.hostname.replace(/^www\./, "");
+  if (host !== "clawmuse.com" || location.protocol !== "https:") return;
   var sensitive = /^(app\.qo\.cn|tohush\.com|h5\.qo\.cn)$/.test(host);
   var labels = ["source", "medium", "campaign", "content"];
   var clickKeys = ["gclid", "fbclid", "ttclid", "msclkid", "gdt_vid"];

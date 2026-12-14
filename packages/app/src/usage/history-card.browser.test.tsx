@@ -576,25 +576,48 @@ it("splits Antigravity pools into two rows with 5h before weekly and renders rin
   expect(text).toContain("Gemini");
   expect(text).toContain("Claude/GPT");
   expect(text).not.toContain("Claude and GPT");
-  expect(text.indexOf("会话 93%")).toBeGreaterThan(-1);
-  expect(text.indexOf("每周 35%")).toBeGreaterThan(text.indexOf("会话 93%"));
-  expect(text).toContain("每周 75%");
+  expect(text.indexOf("5h 93%")).toBeGreaterThan(-1);
+  expect(text.indexOf("7d 35%")).toBeGreaterThan(text.indexOf("5h 93%"));
+  expect(text).toContain("7d 75%");
+  expect(text).toContain("3h 24m");
+  expect(text).toContain("2d 20h");
+  expect(text).not.toContain("会话");
+  expect(text).not.toContain("每周");
+  expect(text).not.toMatch(/\d+[天时分]/);
   expect(text).toContain("Review wk 11%");
-  // Every window across all three rows (2 + 1 + 3 = 6 windows) renders a progress ring.
-  expect(within(overview).getAllByTestId("usage-overview-ring")).toHaveLength(6);
+  // Every window across all three rows (2 + 1 + 3 = 6 windows) renders a larger progress ring.
+  const rings = within(overview).getAllByTestId("usage-overview-ring");
+  expect(rings).toHaveLength(6);
+  for (const ring of rings) {
+    const rect = ring.getBoundingClientRect();
+    expect(rect.width).toBeGreaterThanOrEqual(20);
+    expect(rect.height).toBeGreaterThanOrEqual(20);
+  }
   // Server names are displayed alongside each row's metadata.
   expect(text).toContain("Gemini · local");
   expect(text).toContain("Claude/GPT · local");
   expect(text).toContain("pro · local");
   expect(text).toContain("dev@example.com");
-  // Weekly readings align on the right rail across 1-window and 2-window rows.
-  const pairWeeklyRect = within(overview).getByText("每周 35%").getBoundingClientRect();
-  const singleWeeklyRect = within(overview).getByText("每周 75%").getBoundingClientRect();
-  expect(Math.abs(singleWeeklyRect.left - pairWeeklyRect.left)).toBeLessThanOrEqual(2);
+  // 5h and 7d rings and text rails align vertically across 1-window, 2-window, and 3-window rows.
+  const firstSessionRect = within(overview).getByText("5h 93%").getBoundingClientRect();
+  const secondSessionRect = within(overview).getByText("5h 62%").getBoundingClientRect();
+  expect(Math.abs(firstSessionRect.left - secondSessionRect.left)).toBeLessThanOrEqual(1);
+  const firstSessionRingRect = rings[0]!.getBoundingClientRect();
+  const secondSessionRingRect = rings[3]!.getBoundingClientRect();
+  expect(Math.abs(firstSessionRingRect.left - secondSessionRingRect.left)).toBeLessThanOrEqual(1);
+  const pairWeeklyRect = within(overview).getByText("7d 35%").getBoundingClientRect();
+  const singleWeeklyRect = within(overview).getByText("7d 75%").getBoundingClientRect();
+  const thirdRowWeeklyRect = within(overview).getByText("7d 78%").getBoundingClientRect();
+  expect(Math.abs(singleWeeklyRect.left - pairWeeklyRect.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(thirdRowWeeklyRect.left - pairWeeklyRect.left)).toBeLessThanOrEqual(1);
+  const pairWeeklyRingRect = rings[1]!.getBoundingClientRect();
+  const singleWeeklyRingRect = rings[2]!.getBoundingClientRect();
+  const thirdRowWeeklyRingRect = rings[4]!.getBoundingClientRect();
+  expect(Math.abs(singleWeeklyRingRect.left - pairWeeklyRingRect.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(thirdRowWeeklyRingRect.left - pairWeeklyRingRect.left)).toBeLessThanOrEqual(1);
   // The third Codex window wraps onto a second line on a 340px card instead of squeezing into 3 columns.
-  const sessionRect = within(overview).getByText("会话 62%").getBoundingClientRect();
   const reviewRect = within(overview).getByText("Review wk 11%").getBoundingClientRect();
-  expect(reviewRect.top).toBeGreaterThan(sessionRect.bottom);
+  expect(reviewRect.top).toBeGreaterThan(secondSessionRect.bottom);
   expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
 });
 
