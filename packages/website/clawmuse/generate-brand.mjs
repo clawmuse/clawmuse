@@ -1,7 +1,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { icon } from "./app-icon.mjs";
+import { icon, silhouette } from "./app-icon.mjs";
 
 const identity = JSON.parse(await readFile(new URL("identity.json", import.meta.url), "utf8"));
 const output = new URL("public/brand/", import.meta.url);
@@ -14,7 +14,7 @@ const paths = (shape, color) =>
   `<g fill="none" stroke="${color}" stroke-width="${shape.strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${shape.paths.map(({ id, d }) => `<path id="${id}" d="${d}"/>`).join("")}</g>`;
 const svg = (viewBox, title, body) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" role="img" aria-labelledby="title"><title id="title">${title}</title>${body}</svg>\n`;
-const symbol = (color) => paths(identity.symbol, color);
+const symbol = (color) => `<g transform="${identity.symbol.transform}">${silhouette(color)}</g>`;
 const wordmark = (color) => paths(identity.wordmark, color);
 const lockup = (symbolColor, typeColor) =>
   `<g id="cm-symbol">${symbol(symbolColor)}</g><g id="clawmuse-lettering" transform="translate(104 0)">${wordmark(typeColor)}</g>`;

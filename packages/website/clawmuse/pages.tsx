@@ -968,7 +968,7 @@ function Brand({ language }: Localized) {
           <div className="hero-actions">
             <a
               className="button primary"
-              href="/brand/clawmuse-mark.svg"
+              href="/brand/clawmuse-mark.svg?v=cm2"
               download="clawmuse-icon.svg"
             >
               <Download size={17} />
@@ -976,7 +976,7 @@ function Brand({ language }: Localized) {
             </a>
             <a
               className="button ghost"
-              href="/brand/clawmuse-symbol.svg"
+              href="/brand/clawmuse-symbol.svg?v=cm2"
               download="clawmuse-symbol.svg"
             >
               <Download size={17} />
@@ -986,7 +986,7 @@ function Brand({ language }: Localized) {
               <Download size={17} />
               {t("brand.downloadWordmarkSvg")}
             </a>
-            <a className="button ghost" href="/brand/clawmuse-lockup.svg" download>
+            <a className="button ghost" href="/brand/clawmuse-lockup.svg?v=cm2" download>
               <Download size={17} />
               {t("brand.downloadLockupSvg")}
             </a>
