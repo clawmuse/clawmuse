@@ -234,16 +234,22 @@ export function createResumer(options: {
     data: ResumeNoticeData,
   ): Promise<void> => {
     if (!api || !noticeId) return;
-    const timeline = api.agents.ref(agentId).timeline as {
-      append?: (item: {
-        type: "plugin";
-        id: string;
-        kind: string;
-        version: number;
-        data: ResumeNoticeData;
-      }) => Promise<unknown>;
-    };
-    if (typeof timeline.append !== "function") return;
+    const timeline = (
+      api.agents.ref(agentId) as
+        | {
+            timeline?: {
+              append?: (item: {
+                type: "plugin";
+                id: string;
+                kind: string;
+                version: number;
+                data: ResumeNoticeData;
+              }) => Promise<unknown>;
+            };
+          }
+        | undefined
+    )?.timeline;
+    if (typeof timeline?.append !== "function") return;
     try {
       await timeline.append({
         type: "plugin",

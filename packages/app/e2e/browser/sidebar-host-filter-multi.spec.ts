@@ -46,11 +46,10 @@ test.describe("Sidebar host filter (multi-select)", () => {
     await expect(list).toHaveCount(1);
     const secondary = page.getByTestId(`sidebar-host-strip-chip-${SECONDARY_HOST_ID}`);
     await secondary.click();
-    const away = list.getByTestId("sidebar-host-away-empty-state");
-    await expect(away).toContainText("Secondary Host");
+    // Guests do not get the host failure card; the sign-in path owns host details.
+    await expect(list.getByTestId("sidebar-host-away-empty-state")).toHaveCount(0);
     // The top of the touch target is above the centered selection background.
     await chip.click({ position: { x: 12, y: 2 } });
-    await expect(away).toHaveCount(0);
     await page.mouse.move(2, 2);
     await expect.poll(() => selectionHeight(chip)).toBe(26);
     await expect(list).toHaveCount(1);

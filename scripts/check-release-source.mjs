@@ -1,8 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { INDEPENDENT_VERSION_WORKSPACES } from "./independent-version-workspaces.mjs";
 import { getReleaseInfoFromSourceTag, parseReleaseVersion } from "./release-version-utils.mjs";
 import { isMainModule } from "./is-main-module.mjs";
+
+function assertWorkspaceVersions(cwd, version) {
+  const root = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8"));
+  for (const workspace of [".", ...root.workspaces]) {
+    const file = path.join(cwd, workspace, "package.json");
+    const pkg = JSON.parse(readFileSync(file, "utf8"));
+    if (INDEPENDENT_VERSION_WORKSPACES.has(pkg.name)) continue;
+    if (pkg.version !== version)
+      throw new Error(`${file}: expected version ${version}, got ${pkg.version}`);
+  }
+}
 
 export function checkReleaseSource({
   tag,
@@ -48,15 +60,7 @@ export function checkReleaseSource({
         throw new Error(`${release.version} must be newer than stable ${other.version}`);
     }
   }
-  if (!release.isPrerelease) {
-    const root = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8"));
-    for (const workspace of [".", ...root.workspaces]) {
-      const file = path.join(cwd, workspace, "package.json");
-      const pkg = JSON.parse(readFileSync(file, "utf8"));
-      if (pkg.version !== release.version)
-        throw new Error(`${file}: expected version ${release.version}, got ${pkg.version}`);
-    }
-  }
+  if (!release.isPrerelease) assertWorkspaceVersions(cwd, release.version);
   return { version: release.version, sourceTag: tag, sourceCommit: commit };
 }
 

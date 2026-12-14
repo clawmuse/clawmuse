@@ -35,6 +35,7 @@ test("explicit version preparation preserves date metadata in workspaces and loc
       "set-release-version.mjs",
       "sync-workspace-versions.mjs",
       "release-version-utils.mjs",
+      "independent-version-workspaces.mjs",
     ]) {
       cpSync(new URL(`./${name}`, import.meta.url), path.join(root, "scripts", name));
     }
@@ -184,6 +185,10 @@ test("workspace version sync preserves the desktop distribution's own branding",
     cpSync(
       new URL("./sync-workspace-versions.mjs", import.meta.url),
       path.join(root, "scripts/sync.mjs"),
+    );
+    cpSync(
+      new URL("./independent-version-workspaces.mjs", import.meta.url),
+      path.join(root, "scripts/independent-version-workspaces.mjs"),
     );
     writeFileSync(
       path.join(root, "package.json"),

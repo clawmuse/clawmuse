@@ -390,6 +390,7 @@ describe("loadAppSettingsFromStorage", () => {
       serverId: null,
       cardOrder: [],
       cardVisibility: {},
+      showAccountEmail: true,
     });
 
     const deps = makeDeps({
@@ -416,6 +417,7 @@ describe("loadAppSettingsFromStorage", () => {
       serverId: "server",
       cardOrder: [],
       cardVisibility: {},
+      showAccountEmail: true,
     });
   });
 
@@ -433,6 +435,7 @@ describe("loadAppSettingsFromStorage", () => {
       serverId: "server",
       cardOrder: [],
       cardVisibility: {},
+      showAccountEmail: true,
     });
   });
 
@@ -455,6 +458,7 @@ describe("loadAppSettingsFromStorage", () => {
       serverId: null,
       cardOrder: [],
       cardVisibility: {},
+      showAccountEmail: true,
     });
   });
 

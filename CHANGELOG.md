@@ -1,113 +1,56 @@
 # Changelog
 
-## 1.6.2-beta.17 - 2026-12-12
+## 1.6.2 - 2026-12-14
 
-- Switch computers faster on mobile and retry stalled conversations without reopening the panel.
-- Keep recent daily usage available offline, with dated charts and a separate total for yesterday.
-- Show image upload progress without shifting the conversation. Improve copying quoted text on iOS and preserve table cells in Markdown.
-- Clarify provider and MCP errors, improve Codex update checks, and preserve Antigravity reasoning settings.
-
-## 1.6.2-beta.16 - 2026-12-11
-
-- Compact the large iOS subscription widget. Show 5-hour and weekly quota reset times side by side, plus token totals for today, yesterday, and the last 7 days.
-
-## 1.6.2-beta.15 - 2026-12-10
-
-### Fixed
-
-- Restore renaming and drag-to-reorder in host settings, and respect hidden hosts and the saved host order when adding a project.
-- Restore recently used models in desktop and mobile pickers.
-- Restore translations for the Add project flow and correct links in Schedules and Devices.
-
-## 1.6.2-beta.14 - 2026-12-08
+- **Usage and quota overview:** Split Antigravity quota pools, show the signed-in Google account, sort hosts by the soonest weekly reset, show host names, and optionally hide account emails. The compact iOS quota widget now shows 5-hour and weekly reset times side by side with today, yesterday, and 7-day token totals.
+- **Usage Auto-Resume plugin:** Add an inline timeline status card, a live composer pill, notifications, and multi-day reset parsing so a paused agent resumes when its quota window resets.
+- **Mobile host switching and offline use:** Switch computers without reopening the panel, retry stalled conversation loads, keep recent daily usage offline, and render workspace and window rows from cached data first.
+- **Chat and uploads:** Show image upload progress without moving the conversation, copy quoted text on iOS, and preserve Markdown table cells.
+- **Provider controls:** Clarify provider and MCP errors, improve Codex update checks and show update instructions for installations managed outside the app, preserve Antigravity reasoning settings, and read Claude plan usage through the local CLI.
+- **Desktop:** Let the standalone daemon self-update from the ClawMuse feed, support named local build variants, and reopen the Windows window after an installer update.
+- **Upstream Paseo through v0.19.0:** Switch providers mid-chat and keep the conversation, store chat history and queued messages on the host across restarts, manage connected devices and permissions, add plugin approval and scorecards, share workspace services through tunnels, use less CPU while agents run, stream replies more steadily, launch mobile faster, and use separate desktop browser profiles.
 
 ### Added
 
-- Sort quota cards across connected hosts by reset time, with the shortest remaining weekly quota window first.
-
-## 1.6.2-beta.13 - 2026-12-04
-
-- The iOS workspace list stays responsive while hosts update. Project and status rows render near the viewport, and host status no longer rescans unrelated session changes.
-- Remove the sidebar banner that said a cached list was showing while hosts were offline. The empty state still explains when hosts cannot be reached.
-
-## 1.6.2-beta.12 - 2026-12-04
-
-- On iOS, turning off task start notifications also prevents new Live Activities from appearing when a task starts.
-
-## 1.6.2-beta.11 - 2026-12-04
-
-- Keep chat messages and online activity in sync when the app switches to a new host connection.
-
-## 1.6.2-beta.10 - 2026-12-04
-
-- Switch providers in an existing chat and keep the conversation. The host now stores conversation history and queued messages across app and daemon restarts.
-- Browse models across providers and manage connected devices, their permissions, and plugin approval from Settings.
-- Drag down a conversation to dismiss the iOS keyboard. Long replies stream more smoothly, and workspace reconnects preserve connection details and recovery actions.
-
-## 1.6.2-beta.9 - 2026-12-02
+- Split Antigravity quota pools, show the signed-in Google account, show host names in the quota overview, sort hosts by the soonest weekly reset, and hide account emails.
+- Add the Usage Auto-Resume timeline card, composer pill, notifications, and multi-day reset parsing.
+- Keep recent daily usage available offline with dated charts and a separate yesterday total.
+- Add today, yesterday, and 7-day token totals to the compact large iOS quota widget.
+- Let the standalone daemon self-update from the ClawMuse update feed.
+- Support named local desktop build variants.
+- Show image upload progress in mobile chats.
+- Read Claude plan usage through the local `claude` CLI control protocol.
 
 ### Improved
 
-- AI Archive now checks progress questions against the work they refer to and quotes the delivered result. It keeps tasks with outstanding approvals, deployment steps, or required device tests visible.
-- Archive review can recover complete replies from Antigravity history. New activity invalidates earlier approval, and empty-workspace cleanup rechecks for active work before archiving.
-
-## 1.6.2-beta.7 - 2026-12-01
-
-### Improved
-
-- Split Quota and Usage into separate tabs, default usage history to Today, and show full model names across two lines on mobile.
-- Refine the account card, paired-device list, and Cloud Space settings layout across desktop and mobile.
-- Enlarge the composer microphone button icon to balance the trailing action disc.
-
-### Fixed
-
-- Recover iOS microphone capture after idle sessions, missed audio interruption endings, and hardware sample-rate or route changes.
+- Speed up mobile navigation and workspace rows by prioritizing cached data.
+- Keep the iOS workspace list responsive during host updates and render only rows near the viewport.
+- Preserve conversation history and queued messages across app and daemon restarts.
+- Copy quoted text on iOS and preserve table cells in Markdown.
+- Improve Codex update checks and show update instructions for installations managed outside the app.
+- Clarify provider and MCP startup errors.
+- Align usage overview columns, compact reset countdowns, and unify ring colors.
 - Reopen the Windows desktop window after installer updates.
 
-## 1.6.2-beta.6 - 2026-11-30
-
-- **Multi-file HTML previews:** Preview local HTML projects with bundled files and dependencies directly in the workspace.
-- **Product Evolution:** An optional bundled plugin adds an evolution inbox, independent reviews, product inspections, and reusable rules; configured unattended fixes can verify, merge, push, and archive their work.
-- **Desktop update controls:** Add idle-time automatic restarts and support for compatible desktop renderer OTA updates.
-
-- **Paseo upstream sync through v0.17.6:** Agents can now subscribe to pull/merge-request checks, reviews, and comments on GitHub, GitLab, Gitea, Forgejo, and Codeberg; pick an existing Git worktree when creating a workspace; multi-select and batch-archive workspaces; manage Agent Profiles from a dedicated settings page; update provider CLIs and auto-refresh model catalogs; see per-turn timing, token, cache, and cost statistics with plan quota forecasts; and connect hosts over Tailscale.
-- **AI Archive & Antigravity usage:** Archive empty workspaces in one cascade, keep archive review running in the background from a minimize button, filter by project, and see weekly Antigravity usage. Background `agy` account quota polling is removed — chat still reports token and context usage through ACP.
-- **Mobile timeline prefetch:** Mobile timelines prefetch ahead and keep their cache cursors, so opening an agent and switching workspaces is faster; offline warnings now follow host connectivity; Live Activity counts stay consistent.
-- **Signed & notarized Mac betas:** Mac beta builds now ship with Developer ID signing and notarization like stable builds, so keychain grants persist across beta updates.
-
-### Added
-
-- Add multi-file local bundling to HTML file previews.
-- Bundle the optional Product Evolution plugin, including configured unattended verification and delivery of fixes.
-- Add desktop idle auto-restart settings and compatible renderer OTA update support.
-- Sync Paseo upstream through v0.17.6, including agent subscriptions to pull/merge-request checks, reviews, and comments on GitHub, GitLab, Gitea, Forgejo, and Codeberg.
-- Add existing-Git-worktree selection when creating a workspace, Cmd/Ctrl and Shift multi-select with batch archive in the sidebar, and a unified Add Project window with directory search, cloning, and folder creation.
-- Add Agent Profiles management: a dedicated settings page, save-as-profile from the model selector, Command Center search, and arrow-key navigation.
-- Add provider CLI version display with in-place updates, automatic model-catalog refresh every 30 minutes, and an "archive on finish" option for schedules.
-- Add Tailscale enablement and status in host settings and onboarding, plus a desktop update policy (auto-download, notify only, or disabled).
-- Add per-turn timing, token, cache, and cost statistics, plan quota run-out forecasts, and OpenRouter balance and API-key spend tracking.
-- Add notification preferences and Dock download progress.
-- Add weekly Antigravity usage reporting, relay endpoint settings, and an AI archive project filter.
-- Add AI archive cascade for empty workspaces and a minimize control that keeps review running in the background.
-- Prefetch mobile timelines and preserve replica cache cursors.
-- Color the usage chart by model brand family and merge effort levels.
-
-### Improved
-
-- Resume agents by default after update interruptions and surface a report of the interruption.
-- Base offline warnings on host connectivity instead of session state.
-- Lead website titles with ClawMuse across all locales and tidy the macOS smart-download secondary link.
-
 ### Fixed
 
-- Remove the extra sidebar status rail from project-icon rows and correct checkbox padding.
-- Restore manual host reconnection, usage sidebar controls, and browser notification preferences after the upstream merge.
-- Keep older history before newer live turns, and prevent stale picker measurements from moving focus.
-- Prevent Antigravity `TURN_ACTIVE` deadlocks and preserve staged autonomous turns.
-- Expose displayed Live Activity counts on shared ContentState.
-- Show each workspace once in the sidebar, restore device pairing from host settings, and explain how to retry Linux updates after an installer authorization failure.
-- Preserve the selected relay when reloading host settings and correctly identify when disabling Tailscale would disconnect the current session.
-- Carry upstream fixes for Claude MCP credentials over stdin, MCP client compatibility, lost chat lines after fallback, Linux AppImage environment isolation, and a Samsung crash when opening code blocks or quotes.
+- Restore renaming and drag-to-reorder in host settings, respect hidden hosts and the saved host order when adding a project, and restore recently used models in desktop and mobile pickers.
+- Restore translations for the Add project flow and correct Schedules and Devices links.
+- Keep image upload progress from moving chat history and restore daily usage bars with a separate Yesterday total.
+- Preserve Antigravity reasoning settings, recover complete Antigravity replies in archive review, and keep tasks with outstanding approvals or deployment steps visible.
+- Keep paired hosts manageable and verify usage overview navigation.
+- Default to reset order, date-align usage trends, and keep quota reordering from scrolling the overview.
+
+### Security
+
+- Deny camera, microphone, location, notification, and device access to desktop browser pages by default.
+- Block client file access to the daemon state directory and warn when a saved host's daemon key changes.
+- Restrict loopback origin matching to `localhost`, `127.0.0.1`, and `::1`, and reject schedule IDs outside the schedules directory.
+
+### Breaking
+
+- The CLI and daemon now require Node.js 22.16.0 or later.
+- Relay connections require protected end-to-end encryption by default, so clients older than 0.13.0 cannot connect through the relay.
 
 ## 1.6.1 - 2026-11-27
 

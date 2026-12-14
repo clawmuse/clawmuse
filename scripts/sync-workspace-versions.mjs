@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { INDEPENDENT_VERSION_WORKSPACES } from "./independent-version-workspaces.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -26,10 +27,6 @@ const dependencySections = [
   "peerDependencies",
   "optionalDependencies",
 ];
-
-// Packages with independent semver lifecycles stay on their own version until
-// folded into the main Paseo release train.
-const INDEPENDENT_VERSION_WORKSPACES = new Set(["@getpaseo/workflows"]);
 
 const touched = [];
 

@@ -1,6 +1,86 @@
 {
   "en": [
     {
+      "version": "1.6.2",
+      "date": "2026-12-14",
+      "sections": [
+        {
+          "title": "Added",
+          "items": [
+            "Split Antigravity quota pools, show the signed-in Google account, show host names in the quota overview, sort hosts by the soonest weekly reset, and hide account emails.",
+            "Add the Usage Auto-Resume timeline card, composer pill, notifications, and multi-day reset parsing.",
+            "Keep recent daily usage available offline with dated charts and a separate yesterday total.",
+            "Add today, yesterday, and 7-day token totals to the compact large iOS quota widget.",
+            "Let the standalone daemon self-update from the ClawMuse update feed.",
+            "Support named local desktop build variants.",
+            "Show image upload progress in mobile chats.",
+            "Read Claude plan usage through the local claude CLI control protocol."
+          ]
+        },
+        {
+          "title": "Improved",
+          "items": [
+            "Speed up mobile navigation and workspace rows by prioritizing cached data.",
+            "Keep the iOS workspace list responsive during host updates and render only rows near the viewport.",
+            "Preserve conversation history and queued messages across app and daemon restarts.",
+            "Copy quoted text on iOS and preserve table cells in Markdown.",
+            "Improve Codex update checks and show update instructions for installations managed outside the app.",
+            "Clarify provider and MCP startup errors.",
+            "Align usage overview columns, compact reset countdowns, and unify ring colors.",
+            "Reopen the Windows desktop window after installer updates."
+          ]
+        },
+        {
+          "title": "Fixed",
+          "items": [
+            "Restore renaming and drag-to-reorder in host settings, respect hidden hosts and the saved host order when adding a project, and restore recently used models in desktop and mobile pickers.",
+            "Restore translations for the Add project flow and correct Schedules and Devices links.",
+            "Keep image upload progress from moving chat history and restore daily usage bars with a separate Yesterday total.",
+            "Preserve Antigravity reasoning settings, recover complete Antigravity replies in archive review, and keep tasks with outstanding approvals or deployment steps visible.",
+            "Keep paired hosts manageable and verify usage overview navigation.",
+            "Default to reset order, date-align usage trends, and keep quota reordering from scrolling the overview."
+          ]
+        },
+        {
+          "title": "Security",
+          "items": [
+            "Deny camera, microphone, location, notification, and device access to desktop browser pages by default.",
+            "Block client file access to the daemon state directory and warn when a saved host's daemon key changes.",
+            "Restrict loopback origin matching to localhost, 127.0.0.1, and ::1, and reject schedule IDs outside the schedules directory."
+          ]
+        },
+        {
+          "title": "Breaking",
+          "items": [
+            "The CLI and daemon now require Node.js 22.16.0 or later.",
+            "Relay connections require protected end-to-end encryption by default, so clients older than 0.13.0 cannot connect through the relay."
+          ]
+        }
+      ],
+      "notes": [
+        "- Usage and quota overview: Split Antigravity quota pools, show the signed-in Google account, sort hosts by the soonest weekly reset, show host names, and optionally hide account emails. The compact iOS quota widget now shows 5-hour and weekly reset times side by side with today, yesterday, and 7-day token totals.",
+        "- Usage Auto-Resume plugin: Add an inline timeline status card, a live composer pill, notifications, and multi-day reset parsing so a paused agent resumes when its quota window resets.",
+        "- Mobile host switching and offline use: Switch computers without reopening the panel, retry stalled conversation loads, keep recent daily usage offline, and render workspace and window rows from cached data first.",
+        "- Chat and uploads: Show image upload progress without moving the conversation, copy quoted text on iOS, and preserve Markdown table cells.",
+        "- Provider controls: Clarify provider and MCP errors, improve Codex update checks and show update instructions for installations managed outside the app, preserve Antigravity reasoning settings, and read Claude plan usage through the local CLI.",
+        "- Desktop: Let the standalone daemon self-update from the ClawMuse feed, support named local build variants, and reopen the Windows window after an installer update.",
+        "- Upstream Paseo through v0.19.0: Switch providers mid-chat and keep the conversation, store chat history and queued messages on the host across restarts, manage connected devices and permissions, add plugin approval and scorecards, share workspace services through tunnels, use less CPU while agents run, stream replies more steadily, launch mobile faster, and use separate desktop browser profiles."
+      ]
+    },
+    {
+      "version": "1.6.1",
+      "date": "2026-11-27",
+      "sections": [
+        {
+          "title": "Fixed",
+          "items": [
+            "Removed background Antigravity account quota and credit polling through agy. Antigravity chat still reports token and context-window usage through ACP."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
       "version": "1.6.0",
       "date": "2026-11-23",
       "sections": [
@@ -109,42 +189,89 @@
         }
       ],
       "notes": []
-    },
-    {
-      "version": "1.5.7",
-      "date": "2026-11-09",
-      "sections": [
-        {
-          "title": "Fixed",
-          "items": [
-            "Merge subscription quota accounts and 30-day daily usage history across all connected computers when iOS widgets use the default \"Automatic\" computer selection, while preserving single-computer filtering when a specific computer is chosen."
-          ]
-        }
-      ],
-      "notes": []
-    },
-    {
-      "version": "1.5.6",
-      "date": "2026-11-09",
-      "sections": [
-        {
-          "title": "Fixed",
-          "items": [
-            "Sync host daily token history into iOS usage widgets without requiring open phone sessions, and label missing cost data explicitly instead of showing $0.00.",
-            "Refresh iOS usage widgets when daily token history updates even if subscription quota percentages are unchanged.",
-            "Allow edited agent launch drafts to retry after workspace startup failures.",
-            "Keep remote relay connections responsive when host filesystem inspection blocks on slow or protected directories.",
-            "Stream Antigravity thinking updates during active turns without replaying completed reasoning.",
-            "Filter unavailable host providers and uninstalled CLI commands out of model and profile pickers, and skip unsupported legacy favorites during profile migration.",
-            "Resolve dictation and voice STT language dynamically and prevent premature 3-second audio chunk cutoffs on StepFun ASR.",
-            "Require the configured daemon password on legacy relay admission handshakes."
-          ]
-        }
-      ],
-      "notes": []
     }
   ],
   "zh-CN": [
+    {
+      "version": "1.6.2",
+      "date": "2026-12-14",
+      "sections": [
+        {
+          "title": "新增",
+          "items": [
+            "拆分 Antigravity 额度池，显示登录的 Google 账号、总览中的主机名称，按周额度最近到期时间排序，并可隐藏账号邮箱。",
+            "新增额度恢复自动续跑的时间线状态卡、输入框提示、通知和多日重置时间解析。",
+            "离线时仍可查看近期每日用量，按日期展示并单独统计昨天。",
+            "iOS 大号额度小组件新增今天、昨天和近 7 天的 Token 用量。",
+            "独立 daemon 可从 ClawMuse 更新源自更新。",
+            "桌面端支持带名称的本地构建变体。",
+            "手机聊天显示图片上传进度。",
+            "通过本地 claude CLI 控制协议读取 Claude 套餐用量。"
+          ]
+        },
+        {
+          "title": "改进",
+          "items": [
+            "手机导航和工作区行优先使用缓存数据，切换更快。",
+            "主机更新时 iOS 工作区列表保持可滚动，只渲染视口附近的行。",
+            "聊天历史和排队消息在应用或 daemon 重启后保留。",
+            "iOS 可复制引用内容，Markdown 表格单元格完整保留。",
+            "完善 Codex 更新检查，对由外部方式管理的安装显示更新说明。",
+            "改进模型服务与 MCP 启动报错提示。",
+            "对齐用量总览列宽，压缩重置倒计时，统一圆环颜色。",
+            "Windows 安装更新后自动重新打开桌面窗口。"
+          ]
+        },
+        {
+          "title": "修复",
+          "items": [
+            "恢复主机改名和拖动排序；添加项目时遵循已保存的主机顺序并排除已隐藏主机；恢复桌面和手机模型选择器中的「最近使用」。",
+            "恢复添加项目流程的多语言显示，修正定时任务页和设备页的链接。",
+            "图片上传进度不再挤动聊天记录；恢复每日用量柱状图并单独显示昨天。",
+            "保留 Antigravity 推理强度设置；归档审核可恢复完整的 Antigravity 回复；仍需审批或部署步骤的任务保持可见。",
+            "已配对的设备保持可管理，并校验用量总览的导航。",
+            "默认按重置时间排序并对齐每日趋势；额度重排不再带动总览滚动。"
+          ]
+        },
+        {
+          "title": "安全",
+          "items": [
+            "桌面浏览器页面默认拒绝摄像头、麦克风、定位、通知和设备访问权限。",
+            "阻止客户端文件访问 daemon 状态目录，并在已保存主机的 daemon 密钥变化时提示。",
+            "回环来源仅允许 localhost、127.0.0.1 和 ::1，并拒绝指向定时任务目录之外的 ID。"
+          ]
+        },
+        {
+          "title": "破坏性变更",
+          "items": [
+            "CLI 和 daemon 现在要求 Node.js 22.16.0 或更高版本。",
+            "中继连接默认要求受保护端到端加密，0.13.0 之前的客户端无法再通过中继连接。"
+          ]
+        }
+      ],
+      "notes": [
+        "- 用量与额度总览： 拆分 Antigravity 额度池，显示登录的 Google 账号，按周额度最近到期时间排序，显示主机名称，并可隐藏账号邮箱。iOS 大号额度小组件并排显示 5 小时和周限额的重置时间，以及今天、昨天和近 7 天的 Token 用量。",
+        "- 额度恢复自动续跑插件： 新增时间线状态卡、输入框实时提示、通知和多日重置时间解析，额度窗口恢复后自动继续暂停的任务。",
+        "- 手机切换主机与离线使用： 无需重新打开面板即可切换电脑，会话加载失败可直接重试，离线也能查看近期每日用量，工作区和窗口行优先使用缓存数据渲染。",
+        "- 聊天与上传： 显示图片上传进度且不挤动聊天记录，iOS 可复制引用内容，Markdown 表格单元格完整保留。",
+        "- 模型服务控制： 改进模型服务与 MCP 报错提示，完善 Codex 更新检查，对由桌面应用等外部方式管理的安装显示更新说明，保留 Antigravity 推理强度设置，并通过本地 CLI 读取 Claude 套餐用量。",
+        "- 桌面端： 独立 daemon 可从 ClawMuse 更新源自更新，支持带名称的本地构建变体，Windows 安装更新后自动重新打开窗口。",
+        "- 同步 Paseo 上游至 v0.19.0： 可在会话中切换模型服务并保留对话；聊天历史和排队消息保存到主机，应用或 daemon 重启后仍在；可管理已连接设备及其权限；新增插件审批和评分卡；通过隧道共享工作区服务；降低 Agent 运行时的 CPU 占用；流式回复更稳定；手机启动更快；桌面浏览器标签支持独立配置。"
+      ]
+    },
+    {
+      "version": "1.6.1",
+      "date": "2026-11-27",
+      "sections": [
+        {
+          "title": "修复",
+          "items": [
+            "移除通过 agy 在后台查询 Antigravity 账户配额和积分的行为。Antigravity 对话仍通过 ACP 上报 Token 和上下文窗口用量。"
+          ]
+        }
+      ],
+      "notes": []
+    },
     {
       "version": "1.6.0",
       "date": "2026-11-23",
@@ -250,39 +377,6 @@
           "title": "新增",
           "items": [
             "桌面端与网页端「用量」弹窗及设置页新增跨全部已连接电脑合并的近 30 天历史 token 用量卡片（今日、30 天总计、日均、30 天柱状趋势与常用模型占比），并在中文界面与 iOS 小组件中为百万/十亿级 token 补充 （万 / 亿） 单位提示。"
-          ]
-        }
-      ],
-      "notes": []
-    },
-    {
-      "version": "1.5.7",
-      "date": "2026-11-09",
-      "sections": [
-        {
-          "title": "修复",
-          "items": [
-            "iOS 订阅余量与每日用量小组件在默认的「自动」模式下自动合并所有已连接电脑的账号余量与近 30 天历史 token 用量（不再只锁定单台电脑），手动指定单台电脑时仍仅展示该电脑的数据。"
-          ]
-        }
-      ],
-      "notes": []
-    },
-    {
-      "version": "1.5.6",
-      "date": "2026-11-09",
-      "sections": [
-        {
-          "title": "修复",
-          "items": [
-            "iOS 用量小组件直接接入主机历史日用量账本，无需在手机端先打开会话即可展示今日与近 30 天总 token，并将未上报的费用明确标记为“暂无费用数据”而不再误显 $0.00。",
-            "修复订阅额度百分比不变时，新增历史 token 用量不触发小组件刷新的问题。",
-            "工作区启动失败后修改草稿并重试时，使用最新编辑的配置重新创建会话。",
-            "主机目录探测在受保护或阻塞目录上卡住时通过隔离工作线程执行，保持远程中继连接响应。",
-            "Antigravity 执行期间实时展示思考过程，且不重复回放已完成轮次的推理内容。",
-            "模型与预设选择器过滤当前主机未安装或不可用的服务，迁移旧版收藏时自动跳过目标主机不支持的模型。",
-            "动态解析听写与实时语音的识别语言配置，并修复阶跃语音识别被 3 秒分片提前截断的问题。",
-            "移除旧版中继握手免密兼容分支，统一要求已配置的访问密码。"
           ]
         }
       ],

@@ -840,6 +840,10 @@ test("Mac platform releases stamp the desktop and bundled daemon with the same v
       readFileSync(new URL("scripts/sync-workspace-versions.mjs", repoRoot)),
     );
     writeFileSync(
+      join(root, "scripts/independent-version-workspaces.mjs"),
+      readFileSync(new URL("scripts/independent-version-workspaces.mjs", repoRoot)),
+    );
+    writeFileSync(
       join(root, "package.json"),
       JSON.stringify({ version: "1.5.5", workspaces: packages.map((name) => `packages/${name}`) }),
     );

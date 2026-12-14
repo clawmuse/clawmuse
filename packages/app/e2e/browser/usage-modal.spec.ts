@@ -752,15 +752,17 @@ test("expired login refreshes to windows with visible pin toggles", async ({ pag
   try {
     await gotoAppShell(page);
     await openUsageFromIcon(page);
+    // The provider name is its own row; the problem line no longer repeats it.
+    await expect(page.getByText("Claude", { exact: true })).toBeVisible();
     await expect(
-      page.getByText("Claude: Login expired 1h ago. Run claude to refresh it.", { exact: true }),
+      page.getByText("Login expired 1h ago. Run claude to refresh it.", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
     await qaScreenshot(page, "usage-expired-login");
     await fixture.setReport(loginWindows);
     await refreshLoginUsage(page);
     await expect(
-      page.getByText("Claude: Login expired 1h ago. Run claude to refresh it.", { exact: true }),
+      page.getByText("Login expired 1h ago. Run claude to refresh it.", { exact: true }),
     ).toHaveCount(0);
     await expectPinnedUsage(page, ["31% 5h", "54% wk"]);
     const row = page.getByRole("checkbox", { name: /^Pin Claude Weekly, / });
