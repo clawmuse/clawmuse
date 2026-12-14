@@ -113,7 +113,7 @@
   "downloads.installTheClawmuseBetaRuntimeThenLinkItWith": "ClawMuse를 설치한 다음 대화형 계정 명령으로 호스트를 연결하세요. 이미 설치했다면 아래 가이드를 따르세요.",
   "downloads.clawmuseDoesNotIncludeModelCreditsOrACloud": "ClawMuse에는 모델 크레딧이나 클라우드 컴퓨터가 포함되지 않습니다. 패키지에는 클라이언트와 로컬 서비스가 포함되며, AI 코딩 도구는 별도로 설치하고 인증해야 합니다.",
   "downloads.windowsInstallerDescription": "설치 프로그램에는 데스크톱 앱과 로컬 서비스가 포함됩니다. Node.js를 별도로 설치할 필요가 없습니다.",
-  "downloads.macosInstallerDescription": "Apple Silicon(M 시리즈) 탑재 Mac용(macOS 13 이상 필요). DMG를 열고 ClawMuse를 Applications로 드래그하세요.",
+  "downloads.macosInstallerDescription": "Apple Silicon 또는 Intel 탑재 Mac용(macOS 13 이상 필요). DMG를 열고 ClawMuse를 Applications로 드래그하세요.",
   "downloads.androidInstallerDescription": "Android 10 이상이 필요합니다. 휴대폰에서 APK를 열고 브라우저를 통한 설치를 허용한 다음 ClawMuse에 로그인하세요.",
   "downloads.platformInstallers": "플랫폼별 설치 프로그램",
   "downloads.installerInPreparation": "설치 프로그램 준비 중",

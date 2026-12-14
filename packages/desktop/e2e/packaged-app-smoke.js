@@ -664,6 +664,7 @@ async function assertPackagedRendererLoaded(page, deadline) {
 
 async function waitForRendererStartedDaemon({
   page,
+  appPath,
   daemonHome,
   listen,
   stdout,
@@ -671,6 +672,9 @@ async function waitForRendererStartedDaemon({
   userData,
   deadline,
 }) {
+  // Let the CLI's 15-second status deadline settle before issuing another request under Rosetta.
+  const statusTimeout =
+    smokeTimeout(appPath) > SMOKE_TIMEOUT_MS ? 20_000 : DAEMON_STATUS_CALL_TIMEOUT_MS;
   let lastStatus = null;
   let lastError = null;
   let loggedFirstOutcome = false;
@@ -678,7 +682,7 @@ async function waitForRendererStartedDaemon({
 
   while (Date.now() < deadline) {
     attempt += 1;
-    const callTimeoutMs = Math.min(DAEMON_STATUS_CALL_TIMEOUT_MS, remainingTime(deadline));
+    const callTimeoutMs = Math.min(statusTimeout, remainingTime(deadline));
     try {
       lastStatus = await raceWithTimeout(
         page.evaluate(() => window.paseoDesktop.invoke("desktop_daemon_status")),
@@ -721,7 +725,7 @@ async function waitForRendererStartedDaemon({
   );
 }
 
-function runShellCommand({ script, env, label }) {
+function runShellCommand({ script, env, label, timeoutMs }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const shell = getShellCommand(script);
@@ -754,7 +758,7 @@ function runShellCommand({ script, env, label }) {
           }`,
         ),
       );
-    }, SMOKE_TIMEOUT_MS);
+    }, timeoutMs);
 
     child.stdout.on("data", (chunk) => stdout.push(chunk.toString()));
     child.stderr.on("data", (chunk) => stderr.push(chunk.toString()));
@@ -789,12 +793,22 @@ function getCliShimScript(cliShimPath, args) {
   return `${shellQuote(cliShimPath)} ${commandArgs}`;
 }
 
+// Rosetta translates the bundled Electron helpers on cold start, including plugin workers.
+function smokeTimeout(appPath) {
+  if (process.platform === "darwin" && process.arch === "arm64") {
+    const arch = spawnSync("lipo", ["-archs", getExecutablePath(appPath)], { encoding: "utf8" });
+    if (arch.status === 0 && arch.stdout.trim() === "x86_64") return 600_000;
+  }
+  return SMOKE_TIMEOUT_MS;
+}
+
 async function runCliShimCommand({ appPath, env, args, label }) {
   const cliShimPath = getCliShimPath(appPath);
   assertExecutable(cliShimPath, "Bundled CLI shim");
 
   return await runShellCommand({
     script: getCliShimScript(cliShimPath, args),
+    timeoutMs: smokeTimeout(appPath),
     env,
     label,
   });
@@ -1105,7 +1119,7 @@ async function smokePackagedDesktopApp({
   child.once("error", (error) =>
     stderr.push(`Packaged app launch error: ${error.stack ?? error}\n`),
   );
-  const deadline = Date.now() + SMOKE_TIMEOUT_MS;
+  const deadline = Date.now() + smokeTimeout(appPath);
 
   let browser = null;
   let page = null;
@@ -1133,16 +1147,7 @@ async function smokePackagedDesktopApp({
     page = await waitForPackagedAppPage(browser, deadline);
     await assertPackagedRendererLoaded(page, deadline);
     console.log("Packaged desktop smoke: real app renderer and preload bridge loaded");
-    const status = await waitForRendererStartedDaemon({
-      page,
-      daemonHome,
-      listen,
-      stdout,
-      stderr,
-      userData,
-      deadline,
-    });
-    console.log("Packaged desktop smoke: renderer-started desktop daemon reported running");
+    // Status probes spawn the bundled CLI. Wait for the UI before adding another process to cold start.
     await page.getByTestId("sidebar-settings").waitFor({
       state: "visible",
       timeout: remainingTime(deadline),
@@ -1152,6 +1157,17 @@ async function smokePackagedDesktopApp({
       timeout: remainingTime(deadline),
     });
     console.log("Packaged desktop smoke: sidebar and onboarding screen are visible");
+    const status = await waitForRendererStartedDaemon({
+      page,
+      appPath,
+      daemonHome,
+      listen,
+      stdout,
+      stderr,
+      userData,
+      deadline,
+    });
+    console.log("Packaged desktop smoke: renderer-started desktop daemon reported running");
     if (process.platform === "linux") {
       assert.equal(
         fs.realpathSync(`/proc/${status.pid}/cwd`),

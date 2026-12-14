@@ -49,6 +49,15 @@
       "sha256": "b7843c3327234ad807cbdaebec30e307f4c33bb029d8e7dd06da177b47c36817"
     },
     {
+      "platform": "macos",
+      "arch": "x64",
+      "format": "DMG",
+      "filename": "ClawMuse-1.6.3-x64.dmg",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.3/ClawMuse-1.6.3-x64.dmg",
+      "size": 215907295,
+      "sha256": "019de14d2dc44463be840be2933dbf9a9a600901cfe85ab9244fa27313e40e70"
+    },
+    {
       "platform": "linux",
       "arch": "arm64",
       "format": "TAR.GZ",

@@ -113,7 +113,7 @@
   "downloads.installTheClawmuseBetaRuntimeThenLinkItWith": "Install ClawMuse, then link the host with the interactive account command. If it is installed already, follow the guide below.",
   "downloads.clawmuseDoesNotIncludeModelCreditsOrACloud": "Install and sign in to your AI tool separately. Model subscriptions and API usage are billed by the provider.",
   "downloads.windowsInstallerDescription": "The installer includes the desktop app and local service. No separate Node.js installation needed.",
-  "downloads.macosInstallerDescription": "For Apple Silicon (M-series) Macs running macOS 13 or later. Open the DMG and drag ClawMuse to Applications.",
+  "downloads.macosInstallerDescription": "For Apple Silicon or Intel Macs running macOS 13 or later. Open the DMG and drag ClawMuse to Applications.",
   "downloads.androidInstallerDescription": "Requires Android 10 or later. Open the downloaded APK and follow the installation prompts.",
   "downloads.platformInstallers": "Platform installers",
   "downloads.installerInPreparation": "Installer in preparation",

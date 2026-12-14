@@ -182,7 +182,8 @@ describe("ClawMuse website languages", () => {
     const winX64 = primaryPlatformInstaller("windows", "x64");
     const winArm = primaryPlatformInstaller("windows", "arm64");
     expect(mac).toBeDefined();
-    expect(macIntel).toBeDefined();
+    expect(macIntel?.arch).toBe("x64");
+    expect(mac?.arch).toBe("arm64");
     expect(winX64).toBeDefined();
     expect(winArm).toBeDefined();
     const macVersion = fileVersion(mac!);

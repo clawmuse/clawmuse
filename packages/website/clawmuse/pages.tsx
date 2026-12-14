@@ -458,6 +458,11 @@ function partitionPlatformFiles(id: string, files: DownloadFile[]) {
   return { primaryFiles, secondaryFiles, triggerFile };
 }
 
+function installerArchitecture(file: DownloadFile) {
+  if (file.platform !== "macos") return file.arch;
+  return file.arch === "arm64" ? "Apple Silicon" : "Intel";
+}
+
 function SecondaryDownloads({
   id,
   files,
@@ -507,7 +512,8 @@ function SecondaryDownloads({
         download
       >
         <Download size={16} />
-        {triggerFile.format} · {triggerFile.arch} <span>{formatSize(triggerFile.size)}</span>
+        {triggerFile.format} · {installerArchitecture(triggerFile)}{" "}
+        <span>{formatSize(triggerFile.size)}</span>
       </a>
     </div>
   );
@@ -518,7 +524,7 @@ function Installer({ file, mirrored }: { file: DownloadFile; mirrored: boolean }
     <div className="installer">
       <a className="button primary" href={installerDownloadUrl(file, mirrored)} download>
         <Download size={17} />
-        {file.format} · {file.arch} <span>{formatSize(file.size)}</span>
+        {file.format} · {installerArchitecture(file)} <span>{formatSize(file.size)}</span>
       </a>
     </div>
   );

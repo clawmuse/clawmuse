@@ -60,11 +60,8 @@ export function primaryPlatformInstaller(
   arch?: "x64" | "arm64",
 ): DownloadFile | undefined {
   if (platform === "macos") {
-    const preferred = arch ?? "arm64";
-    return (
-      release.files.find((file) => file.platform === "macos" && file.arch === preferred) ??
-      release.files.find((file) => file.platform === "macos" && file.arch === "arm64") ??
-      release.files.find((file) => file.platform === "macos")
+    return release.files.find(
+      (file) => file.platform === "macos" && file.arch === (arch ?? "arm64"),
     );
   }
   if (platform === "android") {

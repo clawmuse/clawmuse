@@ -337,12 +337,10 @@ function useDetectedPlatform(): DetectedClientPlatform {
         if (cancelled || !values) return;
         if (kind === "windows" && values.architecture === "arm") {
           setDetected({ kind: "windows", arch: "arm64" });
+        } else if (kind === "macos" && values.architecture === "arm") {
+          setDetected({ kind: "macos", arch: "arm64" });
         } else if (kind === "macos" && values.architecture === "x86") {
-          const hasIntelDmg = release.files.some(
-            (file) => file.platform === "macos" && file.arch === "x64",
-          );
-          // Intel Macs do not run the arm64 DMG; serve the x64 DMG when published, otherwise /download.
-          setDetected(hasIntelDmg ? { kind: "macos", arch: "x64" } : null);
+          setDetected({ kind: "macos", arch: "x64" });
         }
       } catch {
         /* Architecture hint unavailable. */
@@ -357,7 +355,7 @@ function useDetectedPlatform(): DetectedClientPlatform {
       };
     }
     if (/mac/i.test(platform) || /macintosh|mac os x/i.test(ua)) {
-      setDetected({ kind: "macos", arch: "arm64" });
+      // Safari reports MacIntel on both architectures. Let users choose without a CPU hint.
       void refineArchitecture("macos");
       return () => {
         cancelled = true;

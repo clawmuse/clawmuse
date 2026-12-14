@@ -931,8 +931,12 @@ test("Mac packaging signs every build, including betas, with Developer ID", () =
   const workflow = load(
     readFileSync(new URL(".github/workflows/mac-desktop-release.yml", repoRoot), "utf8"),
   );
-  const build = workflow.jobs.build.steps.find((step) => step.name === "构建 macOS 包（arm64）");
+  const build = workflow.jobs.build.steps.find((step) =>
+    step.run?.includes("npm run build:desktop"),
+  );
   assert.ok(!build.run.includes("macos-signing-env"));
+  assert.match(build.run, /native-dependencies\.mjs macos[\s\S]+--mac --arm64 --x64/);
+  assert.match(build.run, /-verify_arch/);
   assert.match(build.run, /mac-signing\.mjs\n/);
   const config = load(
     readFileSync(new URL("packages/desktop/electron-builder.yml", repoRoot), "utf8"),

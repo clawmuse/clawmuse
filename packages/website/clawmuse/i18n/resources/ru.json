@@ -113,7 +113,7 @@
   "downloads.installTheClawmuseBetaRuntimeThenLinkItWith": "Установите ClawMuse, затем привяжите хост с помощью интерактивной команды для аккаунта. Если приложение уже установлено, следуйте руководству ниже.",
   "downloads.clawmuseDoesNotIncludeModelCreditsOrACloud": "ClawMuse не включает средства на использование моделей или облачный компьютер. Пакеты включают клиент и локальную службу; инструменты программирования с ИИ нужно установить и авторизовать отдельно.",
   "downloads.windowsInstallerDescription": "Установщик включает приложение для компьютера и локальную службу. Отдельная установка Node.js не требуется.",
-  "downloads.macosInstallerDescription": "Для Mac на базе Apple Silicon (серия M) с macOS 13 или новее. Откройте DMG и перетащите ClawMuse в Applications.",
+  "downloads.macosInstallerDescription": "Для Mac на базе Apple Silicon или Intel с macOS 13 или новее. Откройте DMG и перетащите ClawMuse в Applications.",
   "downloads.androidInstallerDescription": "Требуется Android 10 или новее. Откройте APK на телефоне, разрешите установку из браузера и войдите в ClawMuse.",
   "downloads.platformInstallers": "Установщики для платформ",
   "downloads.installerInPreparation": "Установщик готовится",

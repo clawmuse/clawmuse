@@ -113,7 +113,7 @@
   "downloads.installTheClawmuseBetaRuntimeThenLinkItWith": "ثبّت ClawMuse، ثم اربط المضيف باستخدام أمر الحساب التفاعلي. إذا كان مثبتًا بالفعل، فاتبع الدليل أدناه.",
   "downloads.clawmuseDoesNotIncludeModelCreditsOrACloud": "لا يتضمن ClawMuse رصيدًا للنماذج أو حاسوبًا سحابيًا. تتضمن الحزم التطبيق والخدمة المحلية؛ ثبّت أدوات البرمجة بالذكاء الاصطناعي وفوّضها بشكل منفصل.",
   "downloads.windowsInstallerDescription": "يتضمن المثبّت تطبيق سطح المكتب والخدمة المحلية. لا يلزم تثبيت Node.js بشكل منفصل.",
-  "downloads.macosInstallerDescription": "لأجهزة Mac بمعالج Apple Silicon (سلسلة M) بنظام macOS 13 أو أحدث. افتح ملف DMG واسحب ClawMuse إلى Applications.",
+  "downloads.macosInstallerDescription": "لأجهزة Mac بمعالج Apple Silicon أو Intel بنظام macOS 13 أو أحدث. افتح ملف DMG واسحب ClawMuse إلى Applications.",
   "downloads.androidInstallerDescription": "يتطلب Android 10 أو أحدث. افتح ملف APK على هاتفك، واسمح بالتثبيت من متصفحك، ثم سجّل الدخول إلى ClawMuse.",
   "downloads.platformInstallers": "مثبّتات المنصات",
   "downloads.installerInPreparation": "المثبّت قيد الإعداد",
