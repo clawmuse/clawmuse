@@ -982,11 +982,11 @@ function Brand({ language }: Localized) {
               <Download size={17} />
               {t("brand.downloadSymbolSvg")}
             </a>
-            <a className="button ghost" href="/brand/clawmuse-wordmark.svg?v=geist800" download>
+            <a className="button ghost" href="/brand/clawmuse-wordmark.svg?v=geist-cm" download>
               <Download size={17} />
               {t("brand.downloadWordmarkSvg")}
             </a>
-            <a className="button ghost" href="/brand/clawmuse-lockup.svg?v=geist800" download>
+            <a className="button ghost" href="/brand/clawmuse-lockup.svg?v=geist-cm" download>
               <Download size={17} />
               {t("brand.downloadLockupSvg")}
             </a>

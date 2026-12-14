@@ -24,10 +24,10 @@ const assets = {
     "ClawMuse CM symbol, forest ink",
     symbol(ink),
   ),
-  "clawmuse-wordmark.svg": svg(identity.wordmark.viewBox, "CLAWMUSE wordmark", wordmark(ink)),
+  "clawmuse-wordmark.svg": svg(identity.wordmark.viewBox, "ClawMuse wordmark", wordmark(ink)),
   "clawmuse-wordmark-light.svg": svg(
     identity.wordmark.viewBox,
-    "CLAWMUSE wordmark, light",
+    "ClawMuse wordmark, light",
     wordmark(paper),
   ),
   "clawmuse-lockup.svg": svg("0 0 420 64", "ClawMuse horizontal lockup", lockup(ink, ink)),
