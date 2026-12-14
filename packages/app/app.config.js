@@ -1,4 +1,5 @@
 const brand = require("../../branding/brand.json");
+const { appIcon } = require("../website/clawmuse/identity.json");
 const fs = require("node:fs");
 const path = require("node:path");
 const pkg = require("./package.json");
@@ -175,7 +176,7 @@ export default {
     },
     android: {
       adaptiveIcon: {
-        backgroundColor: "#102827",
+        backgroundColor: appIcon.background,
         foregroundImage: "./assets/images/android-icon-foreground.png",
         monochromeImage: "./assets/images/android-icon-monochrome.png",
       },
@@ -222,9 +223,9 @@ export default {
           image: "./assets/images/splash-icon.png",
           imageWidth: 200,
           resizeMode: "contain",
-          backgroundColor: "#102827",
+          backgroundColor: appIcon.background,
           dark: {
-            backgroundColor: "#102827",
+            backgroundColor: appIcon.background,
           },
         },
       ],

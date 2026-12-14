@@ -1768,3 +1768,28 @@ test("Nix desktop packaging resolves the workspace-local builder", () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("macOS desktop release forwards CLAWMUSE_DESKTOP_ALLOW_BEHIND_MAIN to source check", () => {
+  const workflow = load(
+    readFileSync(new URL(".github/workflows/mac-desktop-release.yml", repoRoot), "utf8"),
+  );
+  const step = workflow.jobs.build.steps.find((item) => item.name === "核对发布标签与源码");
+  assert.ok(step, "expected source-check step in mac-desktop-release.yml");
+  assert.equal(
+    step.env?.CLAWMUSE_DESKTOP_ALLOW_BEHIND_MAIN,
+    "${{ vars.CLAWMUSE_DESKTOP_ALLOW_BEHIND_MAIN }}",
+  );
+});
+
+test("local candidate gate coordinator runs preflight and checkReleaseSource before triggering CNB", () => {
+  const source = readFileSync(
+    new URL(".agents/skills/fabu/scripts/local-gates.mjs", repoRoot),
+    "utf8",
+  );
+  const preflightPos = source.indexOf("preflight()");
+  const checkSourcePos = source.indexOf("checkReleaseSource(");
+  const runGatesPos = source.indexOf("await runGates(");
+  assert.ok(preflightPos > 0, "local-gates.mjs must run preflight()");
+  assert.ok(checkSourcePos > preflightPos, "local-gates.mjs must run checkReleaseSource()");
+  assert.ok(runGatesPos > checkSourcePos, "checks must run before triggering CNB gates");
+});

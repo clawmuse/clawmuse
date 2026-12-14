@@ -1,0 +1,6 @@
+- App icon and branding: Refresh the ClawMuse app icon with the new mint CM mark across desktop, iOS, Android adaptive icons, PWA icons, favicons, and the website.
+
+Improved
+- Refresh the ClawMuse app icon and brand mark across desktop, mobile, browser favicons, and the marketing site.
+
+Full notes: https://paseo.sh/changelog

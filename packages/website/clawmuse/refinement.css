@@ -180,10 +180,6 @@ html {
   box-shadow: 0 4px 12px rgba(8, 22, 21, 0.22);
 }
 
-:root[data-theme="light"] .refined-site .wordmark .cm-app-mark-ring {
-  stroke-opacity: 0;
-}
-
 .refined-site .wordmark .cm-wordmark {
   display: block;
   width: 128px;

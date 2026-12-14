@@ -1,23 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useColorScheme, View } from "react-native";
+import { Image } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { StyleSheet } from "react-native-unistyles";
 import * as SplashScreen from "expo-splash-screen";
-import { ClawMuseLogo } from "@/components/icons/clawmuse-logo";
+import { iconBackground } from "@/components/icons/brand-symbol.generated";
 
 // Android hands its splash to the app in a way the app cannot time: the system can show one app
 // frame before its copy of the splash draws, and a frame the app draws first can be empty. So the
 // native splash leaves as soon as React commits this screen, which looks the same as the splash,
 // and this screen covers the app until launch is done.
 
-// The splash colours from the expo-splash-screen entry in app.config.js. Android picks them from
-// the system dark mode, not from the app theme.
-const SPLASH_BACKGROUND = { dark: "#000000", light: "#ffffff" } as const;
-// Android draws a splash icon without a background inside a 192dp circle.
-const ICON_CIRCLE_SIZE = 192;
-// The splash icon's glyph is 135dp wide, which the logo's glyph reaches at this SVG size.
-const LOGO_SIZE = 182;
+// Match the 200dp native launch asset, including its transparent margins.
 const EXIT_MS = 200;
 
 let launchDone = false;
@@ -49,7 +43,6 @@ export const launchSurface = {
 export function LaunchScreen() {
   const leaving = useSyncExternalStore(subscribe, isLaunchDone);
   const [gone, setGone] = useState(false);
-  const scheme = useColorScheme() === "light" ? "light" : "dark";
   const opacity = useSharedValue(1);
   const fadeStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
@@ -66,21 +59,19 @@ export function LaunchScreen() {
 
   if (gone) return null;
   return (
-    <Animated.View
-      pointerEvents={leaving ? "none" : "auto"}
-      style={[styles.screen, { backgroundColor: SPLASH_BACKGROUND[scheme] }, fadeStyle]}
-    >
-      <View style={styles.iconCircle}>
-        <View style={styles.logo}>
-          <ClawMuseLogo size={LOGO_SIZE} color="#ffffff" />
-        </View>
-      </View>
+    <Animated.View pointerEvents={leaving ? "none" : "auto"} style={[styles.screen, fadeStyle]}>
+      <Image
+        source={require("../../../assets/images/splash-icon.png")}
+        style={styles.logo}
+        resizeMode="contain"
+      />
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
+    backgroundColor: iconBackground,
     position: "absolute",
     top: 0,
     left: 0,
@@ -89,16 +80,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  iconCircle: {
-    width: ICON_CIRCLE_SIZE,
-    height: ICON_CIRCLE_SIZE,
-    borderRadius: ICON_CIRCLE_SIZE / 2,
-    backgroundColor: "#000000",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  logo: {
-    // Optical: the glyph sits right of the SVG's centre. The splash centres the glyph.
-    transform: [{ translateX: -4 }],
-  },
+  logo: { width: 200, height: 200 },
 });

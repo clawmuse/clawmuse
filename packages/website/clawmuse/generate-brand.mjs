@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { icon } from "./app-icon.mjs";
 
 const identity = JSON.parse(await readFile(new URL("identity.json", import.meta.url), "utf8"));
 const output = new URL("public/brand/", import.meta.url);
@@ -40,11 +41,7 @@ const assets = {
     "ClawMuse horizontal lockup, light",
     lockup(mint, paper),
   ),
-  "clawmuse-mark.svg": svg(
-    "0 0 96 96",
-    "ClawMuse app icon",
-    `<rect id="background" width="96" height="96" rx="24" fill="${sea}"/><g transform="translate(7 16)">${symbol(mint)}</g>`,
-  ),
+  "clawmuse-mark.svg": icon(),
 };
 
 // A fully vector social master; the PNG is for social services without SVG support.

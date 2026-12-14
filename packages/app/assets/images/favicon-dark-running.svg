@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" rx="24" fill="#8de0bf"/><svg x="7" y="16" width="82" height="64" viewBox="0 0 82 64" fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" stroke="#102827"><path d="M28 12H26C14.95 12 6 20.95 6 32s8.95 20 20 20h2"/><path d="M40 52V12l18 23 18-23v40"/></svg><circle cx="78" cy="78" r="15" fill="#22c55e" stroke="#8de0bf" stroke-width="5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" role="img" aria-label="ClawMuse">
+  <rect width="1254" height="1254" rx="313.5" fill="#8de0bf"/>
+  <g transform="translate(0 0) scale(1)"><path d="M528 417L467 512C448 503 432 499 411 499C339 499 281 553 281 627C281 700 339 758 411 758C432 758 451 752 468 744L527 839C489 861 448 873 402 873C264 873 152 765 152 629C152 493 263 386.5 403 386.5C448 386.5 490 397 528 417Z" fill="#052627"/><path d="M597 842V424Q597 397 625 397H697Q716 397 727 415L842.5 589L958 415Q970 397 989 397H1062Q1090 397 1090 425V842Q1090 871 1061 871H999Q970 871 970 842V606L843 796L715 606V842Q715 871 686 871H626Q597 871 597 842Z" fill="#052627"/></g>
+<g transform="scale(13.0625)"><circle cx="80" cy="80" r="12" fill="#22c55e" stroke="#8de0bf" stroke-width="5"/></g>
+</svg>

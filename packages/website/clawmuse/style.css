@@ -1609,13 +1609,16 @@ p {
   align-items: center;
   gap: 15px;
 }
-.sample-scale svg:nth-child(1) {
+.sample-scale img {
+  height: auto;
+}
+.sample-scale img:nth-child(1) {
   width: 48px;
 }
-.sample-scale svg:nth-child(2) {
+.sample-scale img:nth-child(2) {
   width: 28px;
 }
-.sample-scale svg:nth-child(3) {
+.sample-scale img:nth-child(3) {
   width: 16px;
 }
 .swatch-grid {
@@ -2540,13 +2543,13 @@ p {
   .sample-scale > div {
     gap: 10px;
   }
-  .sample-scale svg:nth-child(1) {
+  .sample-scale img:nth-child(1) {
     width: 39px;
   }
-  .sample-scale svg:nth-child(2) {
+  .sample-scale img:nth-child(2) {
     width: 25px;
   }
-  .sample-scale svg:nth-child(3) {
+  .sample-scale img:nth-child(3) {
     width: 15px;
   }
   .mark-sample > span {

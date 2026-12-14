@@ -39,7 +39,7 @@ import {
   Smartphone,
   Terminal,
 } from "lucide-react";
-import { Mark, Wordmark } from "./mark";
+import { AppMark, Mark, Wordmark } from "./mark";
 import { ProductDemo } from "./product-demo";
 import { EditorialArticle, Learn, Blog, OwnershipSection } from "./editorial";
 import { isArticlePage } from "./editorial-content";
@@ -914,9 +914,9 @@ function Brand({ language }: Localized) {
           </div>
           <div className="mark-sample sample-scale">
             <div>
-              <Mark />
-              <Mark />
-              <Mark />
+              <AppMark />
+              <AppMark />
+              <AppMark />
             </div>
             <span>{t("brand.smallStillCm")}</span>
           </div>

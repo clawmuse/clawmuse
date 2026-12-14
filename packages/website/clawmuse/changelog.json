@@ -1,6 +1,21 @@
 {
   "en": [
     {
+      "version": "1.6.3",
+      "date": "2026-12-14",
+      "sections": [
+        {
+          "title": "Improved",
+          "items": [
+            "Refresh the ClawMuse app icon and brand mark across desktop, mobile, browser favicons, and the marketing site."
+          ]
+        }
+      ],
+      "notes": [
+        "- App icon and branding: Refresh the ClawMuse app icon with the new mint CM mark across desktop, iOS, Android adaptive icons, PWA icons, favicons, and the website."
+      ]
+    },
+    {
       "version": "1.6.2",
       "date": "2026-12-14",
       "sections": [
@@ -176,22 +191,22 @@
         }
       ],
       "notes": []
-    },
-    {
-      "version": "1.5.8",
-      "date": "2026-11-09",
-      "sections": [
-        {
-          "title": "Added",
-          "items": [
-            "Show a merged 30-day token usage history card (today, 30-day total, daily average, 30-day bar chart, and top models) across all connected computers in the desktop and web Usage modal and Settings Usage section, with Chinese 万 / 亿 token unit hints in Chinese locales across both the app and iOS widgets."
-          ]
-        }
-      ],
-      "notes": []
     }
   ],
   "zh-CN": [
+    {
+      "version": "1.6.3",
+      "date": "2026-12-14",
+      "sections": [
+        {
+          "title": "改进",
+          "items": ["全端更新 ClawMuse 应用图标与品牌标识，覆盖桌面端、移动端、网页端及官网。"]
+        }
+      ],
+      "notes": [
+        "- 应用图标与品牌标识： 全端换用新版薄荷绿 CM 图标，涵盖桌面端、iOS、Android 自适应图标、PWA 图标、网页 Favicon 与官网标识。"
+      ]
+    },
     {
       "version": "1.6.2",
       "date": "2026-12-14",
@@ -364,19 +379,6 @@
             "修复 Antigravity 会话在回答已完成后仍上报「stream was interrupted」陈旧错误的问题；当中断早于当前用户输入边界或与当前 driver 观察到的错误一致时，判定该中断已恢复。",
             "修复尚未升级到统一任务看板的旧 status 服务上目标列表拉取失败的问题：listGoals(\"all\") 现在回退为合并旧服务仍支持的四个状态视图，不再直接报 422 invalid_request。",
             "账号侧主机可见性现在跨已登录客户端同步，在一台设备隐藏的主机会同步到其他设备。"
-          ]
-        }
-      ],
-      "notes": []
-    },
-    {
-      "version": "1.5.8",
-      "date": "2026-11-09",
-      "sections": [
-        {
-          "title": "新增",
-          "items": [
-            "桌面端与网页端「用量」弹窗及设置页新增跨全部已连接电脑合并的近 30 天历史 token 用量卡片（今日、30 天总计、日均、30 天柱状趋势与常用模型占比），并在中文界面与 iOS 小组件中为百万/十亿级 token 补充 （万 / 亿） 单位提示。"
           ]
         }
       ],

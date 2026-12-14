@@ -9,16 +9,7 @@ interface ClawMuseLogoProps {
 
 function Logo({ size = 64, color }: ClawMuseLogoProps) {
   return (
-    <Svg
-      width={size}
-      height={size}
-      viewBox={brandSymbol.viewBox}
-      fill="none"
-      stroke={color}
-      strokeWidth={brandSymbol.strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
+    <Svg width={size} height={size} viewBox={brandSymbol.viewBox} fill={color}>
       {brandSymbol.paths.map(({ id, d }) => (
         <Path key={id} d={d} />
       ))}
