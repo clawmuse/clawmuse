@@ -26,6 +26,7 @@ import {
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 import { useUsageSetting, useUsageSettings } from "./setting";
 import { usageCopy } from "./copy";
+import { nextStripReset } from "./strip";
 import {
   applyPushedReport,
   markUsageRefreshFailure,
@@ -452,8 +453,7 @@ export function useAgentUsage(serverId: string, agentId: string): AgentUsageView
  */
 export const AGENT_USAGE_STRIP_REQUEST_PREFIX = "agent-usage-strip:";
 
-// The daemon caches each report for five minutes, so this re-read reaches the source's API at
-// most that often while the strip stays on screen.
+// Ordinary polls use the daemon's five-minute cache.
 const AGENT_USAGE_STRIP_REFETCH_MS = 60_000;
 
 /**
@@ -473,6 +473,8 @@ export function useAgentUsageStrip(serverId: string, agentId: string): AgentUsag
         queryKey,
         serverId,
         agentId,
+        forceRefresh:
+          nextStripReset(queryClient.getQueryData<UsageReportEntry[]>(queryKey)) <= Date.now(),
         requestId: `${AGENT_USAGE_STRIP_REQUEST_PREFIX}${crypto.randomUUID()}`,
         signal,
       }),
@@ -484,6 +486,18 @@ export function useAgentUsageStrip(serverId: string, agentId: string): AgentUsag
     staleTimeMs: AGENT_USAGE_STRIP_REFETCH_MS,
     refetchInterval: AGENT_USAGE_STRIP_REFETCH_MS,
   });
+  const resetAt = nextStripReset(query.data);
+  const { refetch } = query;
+  useEffect(() => {
+    if (!canReport || !Number.isFinite(resetAt)) return;
+    const timer = setTimeout(
+      () => {
+        void refetch({ cancelRefetch: false });
+      },
+      Math.max(0, resetAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [canReport, resetAt, refetch]);
   const { t } = useTranslation();
   return resolveAgentUsageView({ canReport, query: toQueryState(query) }, t);
 }

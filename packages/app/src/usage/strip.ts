@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import { i18n } from "@/i18n/i18next";
 import { formatCompactCountdown, formatDisplayPct, formatProviderUsageLabel } from "./format";
-import { displayPercent, resolveUsageReport } from "./model";
+import { displayPercent, resolveUsageReport, resolveUsageSnapshot } from "./model";
 import type { UsageDisplayAs } from "./preferences";
 import { windowTone } from "./tone";
 import type { UsageReportEntry, UsageTone, UsageWindow } from "./types";
@@ -22,6 +22,23 @@ export interface AgentUsageStripAccount {
   /** The source's name, only when the agent reports more than one account. */
   sourceLabel: string | null;
   windows: AgentUsageStripWindow[];
+}
+
+function fiveHourReset(window: UsageWindow): number {
+  return window.id === "five_hour" && window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+}
+
+/** Only an attempt made before the boundary needs to bypass the daemon cache. */
+export function nextStripReset(reports: readonly UsageReportEntry[] = []): number {
+  let next = Infinity;
+  for (const entry of reports) {
+    const attemptedAt = Date.parse(entry.fetchedAt);
+    for (const window of resolveUsageSnapshot(entry)?.report.windows ?? []) {
+      const reset = fiveHourReset(window);
+      if (reset > attemptedAt) next = Math.min(next, reset);
+    }
+  }
+  return next;
 }
 
 function windowName(window: UsageWindow, t: TFunction): string {
@@ -46,21 +63,23 @@ export function resolveAgentUsageStrip(input: {
     const { windows } = resolveUsageReport(entry, t);
     const measured = windows.filter((window) => displayPercent(window, displayAs) !== null);
     const summary = measured.filter((window) => window.summary);
-    const shown = (summary.length > 0 ? summary : measured).map((window) => {
-      const reset = formatCompactCountdown(window.resetsAt, now);
-      return {
-        key: window.id,
-        name: windowName(window, t),
-        percentText: formatDisplayPct(
-          displayPercent(window, displayAs) ?? 0,
-          displayAs,
-          undefined,
-          t,
-        ),
-        resetText: reset ? t("agentUsageStrip.resetsIn", { duration: reset }) : null,
-        tone: windowTone(window),
-      };
-    });
+    const shown = (summary.length > 0 ? summary : measured)
+      .filter((window) => !(fiveHourReset(window) <= now))
+      .map((window) => {
+        const reset = formatCompactCountdown(window.resetsAt, now);
+        return {
+          key: window.id,
+          name: windowName(window, t),
+          percentText: formatDisplayPct(
+            displayPercent(window, displayAs) ?? 0,
+            displayAs,
+            undefined,
+            t,
+          ),
+          resetText: reset ? t("agentUsageStrip.resetsIn", { duration: reset }) : null,
+          tone: windowTone(window),
+        };
+      });
     if (shown.length === 0) return [];
     return [
       {

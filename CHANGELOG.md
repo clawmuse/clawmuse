@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.5-beta.1 - 2026-12-15
+
+### Fixed
+
+- The composer now refreshes five-hour usage at reset and hides expired percentages while waiting for new data. Weekly usage stays visible.
+
 ## 1.6.3 - 2026-12-14
 
 - **App icon and branding:** Refresh the ClawMuse app icon with the new mint CM mark across desktop, iOS, Android adaptive icons, PWA icons, favicons, and the website.

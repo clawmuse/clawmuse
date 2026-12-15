@@ -195,7 +195,14 @@ describe("ClawMuse website languages", () => {
     expect(installerMirrorUrl(macIntel!)).toBe(
       `https://agent-relay.clawmuse.com/updates/installers/v${macIntelVersion}/ClawMuse-${macIntelVersion}-x64.dmg`,
     );
-    expect(installerMirrorUrl(winX64!)).toContain(`/v${release.version}/`);
+    const winVersion = fileVersion(winX64!);
+    expect(platformVersion("windows")).toBe(winVersion);
+    for (const file of [winX64!, winArm!]) {
+      const version = fileVersion(file);
+      expect(installerMirrorUrl(file)).toBe(
+        `https://agent-relay.clawmuse.com/updates/installers/v${version}/ClawMuse-Setup-${version}-${file.arch}.exe`,
+      );
+    }
     expect(winArm!.arch).toBe("arm64");
     for (const file of release.files) {
       expect(file.sha256).toMatch(/^[a-f0-9]{64}$/);

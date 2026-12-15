@@ -9,7 +9,7 @@ import {
   formatHistoryModelTokens,
   formatHistoryTokenUnit,
 } from "./history-card";
-import { useHostsUsage } from "./queries";
+import { useAgentUsageStrip, useHostsUsage } from "./queries";
 
 const { listUsageReports } = vi.hoisted(() => ({ listUsageReports: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => {
@@ -24,12 +24,70 @@ vi.mock("@react-native-async-storage/async-storage", () => {
 });
 // Only host transport/settings are adapters; React and Query cache/observers run unchanged.
 vi.mock("@/runtime/host-runtime", () => ({
+  useHostRuntimeIsConnected: () => true,
   getHostRuntimeStore: () => ({ getClient: () => ({ listUsageReports }) }),
 }));
-vi.mock("@/stores/session-store", () => ({}));
-vi.mock("./setting", () => ({ useUsageSettings: () => [true] }));
+vi.mock("@/stores/session-store", () => ({
+  useSessionStore: (selector: (state: unknown) => unknown) =>
+    selector({
+      sessions: { host: { agents: new Map(), serverInfo: { features: { usageSources: true } } } },
+    }),
+}));
+vi.mock("./setting", () => ({
+  useUsageSettings: () => [true],
+  useUsageSetting: () => ({ enabled: true }),
+}));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 vi.stubGlobal("React", React);
+
+it("bypasses the daemon cache at five-hour reset without looping on a stale response", async () => {
+  vi.useFakeTimers();
+  const queries = new QueryClient();
+  const root = createRoot(document.createElement("div"));
+  const resetsAt = new Date(Date.now() + 10_000).toISOString();
+  const report = {
+    id: "claude:default",
+    sourceId: "claude",
+    sourceLabel: "Claude",
+    account: {},
+    fetchedAt: new Date().toISOString(),
+    report: {
+      status: "available",
+      windows: [{ id: "five_hour", label: "Session", usedPct: 36, resetsAt }],
+    },
+  };
+  listUsageReports.mockReset().mockResolvedValue({ reports: [report] });
+  function Strip() {
+    useAgentUsageStrip("host", "agent");
+    return null;
+  }
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Strip />
+        </QueryClientProvider>,
+      ),
+    );
+    await advance(1);
+    await advance(9_998);
+    expect(listUsageReports.mock.calls.map(([request]) => request.forceRefresh)).toEqual([false]);
+    await advance(1);
+    await advance(5_000);
+    expect(listUsageReports.mock.calls.map(([request]) => request.forceRefresh)).toEqual([
+      false,
+      true,
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    queries.clear();
+    vi.useRealTimers();
+  }
+});
 
 it("refreshes history with unchanged quota, clears unsupported history, and scopes hosts", async () => {
   vi.useFakeTimers();

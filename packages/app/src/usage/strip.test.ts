@@ -81,6 +81,23 @@ describe("resolveAgentUsageStrip", () => {
     );
   });
 
+  it("drops expired five-hour values even on a failed refresh, keeping the weekly window", () => {
+    if (claude.report.status !== "available") throw new Error("Expected a successful fixture");
+    const failed: UsageReportEntry = {
+      ...claude,
+      report: { status: "error", error: "offline" },
+      lastSuccessful: { fetchedAt: claude.fetchedAt, report: claude.report },
+    };
+    for (const entry of [claude, failed]) {
+      const [account] = resolveAgentUsageStrip({
+        reports: [entry],
+        displayAs: "used",
+        now: Date.parse(inHours(2.5)),
+      });
+      expect(account?.windows.map((window) => window.key)).toEqual(["weekly"]);
+    }
+  });
+
   it("shows every measured window when the source marks no summary", () => {
     const codex = report({
       sourceId: "codex",
