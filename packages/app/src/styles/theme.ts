@@ -8,6 +8,8 @@ export const baseColors = {
   white: "#ffffff",
   black: "#000000",
 
+  quotaMeter: { fill: "#257de0", track: "#e4effb", edge: "#d9e4ef", time: "#ffc300" },
+
   // Zinc scale (primary gray palette)
   zinc: {
     50: "#fafafa",

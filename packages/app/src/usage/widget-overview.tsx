@@ -1,17 +1,15 @@
 import { Eye, EyeOff } from "@/components/icons/app-icons";
-import { isNative, isWeb } from "@/constants/platform";
+import { isWeb } from "@/constants/platform";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
-import Svg, { Circle } from "react-native-svg";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useProviderIcon } from "@/components/provider-icons";
-import { resolveDensity } from "@/styles/density";
 import { settingsStyles } from "@/styles/settings";
-import type { Theme } from "@/styles/theme";
+import { baseColors } from "@/styles/theme";
 import {
   buildHostUsageWidgetSnapshot,
   buildMergedUsageWidgetState,
@@ -53,73 +51,32 @@ const COMPACT_DURATION_STRINGS: Record<string, string> = {
   "durationShort.minutes": "{{m}}m",
 };
 
-const RING_SIZE = { xs: 22, md: 20 } as const;
 const ICON_SLOT_SIZE = { xs: 24, md: 20 } as const;
-const READING_COLUMN_WIDTH = { xs: 92, md: 88 } as const;
-const READING_COLUMN_GAP = 4;
-const TWO_COLUMN_MAX_WIDTH = {
-  xs: READING_COLUMN_WIDTH.xs * 2 + READING_COLUMN_GAP,
-  md: READING_COLUMN_WIDTH.md * 2 + READING_COLUMN_GAP,
-} as const;
-const RING_VIEW_BOX = 24;
-const RING_STROKE_WIDTH = 3;
-const RING_CENTER = RING_VIEW_BOX / 2;
-const RING_RADIUS = (RING_VIEW_BOX - RING_STROKE_WIDTH) / 2;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-const ringPropsMapping = (theme: Theme, rt: { breakpoint?: string }) => ({
-  size: resolveDensity(rt, RING_SIZE),
-  progressColor: theme.colors.statusSuccess,
-  trackColor: theme.colors.surface3,
-});
-
-// Wrap the whole SVG: withUnistyles adds a div on web, which cannot sit inside an SVG.
-const QuotaRing = withUnistyles(function QuotaRing({
-  size,
-  remainingPercent,
-  progressColor,
-  trackColor,
+function QuotaBar({
+  percent,
+  elapsed,
+  remaining,
 }: {
-  size: number;
-  remainingPercent: number;
-  progressColor: string;
-  trackColor: string;
+  percent: number;
+  elapsed?: number | null;
+  remaining: boolean;
 }) {
-  const pct = Math.max(0, Math.min(100, remainingPercent));
   return (
-    <Svg
-      width={size}
-      height={size}
-      viewBox={`0 0 ${RING_VIEW_BOX} ${RING_VIEW_BOX}`}
-      {...(isNative
-        ? { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" }
-        : { "aria-hidden": true })}
-    >
-      <Circle
-        cx={RING_CENTER}
-        cy={RING_CENTER}
-        r={RING_RADIUS}
-        fill="none"
-        stroke={trackColor}
-        strokeWidth={RING_STROKE_WIDTH}
-      />
-      {pct > 0 ? (
-        <Circle
-          cx={RING_CENTER}
-          cy={RING_CENTER}
-          r={RING_RADIUS}
-          fill="none"
-          stroke={progressColor}
-          strokeWidth={RING_STROKE_WIDTH}
-          strokeLinecap="round"
-          strokeDasharray={RING_CIRCUMFERENCE}
-          strokeDashoffset={RING_CIRCUMFERENCE * (1 - pct / 100)}
-          transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
-        />
+    <View testID="usage-overview-bar" style={[styles.track, remaining && styles.remaining]}>
+      <View style={styles.outline} />
+      <View testID="usage-overview-fill" style={[styles.fill, { width: `${percent}%` }]} />
+      {elapsed != null ? (
+        <View style={styles.markerRange}>
+          <View
+            testID="usage-overview-time"
+            style={[styles.marker, { left: `${elapsed * 100}%` }]}
+          />
+        </View>
       ) : null}
-    </Svg>
+    </View>
   );
-});
+}
 
 function resolveOverviewAccountName(
   source: MobileUsageWidgetSource,
@@ -139,10 +96,12 @@ function QuotaRow({
   source,
   now,
   showAccountEmail,
+  remaining,
 }: {
   source: MobileUsageWidgetSource;
   now: number;
   showAccountEmail: boolean;
+  remaining: boolean;
 }) {
   const { t } = useTranslation();
   const Icon = useProviderIcon(source.logo ?? "");
@@ -183,38 +142,27 @@ function QuotaRow({
             const hoursLeft = ((window.resetsAtMs ?? now) - now) / 3600000;
             const warn = window.unusedAtReset && hoursLeft > 0 && hoursLeft <= 24;
             const label = window.period ? PERIOD_LABELS[window.period] : window.label;
-            const isStandardColumn = window.period === "session" || window.period === "weekly";
+            const percent = remaining ? window.remainingPercent : 100 - window.remainingPercent;
             return (
-              <View
-                key={window.id ?? window.label}
-                style={[
-                  styles.reading,
-                  isStandardColumn ? styles.readingFixed : styles.readingAuto,
-                ]}
-              >
-                <View style={styles.ring} testID="usage-overview-ring">
-                  <QuotaRing
-                    remainingPercent={window.remainingPercent}
-                    uniProps={ringPropsMapping}
-                  />
-                </View>
-                <View style={styles.readingText}>
-                  <Text numberOfLines={1} style={[styles.label, styles.tabular]}>
-                    {label} {window.remainingPercent}%
-                  </Text>
-                  <Text
-                    accessibilityLabel={reset ?? undefined}
-                    numberOfLines={1}
-                    style={[
-                      styles.meta,
-                      styles.tabular,
-                      warn && styles.warning,
-                      warn && hoursLeft <= 6 && styles.danger,
-                    ]}
-                  >
-                    {countdown || "—"}
-                  </Text>
-                </View>
+              <View key={window.id ?? window.label} style={styles.reading}>
+                <QuotaBar percent={percent} remaining={remaining} elapsed={window.timeFraction} />
+                <Text numberOfLines={1} style={[styles.label, styles.tabular, styles.percent]}>
+                  {label} {percent}%
+                </Text>
+                <Text
+                  accessibilityLabel={reset ?? undefined}
+                  numberOfLines={1}
+                  style={[
+                    styles.meta,
+                    styles.countdown,
+                    !window.period && !countdown && styles.emptyCountdown,
+                    styles.tabular,
+                    warn && styles.warning,
+                    warn && hoursLeft <= 6 && styles.danger,
+                  ]}
+                >
+                  {countdown || "—"}
+                </Text>
               </View>
             );
           })
@@ -295,7 +243,13 @@ export function UsageWidgetOverview({
     <View testID="usage-widget-overview" style={[settingsStyles.card, styles.card]}>
       <View style={styles.caption}>
         <View style={styles.captionLeading}>
-          <Text style={styles.meta}>{t("providerUsage.displayRemaining")}</Text>
+          <Text style={styles.meta}>
+            {t(
+              display.displayAs === "remaining"
+                ? "providerUsage.displayRemaining"
+                : "providerUsage.displayUsed",
+            )}
+          </Text>
           <PressHighlight
             accessibilityRole="button"
             accessibilityLabel={emailToggleLabel}
@@ -307,9 +261,9 @@ export function UsageWidgetOverview({
             testID="usage-overview-email-toggle"
           >
             {showAccountEmail ? (
-              <ThemedEyeOff size={13} uniProps={mutedIconColorMapping} />
+              <ThemedEyeOff size={14} uniProps={mutedIconColorMapping} />
             ) : (
-              <ThemedEye size={13} uniProps={mutedIconColorMapping} />
+              <ThemedEye size={14} uniProps={mutedIconColorMapping} />
             )}
             <Text style={styles.emailToggleLabel} numberOfLines={1}>
               {emailToggleLabel}
@@ -330,7 +284,13 @@ export function UsageWidgetOverview({
         ) : null}
       </View>
       {orderedSources.map((source) => (
-        <QuotaRow key={source.id} source={source} now={now} showAccountEmail={showAccountEmail} />
+        <QuotaRow
+          key={source.id}
+          source={source}
+          now={now}
+          remaining={display.displayAs === "remaining"}
+          showAccountEmail={showAccountEmail}
+        />
       ))}
     </View>
   );
@@ -395,33 +355,39 @@ const styles = StyleSheet.create((theme) => ({
   accountText: { flex: 1, minWidth: 0 },
   readings: {
     flexShrink: 0,
-    maxWidth: TWO_COLUMN_MAX_WIDTH,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
-    columnGap: READING_COLUMN_GAP,
-    rowGap: theme.spacing[1.5],
+    width: "40%",
+    minWidth: { xs: 188, md: 180 },
+    maxWidth: 232,
   },
   reading: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 6,
   },
-  readingFixed: {
-    width: READING_COLUMN_WIDTH,
-  },
-  readingAuto: {
-    minWidth: READING_COLUMN_WIDTH,
-  },
-  readingText: {
+  percent: { minWidth: 58, maxWidth: 106 },
+  countdown: { width: 54, textAlign: "right" },
+  emptyCountdown: { width: 14 },
+  track: {
     flex: 1,
-    minWidth: 0,
+    height: 6,
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: baseColors.quotaMeter.track,
   },
-  ring: {
-    width: RING_SIZE,
-    height: RING_SIZE,
-    flexShrink: 0,
+  outline: {
+    ...StyleSheet.absoluteFill,
+    borderWidth: 0.75,
+    borderColor: baseColors.quotaMeter.edge,
+    borderRadius: theme.borderRadius.full,
   },
+  // The boundary between used and remaining always shares the marker's left-to-right time axis.
+  remaining: { alignItems: "flex-end" },
+  fill: {
+    height: 6,
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: baseColors.quotaMeter.fill,
+  },
+  markerRange: { position: "absolute", left: 0, right: 6, top: -4 },
+  marker: { width: 6, height: 14, borderRadius: 2, backgroundColor: baseColors.quotaMeter.time },
   tabular: {
     fontVariant: ["tabular-nums"],
   },

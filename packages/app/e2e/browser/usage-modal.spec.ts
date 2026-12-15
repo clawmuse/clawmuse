@@ -1087,7 +1087,9 @@ test("usage percentages state their meaning and follow the selected language", a
     await expect(page.getByRole("button", { name: "すべて更新", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "設定", exact: true }).last().click();
     await expect(page.getByText("割合", { exact: true })).toBeVisible();
-    await expect(page.getByText("使用済み", { exact: true })).toBeVisible();
+    const used = page.getByTestId("usage-display-used");
+    await expect(used).toBeVisible();
+    await expect(used).toHaveText("使用済み");
     await expect(page.getByTestId("usage-display-remaining")).toHaveText("残り");
   } finally {
     await login.cleanup();

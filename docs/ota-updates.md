@@ -125,3 +125,19 @@ get exercised harder.
 Only a binary built after updates were configured can receive them. Installs
 predating that build ignore every publish until they are replaced through
 TestFlight or a store.
+
+## Mac desktop renderer updates
+
+Starting with Mac 1.6.4 the packaged client requests
+`/updates/desktop/macos/renderer/stable.json` or `beta.json`. Windows and Linux
+keep their original path. Older Macs need the signed app upgrade first.
+A missing channel manifest is treated as no release.
+
+Export the Electron web UI from the target release with `PASEO_WEB_PLATFORM=electron`.
+Use `scripts/publish-desktop-renderer-ota.mjs` with a unique ID, explicit channel,
+matching minimum and maximum desktop versions, and the Mac release signing key
+via `--signing-key-file`. Keep the private key on the Mac. Verify against
+`MAC_RENDERER_PUBLIC_KEY` in the desktop manifest module. Publish the immutable
+archive first, verify its public SHA-256 and size, then atomically replace the
+channel JSON. Keep the previous manifest for rollback. Confirm receipt, apply,
+and boot in a packaged Mac client with no feed or public key overrides.

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { app, BrowserWindow } from "electron";
 import log from "electron-log/main";
+import { MAC_RENDERER_PUBLIC_KEY } from "./manifest.js";
 import { brand } from "../../brand.generated.js";
 import { isLocalDesktopBuild } from "../../build-variant.js";
 import type { AppReleaseChannel, AppUpdateCheckIntent } from "../app-update-rollout.js";
@@ -67,7 +68,9 @@ export function getRendererOtaService(): RendererOtaService {
       currentDesktopVersion: () => app.getVersion(),
       isSupported: isRendererOtaSupported,
       feedBaseUrl: () => process.env.CLAWMUSE_RENDERER_OTA_URL,
-      publicKeyPem: () => process.env.CLAWMUSE_RENDERER_OTA_PUBLIC_KEY,
+      publicKeyPem: () =>
+        process.env.CLAWMUSE_RENDERER_OTA_PUBLIC_KEY?.trim() ||
+        (process.platform === "darwin" ? MAC_RENDERER_PUBLIC_KEY : undefined),
       onStatusChange: broadcastRendererOtaStatus,
       onReloadWindows: reloadDesktopWindows,
       log,

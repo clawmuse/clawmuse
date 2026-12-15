@@ -8,6 +8,8 @@ import {
   canonicalRendererOtaPayload,
   isDesktopVersionCompatibleWithRendererOta,
   resolveRendererOtaFeedBaseUrl,
+  resolveRendererOtaManifestUrl,
+  MAC_RENDERER_PUBLIC_KEY,
   verifyRendererOtaSignature,
   type RendererOtaManifest,
 } from "./manifest.js";
@@ -129,6 +131,25 @@ describe("renderer-ota manifest", () => {
       verifyRendererOtaSignature({ ...manifest, id: "tampered", signature }, publicKeyPem),
     ).toBe(false);
     expect(verifyRendererOtaSignature(manifest, publicKeyPem)).toBe(false);
+    expect(verifyRendererOtaSignature({ ...manifest, signature }, MAC_RENDERER_PUBLIC_KEY)).toBe(
+      false,
+    );
+  });
+
+  it("isolates signed macOS renderer updates from the shared desktop feed", () => {
+    const mac = resolveRendererOtaFeedBaseUrl(undefined, "darwin");
+    expect(resolveRendererOtaManifestUrl(mac, "stable")).toBe(
+      "https://agent-relay.clawmuse.com/updates/desktop/macos/renderer/stable.json",
+    );
+    expect(resolveRendererOtaManifestUrl(mac, "beta")).toBe(mac + "beta.json");
+    for (const platform of ["linux", "win32"] as const) {
+      expect(resolveRendererOtaFeedBaseUrl(undefined, platform)).toBe(
+        "https://agent-relay.clawmuse.com/updates/desktop/renderer/",
+      );
+    }
+    expect(resolveRendererOtaFeedBaseUrl("https://example.com/test", "darwin")).toBe(
+      "https://example.com/test/",
+    );
   });
 
   it("enforces HTTPS except for loopback hosts", () => {

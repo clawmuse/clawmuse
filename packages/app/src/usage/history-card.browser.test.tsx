@@ -309,7 +309,7 @@ it("switches time ranges, filters by computer/model/tool, and displays token com
 
 const noopRefresh = () => {};
 const stubDisplay: UsageDisplay = {
-  displayAs: "used",
+  displayAs: "remaining",
   setDisplayAs: () => {},
   isPinned: () => false,
   togglePin: () => {},
@@ -550,7 +550,7 @@ const multiWindowView: UsageView = {
   ],
 };
 
-it("splits Antigravity pools into two rows with 5h before weekly and renders rings for every window on a 340px card", async () => {
+it("splits Antigravity pools into two rows with 5h before weekly and renders bars for every window on a 340px card", async () => {
   container.style.width = "340px";
   vi.spyOn(Date, "now").mockReturnValue(multiWindowNowMs);
   await i18n.changeLanguage("zh-CN");
@@ -585,40 +585,62 @@ it("splits Antigravity pools into two rows with 5h before weekly and renders rin
   expect(text).not.toContain("每周");
   expect(text).not.toMatch(/\d+[天时分]/);
   expect(text).toContain("Review wk 11%");
-  // Every window across all three rows (2 + 1 + 3 = 6 windows) renders a larger progress ring.
-  const rings = within(overview).getAllByTestId("usage-overview-ring");
-  expect(rings).toHaveLength(6);
-  for (const ring of rings) {
-    const rect = ring.getBoundingClientRect();
-    expect(rect.width).toBeGreaterThanOrEqual(20);
-    expect(rect.height).toBeGreaterThanOrEqual(20);
-  }
+  const bars = within(overview).getAllByTestId("usage-overview-bar");
+  expect(bars).toHaveLength(6);
+  const markers = within(overview).getAllByTestId("usage-overview-time");
+  expect(markers).toHaveLength(3);
+  const track = bars[0]!.getBoundingClientRect();
+  const marker = markers[0]!.getBoundingClientRect();
+  expect(track.width).toBeGreaterThan(32);
+  expect(marker.height).toBeGreaterThan(track.height);
+  expect((marker.left - track.left) / (track.width - marker.width)).toBeCloseTo(0.32, 1);
+  const fill = within(bars[0]!).getByTestId("usage-overview-fill").getBoundingClientRect();
+  expect(fill.width / track.width).toBeCloseTo(0.93, 1);
+  expect(fill.right).toBeCloseTo(track.right, 0);
+  const review = within(overview).getByText("Review wk 11%");
+  expect(review.scrollWidth).toBeLessThanOrEqual(review.clientWidth + 1);
   // Server names are displayed alongside each row's metadata.
   expect(text).toContain("Gemini · local");
   expect(text).toContain("Claude/GPT · local");
   expect(text).toContain("pro · local");
   expect(text).toContain("dev@example.com");
-  // 5h and 7d rings and text rails align vertically across 1-window, 2-window, and 3-window rows.
-  const firstSessionRect = within(overview).getByText("5h 93%").getBoundingClientRect();
-  const secondSessionRect = within(overview).getByText("5h 62%").getBoundingClientRect();
-  expect(Math.abs(firstSessionRect.left - secondSessionRect.left)).toBeLessThanOrEqual(1);
-  const firstSessionRingRect = rings[0]!.getBoundingClientRect();
-  const secondSessionRingRect = rings[3]!.getBoundingClientRect();
-  expect(Math.abs(firstSessionRingRect.left - secondSessionRingRect.left)).toBeLessThanOrEqual(1);
-  const pairWeeklyRect = within(overview).getByText("7d 35%").getBoundingClientRect();
-  const singleWeeklyRect = within(overview).getByText("7d 75%").getBoundingClientRect();
-  const thirdRowWeeklyRect = within(overview).getByText("7d 78%").getBoundingClientRect();
-  expect(Math.abs(singleWeeklyRect.left - pairWeeklyRect.left)).toBeLessThanOrEqual(1);
-  expect(Math.abs(thirdRowWeeklyRect.left - pairWeeklyRect.left)).toBeLessThanOrEqual(1);
-  const pairWeeklyRingRect = rings[1]!.getBoundingClientRect();
-  const singleWeeklyRingRect = rings[2]!.getBoundingClientRect();
-  const thirdRowWeeklyRingRect = rings[4]!.getBoundingClientRect();
-  expect(Math.abs(singleWeeklyRingRect.left - pairWeeklyRingRect.left)).toBeLessThanOrEqual(1);
-  expect(Math.abs(thirdRowWeeklyRingRect.left - pairWeeklyRingRect.left)).toBeLessThanOrEqual(1);
-  // The third Codex window wraps onto a second line on a 340px card instead of squeezing into 3 columns.
-  const reviewRect = within(overview).getByText("Review wk 11%").getBoundingClientRect();
-  expect(reviewRect.top).toBeGreaterThan(secondSessionRect.bottom);
+  const weekly = within(overview).getByText("7d 35%").getBoundingClientRect();
+  const session = within(overview).getByText("5h 93%").getBoundingClientRect();
+  expect(weekly.top).toBeGreaterThanOrEqual(session.bottom);
+  expect(weekly.left).toBeCloseTo(session.left, 0);
+  expect(bars[2]!.getBoundingClientRect().left).toBeCloseTo(track.left, 0);
   expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
+});
+
+const usedDisplay: UsageDisplay = { ...stubDisplay, displayAs: "used" };
+
+it("fills the overview from the left when showing used quota", async () => {
+  container.style.width = "612px";
+  vi.spyOn(Date, "now").mockReturnValue(multiWindowNowMs);
+  await i18n.changeLanguage("zh-CN");
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <UsageSection
+          serverId="local"
+          title="套餐用量"
+          view={multiWindowView}
+          dailyUsage={buildHistory()}
+          display={usedDisplay}
+          onRefresh={noopRefresh}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  const overview = within(container).getByTestId("usage-widget-overview");
+  expect(overview.textContent).toContain("已使用");
+  expect(overview.textContent).toContain("7d 65%");
+  const bar = within(overview).getAllByTestId("usage-overview-bar")[1]!;
+  const track = bar.getBoundingClientRect();
+  const fill = within(bar).getByTestId("usage-overview-fill").getBoundingClientRect();
+  expect(fill.width / track.width).toBeCloseTo(0.65, 1);
+  expect(fill.left).toBeCloseTo(track.left, 0);
 });
 
 it("toggles account email visibility from the overview button while preserving server names", async () => {

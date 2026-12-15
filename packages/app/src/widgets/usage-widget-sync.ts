@@ -28,6 +28,7 @@ interface MobileUsageWidgetWindow {
   period?: "session" | "weekly";
   label: string;
   remainingPercent: number;
+  timeFraction?: number | null;
   color: string;
   resetsAtMs: number | null;
   unusedAtReset: boolean;
@@ -1071,6 +1072,10 @@ function parseResetsAtMs(resetsAt: string | number | null | undefined): number |
 }
 
 function windowDurationMinutes(window: UsageWindow): number {
+  if (window.durationSeconds && window.durationSeconds > 0) return window.durationSeconds / 60;
+  const period = widgetWindowPeriod(window);
+  if (period === "session") return 300;
+  if (period === "weekly") return 7 * 24 * 60;
   const id = `${window.id} ${window.label}`.toLowerCase();
   if (
     id.includes("5h") ||
@@ -1089,7 +1094,7 @@ function windowDurationMinutes(window: UsageWindow): number {
   if (id.includes("day") || id.includes("24h") || id.includes("日") || id.includes("天")) {
     return 24 * 60;
   }
-  return 7 * 24 * 60;
+  return 0;
 }
 
 function computeTimeFraction(
@@ -1405,6 +1410,7 @@ function buildSubscriptionSourceFromReport(
       period: item.period,
       label: shortWindowTag(item.window, stripGroup) || shortenWidgetWindowLabel(item.window.label),
       remainingPercent: Math.round(item.remainingPct),
+      timeFraction: item.resetsAtMs != null && item.resetsAtMs > nowMs ? item.timeFraction : null,
       color: ringColorForSource(logo, index, levelFromRemainingPercent(item.remainingPct)),
       resetsAtMs: item.resetsAtMs,
       unusedAtReset: item.unusedAtReset,

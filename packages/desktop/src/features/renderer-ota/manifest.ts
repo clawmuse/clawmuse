@@ -83,8 +83,20 @@ function isLoopbackHost(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
 }
 
-export function resolveRendererOtaFeedBaseUrl(override?: string | null): string {
-  const raw = override?.trim() || "https://agent-relay.clawmuse.com/updates/desktop/renderer/";
+// Only the public half of the Mac release key ships with the desktop client.
+export const MAC_RENDERER_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAxDR6Sr00yaBjrzsPuMGHHJK8kR7Te8oOMGWImXRYTNg=
+-----END PUBLIC KEY-----`;
+
+export function resolveRendererOtaFeedBaseUrl(
+  override?: string | null,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const raw =
+    override?.trim() ||
+    (platform === "darwin"
+      ? "https://agent-relay.clawmuse.com/updates/desktop/macos/renderer/"
+      : "https://agent-relay.clawmuse.com/updates/desktop/renderer/");
   const normalized = raw.endsWith("/") ? raw : `${raw}/`;
   const parsed = new URL(normalized);
   if (

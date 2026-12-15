@@ -1166,7 +1166,15 @@ test("parallel gates preserve every suite and reject failed, skipped or incomple
     const plan = childPipeline({ group, source: "a".repeat(40), branch: "ci/cnb-test" });
     const [pipeline] = plan["ci/cnb-test"].api_trigger;
     assert.equal(pipeline.runner.cpus, group.startsWith("browser") ? 32 : 16);
-    assert.deepEqual(pipeline.services, [
+    assert.deepEqual(pipeline.services, ["docker"]);
+    const fallback = childPipeline({
+      group,
+      source: "a".repeat(40),
+      branch: "ci/cnb-test",
+      pool: "dev",
+    })["ci/cnb-test"].api_trigger[0];
+    assert.deepEqual(fallback.stages, pipeline.stages);
+    assert.deepEqual(fallback.services, [
       "docker",
       { name: "vscode", options: { keepAliveTimeout: "1m" } },
     ]);
