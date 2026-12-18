@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.5-beta.2 - 2026-12-16
+
+### 新增
+
+- 用量概览与详情卡片默认隐藏 Antigravity 的 Claude/GPT 额度，并提供按钮按需展开或收起。
+- 用量额度视图新增按全部、Antigravity、ChatGPT 和 Claude 的分组筛选功能。
+
 ## 1.6.5-beta.1 - 2026-12-15
 
 ### 修复

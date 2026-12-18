@@ -24,6 +24,8 @@ export interface UsagePreferences {
   cardVisibility: Record<string, boolean>;
   /** Whether account email addresses are shown in usage cards and the quota overview. */
   showAccountEmail: boolean;
+  /** Whether Antigravity Claude/GPT quota rows and windows are shown. */
+  showAntigravityGpt: boolean;
 }
 
 export const DEFAULT_USAGE_PREFERENCES: UsagePreferences = {
@@ -33,6 +35,7 @@ export const DEFAULT_USAGE_PREFERENCES: UsagePreferences = {
   cardOrder: [],
   cardVisibility: {},
   showAccountEmail: true,
+  showAntigravityGpt: false,
 };
 
 const pinsSchema = z.array(z.object({ sourceId: z.string(), windowId: z.string() }));
@@ -52,6 +55,7 @@ export const UsagePreferencesSchema = z
     // COMPAT(usageCardsOff): replaced by cardVisibility in v0.18, remove after 2027-05-22.
     cardsOff: reportIdsSchema,
     showAccountEmail: z.boolean().optional().catch(true),
+    showAntigravityGpt: z.boolean().optional().catch(false),
   })
   .transform(
     ({
@@ -63,6 +67,7 @@ export const UsagePreferencesSchema = z
       cardVisibility,
       cardsOff,
       showAccountEmail,
+      showAntigravityGpt,
     }): UsagePreferences => {
       const legacyPins = pinned && pinned.length > 0 ? pinned : null;
       const legacyVisibility =
@@ -76,6 +81,7 @@ export const UsagePreferencesSchema = z
         cardOrder: cardOrder ?? [],
         cardVisibility: cardVisibility ?? legacyVisibility,
         showAccountEmail: showAccountEmail ?? true,
+        showAntigravityGpt: showAntigravityGpt ?? false,
       };
     },
   )
@@ -237,4 +243,11 @@ export function setUsageShowAccountEmail(
   showAccountEmail: boolean,
 ): UsagePreferences {
   return { ...preferences, showAccountEmail };
+}
+
+export function setUsageShowAntigravityGpt(
+  preferences: UsagePreferences,
+  showAntigravityGpt: boolean,
+): UsagePreferences {
+  return { ...preferences, showAntigravityGpt };
 }

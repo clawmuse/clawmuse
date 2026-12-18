@@ -5,6 +5,7 @@ import {
   setUsageDisplayAs,
   setUsageHost,
   setUsageShowAccountEmail,
+  setUsageShowAntigravityGpt,
   toggleUsagePin,
   UsagePreferencesSchema,
 } from "./preferences";
@@ -70,6 +71,14 @@ describe("usage preferences", () => {
     expect(hidden.showAccountEmail).toBe(false);
     expect(UsagePreferencesSchema.parse(JSON.parse(JSON.stringify(hidden)))).toEqual(hidden);
     expect(UsagePreferencesSchema.parse({ displayAs: "used" }).showAccountEmail).toBe(true);
+  });
+
+  it("hides Antigravity GPT quota by default and persists showing it", () => {
+    expect(DEFAULT_USAGE_PREFERENCES.showAntigravityGpt).toBe(false);
+    const shown = setUsageShowAntigravityGpt(DEFAULT_USAGE_PREFERENCES, true);
+    expect(shown.showAntigravityGpt).toBe(true);
+    expect(UsagePreferencesSchema.parse(JSON.parse(JSON.stringify(shown)))).toEqual(shown);
+    expect(UsagePreferencesSchema.parse({ displayAs: "used" }).showAntigravityGpt).toBe(false);
   });
 });
 

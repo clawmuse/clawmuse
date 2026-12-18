@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.5-beta.2 - 2026-12-16
+
+### Added
+
+- Hide Antigravity's Claude/GPT quota by default in the usage overview and detail card, with a button to show or hide it on demand.
+- Add provider group filtering in usage quota views for All, Antigravity, ChatGPT, and Claude.
+
 ## 1.6.5-beta.1 - 2026-12-15
 
 ### Fixed

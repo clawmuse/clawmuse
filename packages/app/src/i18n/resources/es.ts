@@ -2883,6 +2883,12 @@ export const es: TranslationResources = {
     displayRemaining: "Restante",
     hideEmail: "Ocultar correo",
     showEmail: "Mostrar correo",
+    hideAntigravityGpt: "Ocultar GPT",
+    showAntigravityGpt: "Mostrar GPT",
+    groupFilter: {
+      all: "Todos",
+      empty: "No hay cuota en este grupo.",
+    },
     showInSidebar: "Resumen en la barra lateral",
     showInSidebarHint: "Los períodos fijados aparecen al pie de la barra lateral",
     runToRefresh: "Ejecuta {{command}} para actualizar.",

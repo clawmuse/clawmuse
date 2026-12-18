@@ -3,7 +3,10 @@ import { i18n } from "@/i18n/i18next";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker-constants";
 import {
   applyPushedReport,
+  isAntigravityGptWindow,
+  matchesUsageProviderFilter,
   nextUsagePollDelayMs,
+  resolveUsageProviderGroup,
   resolveUsageReport,
   markUsageRefreshFailure,
   displayPercent,
@@ -706,4 +709,35 @@ it("disabled host shows off even with cached reports", () => {
       query: { data: [], error: null, isFetching: false },
     }),
   ).toMatchObject({ kind: "off" });
+});
+
+describe("resolveUsageProviderGroup & matchesUsageProviderFilter", () => {
+  it("maps Antigravity, ChatGPT/Codex, and Claude sources to their filter groups", () => {
+    expect(resolveUsageProviderGroup({ sourceId: "antigravity", sourceLabel: "Antigravity" })).toBe(
+      "antigravity",
+    );
+    expect(resolveUsageProviderGroup({ logo: "codex", providerLabel: "Codex" })).toBe("chatgpt");
+    expect(resolveUsageProviderGroup({ sourceId: "chatgpt" })).toBe("chatgpt");
+    expect(resolveUsageProviderGroup({ sourceId: "claude", sourceLabel: "Claude" })).toBe("claude");
+    expect(resolveUsageProviderGroup({ sourceId: "grok", sourceLabel: "Grok" })).toBeNull();
+  });
+
+  it("matches all sources under 'all' and narrows to the selected group otherwise", () => {
+    const agy = { sourceId: "antigravity", logo: "antigravity" };
+    const codex = { sourceId: "codex", logo: "codex" };
+    const claude = { sourceId: "claude", logo: "claude" };
+    expect(matchesUsageProviderFilter("all", agy)).toBe(true);
+    expect(matchesUsageProviderFilter("antigravity", agy)).toBe(true);
+    expect(matchesUsageProviderFilter("antigravity", codex)).toBe(false);
+    expect(matchesUsageProviderFilter("chatgpt", codex)).toBe(true);
+    expect(matchesUsageProviderFilter("chatgpt", claude)).toBe(false);
+    expect(matchesUsageProviderFilter("claude", claude)).toBe(true);
+    expect(matchesUsageProviderFilter("claude", agy)).toBe(false);
+  });
+
+  it("identifies Antigravity Claude/GPT windows without matching Gemini windows", () => {
+    expect(isAntigravityGptWindow({ id: "3p-weekly", label: "Claude/GPT · Weekly" })).toBe(true);
+    expect(isAntigravityGptWindow({ id: "pool-1", label: "Claude and GPT · 5h" })).toBe(true);
+    expect(isAntigravityGptWindow({ id: "gemini-5h", label: "Gemini · 5h" })).toBe(false);
+  });
 });

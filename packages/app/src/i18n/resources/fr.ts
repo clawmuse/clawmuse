@@ -2883,6 +2883,12 @@ export const fr: TranslationResources = {
     displayRemaining: "Restant",
     hideEmail: "Masquer l'e-mail",
     showEmail: "Afficher l'e-mail",
+    hideAntigravityGpt: "Masquer GPT",
+    showAntigravityGpt: "Afficher GPT",
+    groupFilter: {
+      all: "Tous",
+      empty: "Aucun quota dans ce groupe.",
+    },
     showInSidebar: "Résumé dans la barre latérale",
     showInSidebarHint: "Les périodes épinglées apparaissent en bas de la barre latérale",
     runToRefresh: "Exécutez {{command}} pour actualiser.",

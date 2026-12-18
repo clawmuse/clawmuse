@@ -3258,6 +3258,12 @@ export const en = {
     displayRemaining: "Remaining",
     hideEmail: "Hide email",
     showEmail: "Show email",
+    hideAntigravityGpt: "Hide GPT",
+    showAntigravityGpt: "Show GPT",
+    groupFilter: {
+      all: "All",
+      empty: "No quota in this group.",
+    },
     showInSidebar: "Summary in sidebar",
     showInSidebarHint: "Pinned windows show in the sidebar footer",
     runToRefresh: "Run {{command}} to refresh it.",

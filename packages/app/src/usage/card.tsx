@@ -26,7 +26,7 @@ import {
   formatUsagePlanLabel,
   formatUsageSourceLabel,
 } from "./format";
-import { resolveUsageReport, type UsageRefresh } from "./model";
+import { isAntigravityGptWindow, resolveUsageReport, type UsageRefresh } from "./model";
 import { useReportRefresh } from "./queries";
 import { UsageSourceIcon } from "./source-icon";
 import type { UsageReport, UsageReportEntry, UsageWindow } from "./types";
@@ -167,6 +167,10 @@ function UsageCardBody({
   const { t } = useTranslation();
   const { windows, balances, details, retained, successfulAt, forecastAt, messages, notice } =
     report;
+  const visibleWindows =
+    entry.sourceId.toLowerCase() === "antigravity" && !display.showAntigravityGpt
+      ? windows.filter((window) => !isAntigravityGptWindow(window))
+      : windows;
   const rawFooter = entry.account.label ?? null;
   const footer = !display.showAccountEmail && rawFooter?.includes("@") ? null : rawFooter;
   // A notice already says the report was never fetched.
@@ -185,9 +189,9 @@ function UsageCardBody({
         </Text>
       ) : null}
 
-      {windows.length > 0 || balances.length > 0 ? (
+      {visibleWindows.length > 0 || balances.length > 0 ? (
         <View style={styles.bars}>
-          {windows.map((window) => (
+          {visibleWindows.map((window) => (
             <CardWindowBar
               key={window.id}
               entry={entry}

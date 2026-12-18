@@ -391,6 +391,7 @@ describe("loadAppSettingsFromStorage", () => {
       cardOrder: [],
       cardVisibility: {},
       showAccountEmail: true,
+      showAntigravityGpt: false,
     });
 
     const deps = makeDeps({
@@ -418,6 +419,7 @@ describe("loadAppSettingsFromStorage", () => {
       cardOrder: [],
       cardVisibility: {},
       showAccountEmail: true,
+      showAntigravityGpt: false,
     });
   });
 
@@ -436,6 +438,7 @@ describe("loadAppSettingsFromStorage", () => {
       cardOrder: [],
       cardVisibility: {},
       showAccountEmail: true,
+      showAntigravityGpt: false,
     });
   });
 
@@ -459,6 +462,7 @@ describe("loadAppSettingsFromStorage", () => {
       cardOrder: [],
       cardVisibility: {},
       showAccountEmail: true,
+      showAntigravityGpt: false,
     });
   });
 

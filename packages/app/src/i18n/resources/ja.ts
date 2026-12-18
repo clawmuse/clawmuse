@@ -2850,6 +2850,12 @@ export const ja: TranslationResources = {
     displayRemaining: "残り",
     hideEmail: "メールを隠す",
     showEmail: "メールを表示",
+    hideAntigravityGpt: "GPTを隠す",
+    showAntigravityGpt: "GPTを表示",
+    groupFilter: {
+      all: "すべて",
+      empty: "このグループに残量データはありません。",
+    },
     showInSidebar: "サイドバーに概要を表示",
     showInSidebarHint: "ピン留めした期間をサイドバーの下部に表示します",
     runToRefresh: "{{command}} を実行して更新してください。",

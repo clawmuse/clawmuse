@@ -1,6 +1,6 @@
 import { Eye, EyeOff } from "@/components/icons/app-icons";
 import { isWeb } from "@/constants/platform";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -19,6 +19,11 @@ import {
   type UsageWidgetState,
 } from "@/widgets/usage-widget-sync";
 import { formatAgo, formatResetLabel } from "./format";
+import {
+  isAntigravityGptWindow,
+  matchesUsageProviderFilter,
+  type UsageProviderFilter,
+} from "./model";
 import { useRelativeTimeTick } from "./use-relative-time-tick";
 import type { UsageDisplay } from "./display";
 import type { UsageView } from "./types";
@@ -26,8 +31,21 @@ import type { UsageView } from "./types";
 const ThemedEye = withUnistyles(Eye);
 const ThemedEyeOff = withUnistyles(EyeOff);
 const EMAIL_TOGGLE_HIT_SLOP = 6;
-const EMAIL_HIDDEN_A11Y_STATE = { checked: true } as const;
-const EMAIL_SHOWN_A11Y_STATE = { checked: false } as const;
+const TOGGLE_CHECKED_A11Y_STATE = { checked: true } as const;
+const TOGGLE_UNCHECKED_A11Y_STATE = { checked: false } as const;
+const FILTER_SELECTED_A11Y_STATE = { selected: true } as const;
+const FILTER_UNSELECTED_A11Y_STATE = { selected: false } as const;
+
+const PROVIDER_FILTER_OPTIONS: readonly {
+  id: UsageProviderFilter;
+  label?: string;
+  iconKey?: string;
+}[] = [
+  { id: "all" },
+  { id: "antigravity", label: "Antigravity", iconKey: "antigravity" },
+  { id: "chatgpt", label: "ChatGPT", iconKey: "codex" },
+  { id: "claude", label: "Claude", iconKey: "claude" },
+];
 
 const LOGO_PROVIDER_NAMES: Record<string, string> = {
   claude: "Claude",
@@ -75,6 +93,97 @@ function QuotaBar({
         </View>
       ) : null}
     </View>
+  );
+}
+
+function isAntigravityGptSource(source: MobileUsageWidgetSource): boolean {
+  const isAntigravity =
+    source.logo === "antigravity" ||
+    source.providerLabel?.toLowerCase() === "antigravity" ||
+    source.id.toLowerCase().startsWith("antigravity:");
+  if (!isAntigravity) return false;
+  if (/:group:(?:claude-gpt|gpt)$/i.test(source.id)) return true;
+  if (source.sub && /^(?:claude\s*(?:and|&|\/)\s*gpt|gpt)(?:\s*·|$)/i.test(source.sub.trim())) {
+    return true;
+  }
+  return Boolean(
+    source.windows?.length &&
+    source.windows.every((window) =>
+      isAntigravityGptWindow({ id: window.id ?? "", label: window.label }),
+    ),
+  );
+}
+
+function OverviewToggleButton({
+  shown,
+  checked,
+  label,
+  onPress,
+  testID,
+}: {
+  shown: boolean;
+  checked: boolean;
+  label: string;
+  onPress: () => void;
+  testID: string;
+}) {
+  return (
+    <PressHighlight
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={checked ? TOGGLE_CHECKED_A11Y_STATE : TOGGLE_UNCHECKED_A11Y_STATE}
+      hitSlop={EMAIL_TOGGLE_HIT_SLOP}
+      onPress={onPress}
+      style={styles.emailToggle}
+      highlightStyle={styles.emailTogglePressed}
+      testID={testID}
+    >
+      {shown ? (
+        <ThemedEyeOff size={14} uniProps={mutedIconColorMapping} />
+      ) : (
+        <ThemedEye size={14} uniProps={mutedIconColorMapping} />
+      )}
+      <Text style={styles.emailToggleLabel} numberOfLines={1}>
+        {label}
+      </Text>
+    </PressHighlight>
+  );
+}
+
+function ProviderFilterChip({
+  id,
+  label,
+  iconKey,
+  selected,
+  onSelect,
+}: {
+  id: UsageProviderFilter;
+  label: string;
+  iconKey?: string;
+  selected: boolean;
+  onSelect: (filter: UsageProviderFilter) => void;
+}) {
+  const Icon = useProviderIcon(iconKey ?? "");
+  const handlePress = useCallback(() => onSelect(id), [id, onSelect]);
+  return (
+    <PressHighlight
+      accessibilityRole="button"
+      accessibilityState={selected ? FILTER_SELECTED_A11Y_STATE : FILTER_UNSELECTED_A11Y_STATE}
+      onPress={handlePress}
+      style={[styles.filterChip, selected && styles.filterChipSelected]}
+      highlightStyle={styles.filterChipPressed}
+      testID={`usage-overview-filter-${id}`}
+    >
+      {iconKey ? (
+        <DensityIcon icon={Icon} size="xs" color={selected ? "foreground" : "foregroundMuted"} />
+      ) : null}
+      <Text
+        numberOfLines={1}
+        style={[styles.filterChipLabel, selected && styles.filterChipLabelSelected]}
+      >
+        {label}
+      </Text>
+    </PressHighlight>
   );
 }
 
@@ -187,20 +296,34 @@ export function UsageWidgetOverview({
   allHosts,
   visible = true,
   sortByReset = true,
+  providerFilter: controlledProviderFilter,
+  onProviderFilterChange,
 }: {
   views: readonly OverviewHost[];
   display: UsageDisplay;
   allHosts: boolean;
   visible?: boolean;
   sortByReset?: boolean;
+  providerFilter?: UsageProviderFilter;
+  onProviderFilterChange?: (filter: UsageProviderFilter) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const [uncontrolledProviderFilter, setUncontrolledProviderFilter] =
+    useState<UsageProviderFilter>("all");
+  const activeFilter = controlledProviderFilter ?? uncontrolledProviderFilter;
+  const setActiveFilter = onProviderFilterChange ?? setUncontrolledProviderFilter;
   const now = useRelativeTimeTick({ enabled: visible });
   const showAccountEmail = display.showAccountEmail;
   const { setShowAccountEmail } = display;
   const toggleEmailVisibility = useCallback(
     () => setShowAccountEmail(!showAccountEmail),
     [setShowAccountEmail, showAccountEmail],
+  );
+  const showAntigravityGpt = display.showAntigravityGpt;
+  const { setShowAntigravityGpt } = display;
+  const toggleAntigravityGptVisibility = useCallback(
+    () => setShowAntigravityGpt(!showAntigravityGpt),
+    [setShowAntigravityGpt, showAntigravityGpt],
   );
   const snapshot = useMemo(() => {
     const states: Record<string, UsageWidgetState> = {};
@@ -233,12 +356,31 @@ export function UsageWidgetOverview({
     if (!snapshot?.sources.length) return [];
     return sortByReset ? sortWidgetSourcesByReset(snapshot.sources, now) : snapshot.sources;
   }, [now, snapshot, sortByReset]);
+  const groupSources = useMemo(
+    () => orderedSources.filter((source) => matchesUsageProviderFilter(activeFilter, source)),
+    [activeFilter, orderedSources],
+  );
+  const hasAntigravityGpt = useMemo(
+    () => groupSources.some(isAntigravityGptSource),
+    [groupSources],
+  );
+  const visibleSources = useMemo(
+    () =>
+      showAntigravityGpt
+        ? groupSources
+        : groupSources.filter((source) => !isAntigravityGptSource(source)),
+    [groupSources, showAntigravityGpt],
+  );
   if (!snapshot?.sources.length) return null;
   const updated =
     snapshot.updatedAtMs && formatAgo(new Date(snapshot.updatedAtMs).toISOString(), now, t);
   const emailToggleLabel = t(
     showAccountEmail ? "providerUsage.hideEmail" : "providerUsage.showEmail",
   );
+  const gptToggleLabel = t(
+    showAntigravityGpt ? "providerUsage.hideAntigravityGpt" : "providerUsage.showAntigravityGpt",
+  );
+  const allFilterLabel = t("providerUsage.groupFilter.all");
   return (
     <View testID="usage-widget-overview" style={[settingsStyles.card, styles.card]}>
       <View style={styles.caption}>
@@ -250,25 +392,22 @@ export function UsageWidgetOverview({
                 : "providerUsage.displayUsed",
             )}
           </Text>
-          <PressHighlight
-            accessibilityRole="button"
-            accessibilityLabel={emailToggleLabel}
-            accessibilityState={showAccountEmail ? EMAIL_SHOWN_A11Y_STATE : EMAIL_HIDDEN_A11Y_STATE}
-            hitSlop={EMAIL_TOGGLE_HIT_SLOP}
+          <OverviewToggleButton
+            shown={showAccountEmail}
+            checked={!showAccountEmail}
+            label={emailToggleLabel}
             onPress={toggleEmailVisibility}
-            style={styles.emailToggle}
-            highlightStyle={styles.emailTogglePressed}
             testID="usage-overview-email-toggle"
-          >
-            {showAccountEmail ? (
-              <ThemedEyeOff size={14} uniProps={mutedIconColorMapping} />
-            ) : (
-              <ThemedEye size={14} uniProps={mutedIconColorMapping} />
-            )}
-            <Text style={styles.emailToggleLabel} numberOfLines={1}>
-              {emailToggleLabel}
-            </Text>
-          </PressHighlight>
+          />
+          {hasAntigravityGpt ? (
+            <OverviewToggleButton
+              shown={showAntigravityGpt}
+              checked={showAntigravityGpt}
+              label={gptToggleLabel}
+              onPress={toggleAntigravityGptVisibility}
+              testID="usage-overview-gpt-toggle"
+            />
+          ) : null}
         </View>
         {updated ? (
           <Text
@@ -283,7 +422,19 @@ export function UsageWidgetOverview({
           </Text>
         ) : null}
       </View>
-      {orderedSources.map((source) => (
+      <View style={styles.filterRow} testID="usage-overview-group-filter">
+        {PROVIDER_FILTER_OPTIONS.map((option) => (
+          <ProviderFilterChip
+            key={option.id}
+            id={option.id}
+            label={option.label ?? allFilterLabel}
+            iconKey={option.iconKey}
+            selected={activeFilter === option.id}
+            onSelect={setActiveFilter}
+          />
+        ))}
+      </View>
+      {visibleSources.map((source) => (
         <QuotaRow
           key={source.id}
           source={source}
@@ -292,6 +443,11 @@ export function UsageWidgetOverview({
           showAccountEmail={showAccountEmail}
         />
       ))}
+      {visibleSources.length === 0 && activeFilter !== "all" ? (
+        <Text style={styles.meta} testID="usage-overview-filter-empty">
+          {t("providerUsage.groupFilter.empty")}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -306,12 +462,14 @@ const styles = StyleSheet.create((theme) => ({
   },
   caption: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: theme.spacing[2],
   },
   captionLeading: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: theme.spacing[2],
     flexShrink: 1,
@@ -331,6 +489,38 @@ const styles = StyleSheet.create((theme) => ({
   emailToggleLabel: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
+  },
+  filterRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: theme.spacing[1.5],
+  },
+  filterChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: theme.spacing[1],
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.surface2,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  filterChipSelected: {
+    backgroundColor: theme.colors.surface3,
+    borderColor: theme.colors.borderAccent,
+  },
+  filterChipPressed: {
+    backgroundColor: theme.colors.surface3,
+  },
+  filterChipLabel: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  filterChipLabelSelected: {
+    color: theme.colors.foreground,
+    fontWeight: theme.fontWeight.medium,
   },
   row: {
     flexDirection: "row",

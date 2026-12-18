@@ -319,6 +319,8 @@ const stubDisplay: UsageDisplay = {
   setCardOn: () => {},
   showAccountEmail: true,
   setShowAccountEmail: () => {},
+  showAntigravityGpt: false,
+  setShowAntigravityGpt: () => {},
 };
 const readyQuotaView: UsageView = {
   kind: "ready",
@@ -550,6 +552,8 @@ const multiWindowView: UsageView = {
   ],
 };
 
+const showGptDisplay: UsageDisplay = { ...stubDisplay, showAntigravityGpt: true };
+
 it("splits Antigravity pools into two rows with 5h before weekly and renders bars for every window on a 340px card", async () => {
   container.style.width = "340px";
   vi.spyOn(Date, "now").mockReturnValue(multiWindowNowMs);
@@ -564,7 +568,7 @@ it("splits Antigravity pools into two rows with 5h before weekly and renders bar
           title="套餐用量"
           view={multiWindowView}
           dailyUsage={buildHistory()}
-          display={stubDisplay}
+          display={showGptDisplay}
           onRefresh={noopRefresh}
         />
       </QueryClientProvider>,
@@ -697,6 +701,67 @@ it("toggles account email visibility from the overview button while preserving s
   expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
 });
 
+it("hides Antigravity Claude/GPT quota by default and toggles visibility from the overview button", async () => {
+  container.style.width = "340px";
+  vi.spyOn(Date, "now").mockReturnValue(multiWindowNowMs);
+  await i18n.changeLanguage("zh-CN");
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  function InteractiveOverview() {
+    const [showAntigravityGpt, setShowAntigravityGpt] = useState(false);
+    const display = useMemo<UsageDisplay>(
+      () => ({
+        ...stubDisplay,
+        showAntigravityGpt,
+        setShowAntigravityGpt,
+      }),
+      [showAntigravityGpt],
+    );
+    return (
+      <QueryClientProvider client={queryClient}>
+        <UsageSection
+          serverId="GD"
+          title="套餐用量"
+          view={multiWindowView}
+          dailyUsage={buildHistory()}
+          display={display}
+          onRefresh={noopRefresh}
+        />
+      </QueryClientProvider>
+    );
+  }
+
+  act(() => root.render(<InteractiveOverview />));
+  const view = within(container);
+  const overview = view.getByTestId("usage-widget-overview");
+  const toggle = within(overview).getByTestId("usage-overview-gpt-toggle");
+
+  // Default state hides Antigravity Claude/GPT quota in both overview and card.
+  expect(toggle.textContent).toContain("显示 GPT");
+  expect(overview.textContent).toContain("Gemini · GD");
+  expect(overview.textContent).not.toContain("Claude/GPT");
+  expect(view.getByTestId("usage-report-antigravity:default").textContent).not.toContain(
+    "Claude and GPT",
+  );
+  expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
+
+  await act(async () => {
+    toggle.click();
+  });
+  expect(toggle.textContent).toContain("隐藏 GPT");
+  expect(overview.textContent).toContain("Claude/GPT · GD");
+  expect(view.getByTestId("usage-report-antigravity:default").textContent).toContain(
+    "Claude and GPT",
+  );
+  expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
+
+  await act(async () => {
+    toggle.click();
+  });
+  expect(toggle.textContent).toContain("显示 GPT");
+  expect(overview.textContent).not.toContain("Claude/GPT");
+});
+
 const resetOrderView: UsageView = {
   kind: "ready",
   isRefreshing: false,
@@ -773,7 +838,89 @@ it("sorts the quota overview by soonest weekly reset time by default", async () 
   );
 
   const overview = within(container).getByTestId("usage-widget-overview");
+  expect(within(overview).queryByTestId("usage-overview-gpt-toggle")).toBeNull();
   const text = overview.textContent ?? "";
   expect(text.indexOf("soon@example.com")).toBeGreaterThan(-1);
   expect(text.indexOf("late@example.com")).toBeGreaterThan(text.indexOf("soon@example.com"));
+});
+
+const threeGroupView: UsageView = {
+  kind: "ready",
+  isRefreshing: false,
+  refreshFailed: false,
+  reports: [
+    ...(multiWindowView.kind === "ready" ? multiWindowView.reports : []),
+    ...(resetOrderView.kind === "ready" ? [resetOrderView.reports[1]!] : []),
+  ],
+};
+
+it("filters quota overview and cards by Antigravity, ChatGPT, and Claude groups", async () => {
+  container.style.width = "340px";
+  vi.spyOn(Date, "now").mockReturnValue(multiWindowNowMs);
+  await i18n.changeLanguage("zh-CN");
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <UsageSection
+          serverId="GD"
+          title="套餐用量"
+          view={threeGroupView}
+          dailyUsage={buildHistory()}
+          display={stubDisplay}
+          onRefresh={noopRefresh}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+
+  const view = within(container);
+  const overview = view.getByTestId("usage-widget-overview");
+
+  // All group shows Antigravity, ChatGPT (Codex), and Claude.
+  expect(overview.textContent).toContain("Antigravity");
+  expect(overview.textContent).toContain("dev@example.com");
+  expect(overview.textContent).toContain("soon@example.com");
+
+  // Filter to Antigravity.
+  await act(async () => {
+    within(overview).getByTestId("usage-overview-filter-antigravity").click();
+  });
+  expect(overview.textContent).toContain("Gemini · GD");
+  expect(overview.textContent).not.toContain("dev@example.com");
+  expect(overview.textContent).not.toContain("soon@example.com");
+  expect(view.queryByTestId("usage-report-antigravity:default")).not.toBeNull();
+  expect(view.queryByTestId("usage-report-codex:default")).toBeNull();
+  expect(view.queryByTestId("usage-report-claude:soon")).toBeNull();
+
+  // Filter to ChatGPT (Codex).
+  await act(async () => {
+    within(overview).getByTestId("usage-overview-filter-chatgpt").click();
+  });
+  expect(overview.textContent).toContain("dev@example.com");
+  expect(overview.textContent).not.toContain("Gemini · GD");
+  expect(overview.textContent).not.toContain("soon@example.com");
+  expect(within(overview).queryByTestId("usage-overview-gpt-toggle")).toBeNull();
+  expect(view.queryByTestId("usage-report-codex:default")).not.toBeNull();
+  expect(view.queryByTestId("usage-report-antigravity:default")).toBeNull();
+
+  // Filter to Claude.
+  await act(async () => {
+    within(overview).getByTestId("usage-overview-filter-claude").click();
+  });
+  expect(overview.textContent).toContain("soon@example.com");
+  expect(overview.textContent).not.toContain("dev@example.com");
+  expect(overview.textContent).not.toContain("Gemini · GD");
+  expect(view.queryByTestId("usage-report-claude:soon")).not.toBeNull();
+  expect(view.queryByTestId("usage-report-codex:default")).toBeNull();
+
+  // Reset to All.
+  await act(async () => {
+    within(overview).getByTestId("usage-overview-filter-all").click();
+  });
+  expect(overview.textContent).toContain("Gemini · GD");
+  expect(overview.textContent).toContain("dev@example.com");
+  expect(overview.textContent).toContain("soon@example.com");
+  expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
 });

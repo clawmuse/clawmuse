@@ -25,7 +25,12 @@ import { useUsageDisplay, type UsageDisplay } from "./display";
 import { UsageHistoryCard, type HostDailyHistoryEntry } from "./history-card";
 import { formatUsageHostLabel, useUsageHostSelection } from "./hosts";
 import { SortedUsageList } from "./list";
-import { sortUsageReportsByReset, type UsageHost } from "./model";
+import {
+  matchesUsageProviderFilter,
+  sortUsageReportsByReset,
+  type UsageHost,
+  type UsageProviderFilter,
+} from "./model";
 import { UsageMonitoringSettings } from "./monitoring";
 import { useHostsUsage } from "./queries";
 import type { UsageView } from "./types";
@@ -162,6 +167,7 @@ function HostUsageModal({
 }) {
   const [monitoring, setMonitoring] = useState(false);
   const [activeTab, setActiveTab] = useState<UsageSurfaceTab>("quota");
+  const [providerFilter, setProviderFilter] = useState<UsageProviderFilter>("all");
   const [sortByReset, setSortByReset] = useState(true);
   const toggleSortByReset = useCallback(() => setSortByReset((enabled) => !enabled), []);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -217,7 +223,10 @@ function HostUsageModal({
             view.kind === "ready"
               ? display
                   .arrange(view.reports)
-                  .filter(display.isCardOn)
+                  .filter(
+                    (entry) =>
+                      display.isCardOn(entry) && matchesUsageProviderFilter(providerFilter, entry),
+                  )
                   .map((entry) => ({ host, entry }))
               : [],
           ),
@@ -228,7 +237,7 @@ function HostUsageModal({
     const hostId =
       selectedHosts.length === 1 && ordered.length ? selectedHosts[0].serverId : serverId;
     return { reports: ordered, hostId };
-  }, [display, now, selectedHosts, serverId, showSortedQuotas, views]);
+  }, [display, now, providerFilter, selectedHosts, serverId, showSortedQuotas, views]);
   const hostsWithSortedReports = new Set(sortedReports.map(({ host }) => host.serverId));
   const hostSelection = useMemo(
     () => ({ hosts, serverId, onSelect: onSelectHost }),
@@ -287,6 +296,7 @@ function HostUsageModal({
         onOpenOptions={openOptions}
         showHostLabel={showHostLabels}
         reportsShownElsewhere={reportsShownElsewhere}
+        providerFilter={providerFilter}
       />
     );
   });
@@ -344,6 +354,8 @@ function HostUsageModal({
                 views={views}
                 display={display}
                 sortByReset={sortByReset}
+                providerFilter={providerFilter}
+                onProviderFilterChange={setProviderFilter}
               />
               <SegmentedControl
                 options={tabOptions}
@@ -428,6 +440,7 @@ interface HostUsageBodyProps {
   showHostLabel: boolean;
   onOpenOptions: () => void;
   reportsShownElsewhere: boolean;
+  providerFilter: UsageProviderFilter;
 }
 
 function HostUsageBody({
@@ -438,8 +451,19 @@ function HostUsageBody({
   showHostLabel,
   onOpenOptions,
   reportsShownElsewhere,
+  providerFilter,
 }: HostUsageBodyProps) {
   const refresh = useCallback(() => onRefreshHost(host.serverId), [host.serverId, onRefreshHost]);
+  if (
+    providerFilter !== "all" &&
+    view.kind === "ready" &&
+    !view.refreshFailed &&
+    !view.reports.some(
+      (entry) => display.isCardOn(entry) && matchesUsageProviderFilter(providerFilter, entry),
+    )
+  ) {
+    return null;
+  }
   const body = (
     <UsageBody
       serverId={host.serverId}
@@ -448,6 +472,7 @@ function HostUsageBody({
       onRefresh={refresh}
       onOpenSources={onOpenOptions}
       reportsShownElsewhere={reportsShownElsewhere}
+      providerFilter={providerFilter}
     />
   );
   return (

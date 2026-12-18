@@ -16,6 +16,7 @@ import { UsageControls } from "./controls";
 import { UsageMonitoringSettings } from "./monitoring";
 import { UsageWidgetOverview } from "./widget-overview";
 import { UsageList } from "./list";
+import { matchesUsageProviderFilter, type UsageProviderFilter } from "./model";
 import type { UsageView } from "./types";
 
 type UsageSectionTab = "quota" | "usage";
@@ -40,6 +41,7 @@ export function UsageSection({
   const { t } = useTranslation();
   const [monitoring, setMonitoring] = useState(false);
   const [activeTab, setActiveTab] = useState<UsageSectionTab>("quota");
+  const [providerFilter, setProviderFilter] = useState<UsageProviderFilter>("all");
   const manageMonitoring = useCallback(() => setMonitoring(true), []);
   const closeMonitoring = useCallback(() => setMonitoring(false), []);
   const hostProfile = useHosts().find((host) => host.serverId === serverId);
@@ -77,11 +79,27 @@ export function UsageSection({
 
   let tabBody: React.ReactNode;
   if (!showTabs || activeTab === "quota") {
-    tabBody = <UsageBody serverId={serverId} view={view} display={display} onRefresh={onRefresh} />;
+    tabBody = (
+      <UsageBody
+        serverId={serverId}
+        view={view}
+        display={display}
+        onRefresh={onRefresh}
+        providerFilter={providerFilter}
+      />
+    );
   } else if (view.kind === "loading" && dailyUsage === undefined) {
     tabBody = <UsageMessage text={t("providerUsage.loading")} />;
   } else if (view.kind === "error" && dailyUsage === undefined) {
-    tabBody = <UsageBody serverId={serverId} view={view} display={display} onRefresh={onRefresh} />;
+    tabBody = (
+      <UsageBody
+        serverId={serverId}
+        view={view}
+        display={display}
+        onRefresh={onRefresh}
+        providerFilter={providerFilter}
+      />
+    );
   } else {
     tabBody = <UsageHistoryCard hostHistories={hostHistories} scope="local" />;
   }
@@ -102,6 +120,8 @@ export function UsageSection({
               views={[{ host: { serverId, label: hostProfile?.label ?? serverId }, view }]}
               display={display}
               allHosts={false}
+              providerFilter={providerFilter}
+              onProviderFilterChange={setProviderFilter}
             />
           )}
           {showTabs ? (
@@ -128,6 +148,7 @@ export function UsageBody({
   onRefresh,
   onOpenSources,
   reportsShownElsewhere = false,
+  providerFilter = "all",
 }: {
   serverId: string;
   view: UsageView;
@@ -135,15 +156,21 @@ export function UsageBody({
   onRefresh: () => void;
   onOpenSources?: () => void;
   reportsShownElsewhere?: boolean;
+  providerFilter?: UsageProviderFilter;
 }) {
   const { t } = useTranslation();
   const setting = useUsageSetting(serverId);
   const visibleReports = useMemo(
     () =>
       view.kind === "ready" && !reportsShownElsewhere
-        ? display.arrange(view.reports).filter((entry) => display.isCardOn(entry))
+        ? display
+            .arrange(view.reports)
+            .filter(
+              (entry) =>
+                display.isCardOn(entry) && matchesUsageProviderFilter(providerFilter, entry),
+            )
         : [],
-    [display, reportsShownElsewhere, view],
+    [display, providerFilter, reportsShownElsewhere, view],
   );
   if (view.kind === "off")
     return (
@@ -182,16 +209,17 @@ export function UsageBody({
   } else if (view.reports.length === 0) {
     content = <UsageMessage text={t("providerUsage.empty")} />;
   } else if (visibleReports.length === 0) {
-    content = (
-      <View style={[settingsStyles.card, styles.emptyCard]} testID="usage-all-hidden">
-        <Text style={styles.emptyText}>{t("providerUsage.allSourcesHidden")}</Text>
-        {onOpenSources ? (
-          <Button variant="outline" onPress={onOpenSources} testID="usage-choose-sources">
-            {t("providerUsage.chooseSources")}
-          </Button>
-        ) : null}
-      </View>
-    );
+    content =
+      providerFilter !== "all" ? null : (
+        <View style={[settingsStyles.card, styles.emptyCard]} testID="usage-all-hidden">
+          <Text style={styles.emptyText}>{t("providerUsage.allSourcesHidden")}</Text>
+          {onOpenSources ? (
+            <Button variant="outline" onPress={onOpenSources} testID="usage-choose-sources">
+              {t("providerUsage.chooseSources")}
+            </Button>
+          ) : null}
+        </View>
+      );
   } else {
     content = <UsageList serverId={serverId} reports={visibleReports} display={display} />;
   }

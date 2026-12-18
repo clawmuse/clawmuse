@@ -13,6 +13,67 @@ import type {
   UsageWindow,
 } from "./types";
 
+export type UsageProviderFilter = "all" | "antigravity" | "chatgpt" | "claude";
+export type UsageProviderGroup = Exclude<UsageProviderFilter, "all">;
+
+export function resolveUsageProviderGroup(input: {
+  id?: string | null;
+  sourceId?: string | null;
+  sourceLabel?: string | null;
+  logo?: string | null;
+  providerLabel?: string | null;
+}): UsageProviderGroup | null {
+  const candidates = [
+    input.sourceId,
+    input.logo,
+    input.providerLabel,
+    input.sourceLabel,
+    input.id?.split(":")[0],
+  ];
+  for (const raw of candidates) {
+    const value = raw?.trim().toLowerCase();
+    if (!value) continue;
+    if (value === "antigravity" || value.includes("antigravity")) return "antigravity";
+    if (
+      value === "codex" ||
+      value === "chatgpt" ||
+      value === "openai" ||
+      value.includes("codex") ||
+      value.includes("chatgpt") ||
+      value.includes("openai")
+    ) {
+      return "chatgpt";
+    }
+    if (value === "claude" || value.includes("claude")) return "claude";
+  }
+  return null;
+}
+
+export function matchesUsageProviderFilter(
+  filter: UsageProviderFilter,
+  input: Parameters<typeof resolveUsageProviderGroup>[0],
+): boolean {
+  if (filter === "all") return true;
+  return resolveUsageProviderGroup(input) === filter;
+}
+
+export function isAntigravityGptWindow(
+  window: Pick<UsageWindow, "id" | "label" | "shortLabel">,
+): boolean {
+  const id = window.id.trim().toLowerCase();
+  if (
+    id.startsWith("3p-") ||
+    id.startsWith("3p_") ||
+    id.includes("claude-gpt") ||
+    id.includes("claude_gpt") ||
+    /(?:^|[-_:])gpt(?:$|[-_:])/.test(id)
+  ) {
+    return true;
+  }
+  const text = `${window.label} ${window.shortLabel ?? ""}`;
+  return /\b(?:claude\s*(?:and|&|\/)\s*gpt|gpt)\b/i.test(text);
+}
+
 export function usedPercent(window: UsageWindow): number | null {
   if (window.usedPct != null) return window.usedPct;
   if (window.remainingPct != null) return 100 - window.remainingPct;

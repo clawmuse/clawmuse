@@ -2864,6 +2864,12 @@ export const ru: TranslationResources = {
     displayRemaining: "Осталось",
     hideEmail: "Скрыть email",
     showEmail: "Показать email",
+    hideAntigravityGpt: "Скрыть GPT",
+    showAntigravityGpt: "Показать GPT",
+    groupFilter: {
+      all: "Все",
+      empty: "В этой группе нет квот.",
+    },
     showInSidebar: "Сводка на боковой панели",
     showInSidebarHint: "Закреплённые периоды отображаются внизу боковой панели",
     runToRefresh: "Выполните {{command}} для обновления.",

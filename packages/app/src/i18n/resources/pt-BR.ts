@@ -2864,6 +2864,12 @@ export const ptBR: TranslationResources = {
     displayRemaining: "Restante",
     hideEmail: "Ocultar e-mail",
     showEmail: "Mostrar e-mail",
+    hideAntigravityGpt: "Ocultar GPT",
+    showAntigravityGpt: "Mostrar GPT",
+    groupFilter: {
+      all: "Todos",
+      empty: "Sem cota neste grupo.",
+    },
     showInSidebar: "Resumo na barra lateral",
     showInSidebarHint: "Os períodos fixados aparecem no rodapé da barra lateral",
     runToRefresh: "Execute {{command}} para atualizar.",

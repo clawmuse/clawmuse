@@ -2835,6 +2835,12 @@ export const ko: TranslationResources = {
     displayRemaining: "남음",
     hideEmail: "이메일 숨기기",
     showEmail: "이메일 표시",
+    hideAntigravityGpt: "GPT 숨기기",
+    showAntigravityGpt: "GPT 표시",
+    groupFilter: {
+      all: "전체",
+      empty: "이 그룹에 할당량이 없습니다.",
+    },
     showInSidebar: "사이드바에 요약 표시",
     showInSidebarHint: "고정된 기간이 사이드바 하단에 표시됩니다",
     runToRefresh: "{{command}} 명령을 실행하여 새로 고치세요.",

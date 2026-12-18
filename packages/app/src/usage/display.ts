@@ -8,6 +8,7 @@ import {
   setUsageCardOn,
   setUsageDisplayAs,
   setUsageShowAccountEmail,
+  setUsageShowAntigravityGpt,
   toggleUsagePin,
   type UsageCardDrop,
   type UsageDisplayAs,
@@ -30,6 +31,8 @@ export interface UsageDisplay {
   setCardOn: (reportId: string, on: boolean) => void;
   showAccountEmail: boolean;
   setShowAccountEmail: (show: boolean) => void;
+  showAntigravityGpt: boolean;
+  setShowAntigravityGpt: (show: boolean) => void;
 }
 
 interface UsagePreferencesState {
@@ -75,6 +78,14 @@ export function useUsageDisplay(reports: readonly UsageReportEntry[]): UsagePref
     },
     [updateSettings],
   );
+  const setShowAntigravityGpt = useCallback(
+    (show: boolean) => {
+      void updateSettings((current) => ({
+        usage: setUsageShowAntigravityGpt(current.usage, show),
+      }));
+    },
+    [updateSettings],
+  );
   const display = useMemo<UsageDisplay>(
     () => ({
       displayAs: preferences.displayAs,
@@ -87,8 +98,19 @@ export function useUsageDisplay(reports: readonly UsageReportEntry[]): UsagePref
       setCardOn,
       showAccountEmail: preferences.showAccountEmail,
       setShowAccountEmail,
+      showAntigravityGpt: preferences.showAntigravityGpt,
+      setShowAntigravityGpt,
     }),
-    [arrangeCards, preferences, reports, setCardOn, setDisplayAs, setShowAccountEmail, togglePin],
+    [
+      arrangeCards,
+      preferences,
+      reports,
+      setCardOn,
+      setDisplayAs,
+      setShowAccountEmail,
+      setShowAntigravityGpt,
+      togglePin,
+    ],
   );
   return { preferences, display };
 }

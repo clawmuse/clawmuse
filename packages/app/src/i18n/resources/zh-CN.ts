@@ -3197,6 +3197,12 @@ export const zhCN: TranslationResources = {
     displayRemaining: "剩余",
     hideEmail: "隐藏邮箱",
     showEmail: "显示邮箱",
+    hideAntigravityGpt: "隐藏 GPT",
+    showAntigravityGpt: "显示 GPT",
+    groupFilter: {
+      all: "全部",
+      empty: "当前分组暂无额度。",
+    },
     showInSidebar: "在侧边栏显示摘要",
     showInSidebarHint: "固定的时间窗口显示在侧边栏底部",
     runToRefresh: "运行 {{command}} 以刷新。",

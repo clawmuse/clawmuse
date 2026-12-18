@@ -2816,6 +2816,12 @@ export const ar: TranslationResources = {
     displayRemaining: "المتبقي",
     hideEmail: "إخفاء البريد",
     showEmail: "إظهار البريد",
+    hideAntigravityGpt: "إخفاء GPT",
+    showAntigravityGpt: "إظهار GPT",
+    groupFilter: {
+      all: "الكل",
+      empty: "لا توجد حصة في هذه المجموعة.",
+    },
     showInSidebar: "ملخص في الشريط الجانبي",
     showInSidebarHint: "تظهر الفترات المثبتة في أسفل الشريط الجانبي",
     runToRefresh: "شغّل {{command}} للتحديث.",
