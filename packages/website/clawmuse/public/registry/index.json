@@ -115,8 +115,47 @@
       "reviewedAt": "2026-12-18T02:04:55Z",
       "updatedAt": "2026-12-18T02:04:55Z",
       "publishedAt": "2026-12-11T08:44:47Z"
+    },
+    {
+      "id": "clawmuse/multi-agent-orchestration",
+      "name": "Multi-Agent Orchestration",
+      "description": "Open /topology to dispatch parallel tasks, view dependencies, approve steps and retry failures from desktop or mobile. 多智能体编排",
+      "translations": {
+        "zh-CN": {
+          "name": "多智能体编排",
+          "description": "在项目聊天中用 /topology 查看任务依赖、并行派发任务、处理审批和重试失败任务。支持手机操作。Multi-Agent Orchestration"
+        },
+        "zh": {
+          "name": "多智能体编排",
+          "description": "在项目聊天中用 /topology 查看任务依赖、并行派发任务、处理审批和重试失败任务。支持手机操作。Multi-Agent Orchestration"
+        }
+      },
+      "license": "Apache-2.0",
+      "requirements": {
+        "paseo": ">=1.5.0-beta.2"
+      },
+      "categories": ["development"],
+      "author": {
+        "github": "endvin",
+        "name": "ClawMuse"
+      },
+      "repository": {
+        "url": "https://github.com/endvin/clawmuse-plugins",
+        "commit": "e06569c72d988ca0fa7f8ae8f79ac79af305cb0c"
+      },
+      "artifact": {
+        "kind": "git",
+        "remote": "https://github.com/endvin/clawmuse-plugins.git",
+        "commit": "e06569c72d988ca0fa7f8ae8f79ac79af305cb0c",
+        "pluginPath": "multi-agent-orchestration"
+      },
+      "media": [],
+      "submittedAt": "2026-12-23T12:49:36Z",
+      "reviewedAt": "2026-12-23T12:49:36Z",
+      "updatedAt": "2026-12-23T12:49:36Z",
+      "publishedAt": "2026-12-23T12:49:36Z"
     }
   ],
   "featured": ["clawmuse/device-preview"],
-  "generatedAt": "2026-12-18T02:04:55Z"
+  "generatedAt": "2026-12-23T12:49:36Z"
 }

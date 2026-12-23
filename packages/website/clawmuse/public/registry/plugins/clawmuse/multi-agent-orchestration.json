@@ -1,0 +1,44 @@
+{
+  "id": "clawmuse/multi-agent-orchestration",
+  "name": "Multi-Agent Orchestration",
+  "description": "Open /topology to dispatch parallel tasks, view dependencies, approve steps and retry failures from desktop or mobile. 多智能体编排",
+  "translations": {
+    "zh-CN": {
+      "name": "多智能体编排",
+      "description": "在项目聊天中用 /topology 查看任务依赖、并行派发任务、处理审批和重试失败任务。支持手机操作。Multi-Agent Orchestration"
+    },
+    "zh": {
+      "name": "多智能体编排",
+      "description": "在项目聊天中用 /topology 查看任务依赖、并行派发任务、处理审批和重试失败任务。支持手机操作。Multi-Agent Orchestration"
+    }
+  },
+  "license": "Apache-2.0",
+  "requirements": {
+    "paseo": ">=1.5.0-beta.2"
+  },
+  "categories": ["development"],
+  "author": {
+    "github": "endvin",
+    "name": "ClawMuse"
+  },
+  "repository": {
+    "url": "https://github.com/endvin/clawmuse-plugins",
+    "commit": "e06569c72d988ca0fa7f8ae8f79ac79af305cb0c"
+  },
+  "artifact": {
+    "kind": "git",
+    "remote": "https://github.com/endvin/clawmuse-plugins.git",
+    "commit": "e06569c72d988ca0fa7f8ae8f79ac79af305cb0c",
+    "pluginPath": "multi-agent-orchestration"
+  },
+  "media": [],
+  "submittedAt": "2026-12-23T12:49:36Z",
+  "reviewedAt": "2026-12-23T12:49:36Z",
+  "updatedAt": "2026-12-23T12:49:36Z",
+  "publishedAt": "2026-12-23T12:49:36Z",
+  "readme": "## Open the task panel\n\nInstall on the host that runs your project. If the bundled or local copy is active, disable it first to prevent duplicate dispatches. Allow this plugin to run on each device you use.\n\nIn a project chat, type `/top`, select `/topology` and send it without attachments. The panel opens even when there are no tasks. On ClawMuse 1.6.3, use the panel to enter provider or profile names directly. The newer @ target picker requires a newer app.\n\n## Run and review\n\nUse the parallel task form to send one task to multiple configured agents. Each worker gets its own Git worktree. Inspect each branch before merging. Pausing stops new dispatches and leaves current workers running.\n\nThe host stores task history, approvals and messages locally. Tasks use your configured providers and can incur usage charges. Only approve work you trust.",
+  "overviewTranslations": {
+    "zh-CN": "## 打开任务面板\n\n在运行项目的主机上安装。如果已启用内置版或本地开发版，请先停用旧版，避免重复派发。每台设备首次使用时需允许此插件运行。\n\n在项目会话中输入 `/top`，选中 `/topology` 后发送，请勿附带文件。没有任务时也能打开面板。若未出现命令候选，请在该主机的插件详情中检查「在此设备上允许」。手机 1.6.3 可直接在面板填写模型或配置名，聊天框的 @ 目标补全需要新版客户端。\n\n## 派发与审查\n\n点击「＋ 并行任务」，输入主机已配置的模型或配置名，用逗号分隔。填写任务后点击「派发任务」。每个目标使用独立的 Git 工作树。合并前请分别审查改动。暂停派发时，已启动的任务会继续执行。\n\n主机本地保存任务、审批和消息。任务会使用主机配置的模型，可能产生费用。请仅批准你信任的操作。",
+    "zh": "## 打开任务面板\n\n在运行项目的主机上安装。如果已启用内置版或本地开发版，请先停用旧版，避免重复派发。每台设备首次使用时需允许此插件运行。\n\n在项目会话中输入 `/top`，选中 `/topology` 后发送，请勿附带文件。没有任务时也能打开面板。若未出现命令候选，请在该主机的插件详情中检查「在此设备上允许」。手机 1.6.3 可直接在面板填写模型或配置名，聊天框的 @ 目标补全需要新版客户端。\n\n## 派发与审查\n\n点击「＋ 并行任务」，输入主机已配置的模型或配置名，用逗号分隔。填写任务后点击「派发任务」。每个目标使用独立的 Git 工作树。合并前请分别审查改动。暂停派发时，已启动的任务会继续执行。\n\n主机本地保存任务、审批和消息。任务会使用主机配置的模型，可能产生费用。请仅批准你信任的操作。"
+  }
+}

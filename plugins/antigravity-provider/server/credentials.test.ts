@@ -113,6 +113,68 @@ it.runIf(process.platform === "linux")(
   },
 );
 
+it("reads unified session token files and keyring accounts for agy 1.6+", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "agy-unified-"));
+  dirs.push(root);
+  const geminiDir = path.join(root, ".gemini");
+  const dataDir = path.join(geminiDir, "antigravity-cli");
+  await mkdir(path.join(dataDir, "cache"), { recursive: true });
+
+  const localEnv = { HOME: root, USERPROFILE: root };
+  await writeFile(path.join(geminiDir, "antigravity-unified-session"), "");
+  expect(await readCredentialFile(localEnv)).toEqual({ status: "signed-out" });
+
+  // Legacy file alone does not satisfy a unified session.
+  await writeFile(path.join(dataDir, "antigravity-oauth-token"), fixture("legacy@example.com"));
+  expect(await readCredentialFile(localEnv)).toEqual({ status: "signed-out" });
+
+  // Unified token file satisfies non-SSH file fallback (e.g. headless Linux without Secret Service).
+  await writeFile(
+    path.join(dataDir, "antigravity-oauth-token-unified"),
+    fixture("unified@example.com"),
+  );
+  await writeFile(path.join(dataDir, "cache", "antigravity-keyring-unavailable"), "");
+  expect(await readCredentialState(localEnv)).toEqual(
+    credentialIdentity(fixture("unified@example.com")),
+  );
+
+  // SSH sessions use the per-data-dir unified marker, not ~/.gemini/antigravity-unified-session.
+  const sshEnv = { ...localEnv, SSH_CONNECTION: "fixture" };
+  expect(await readCredentialState(sshEnv)).toEqual(
+    credentialIdentity(fixture("legacy@example.com")),
+  );
+  await writeFile(path.join(dataDir, "antigravity-oauth-token-unified-session"), "");
+  expect(await readCredentialState(sshEnv)).toEqual(
+    credentialIdentity(fixture("unified@example.com")),
+  );
+});
+
+it("queries the unified keyring account when a unified session marker exists", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "agy-unified-keyring-"));
+  dirs.push(root);
+  const geminiDir = path.join(root, ".gemini");
+  const dataDir = path.join(geminiDir, "antigravity-cli");
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(path.join(geminiDir, "antigravity-unified-session"), "");
+
+  const expected = credentialIdentity(fixture("keyring@example.com"));
+  const nativeReader = vi.spyOn(pluginServer, "execCommand").mockResolvedValue({
+    stdout:
+      process.platform === "linux" ? JSON.stringify(expected) : fixture("keyring@example.com"),
+    stderr: "",
+  });
+
+  const env = {
+    HOME: root,
+    USERPROFILE: root,
+    ...(process.platform === "linux" ? { DBUS_SESSION_BUS_ADDRESS: "fixture-bus" } : {}),
+  };
+  expect(await readCredentialState(env)).toEqual(expected);
+  expect(nativeReader).toHaveBeenCalledOnce();
+  const [, args] = nativeReader.mock.calls[0]!;
+  expect(args.join(" ")).toContain("antigravity-unified");
+});
+
 it("shares polls and keeps the last known identity through read errors, and disposes the final subscription", async () => {
   vi.useFakeTimers();
   let state = credentialIdentity(fixture());

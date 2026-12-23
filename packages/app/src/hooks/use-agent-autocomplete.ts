@@ -582,7 +582,9 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
   const mode = resolveAutocompleteMode({ showFileAutocomplete, showCommandAutocomplete });
   const targetMentionBuild = useTargetMentions({
     orchestrationEnabled: pluginClientSlashCommands.some(
-      (command) => command.pluginId === "multi-agent-orchestration",
+      (command) =>
+        command.pluginId === "multi-agent-orchestration" ||
+        command.pluginId === "clawmuse-multi-agent-orchestration",
     ),
     serverId,
     agentId,

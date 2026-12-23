@@ -1,1 +1,1 @@
-CLAUDE.md
+C:/Users/Administrator/AppData/Local/Temp/2/clawmuse-website-deploy-MEYto3/export/packages/server/CLAUDE.md

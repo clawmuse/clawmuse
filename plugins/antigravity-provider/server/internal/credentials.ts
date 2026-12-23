@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { execCommand } from "@getpaseo/plugin/server";
 import { resolveAntigravityDataDir, unrefTimer } from "./data-dir.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
+type KeyringAccount = "antigravity" | "antigravity-unified";
 export type CredentialState =
   | { status: "available"; identity: string }
   | { status: "signed-out" }
@@ -13,6 +15,10 @@ export type CredentialState =
 const unavailable: CredentialState = { status: "unavailable" };
 const signedOut: CredentialState = { status: "signed-out" };
 const READ_TIMEOUT_MS = 3_000;
+const LEGACY_TOKEN_FILE = "antigravity-oauth-token";
+const UNIFIED_TOKEN_FILE = "antigravity-oauth-token-unified";
+const DIRECT_FILE_UNIFIED_MARKER = "antigravity-oauth-token-unified-session";
+const COMPOSITE_UNIFIED_MARKER = "antigravity-unified-session";
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -56,10 +62,53 @@ export function credentialIdentity(raw: string): CredentialState {
   }
 }
 
-export async function readCredentialFile(env: Environment): Promise<CredentialState> {
+async function hasFile(filePath: string): Promise<boolean> {
+  try {
+    return (await stat(filePath)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function isContainerWithoutDbus(env: Environment): Promise<boolean> {
+  if (process.platform !== "linux" || env.DBUS_SESSION_BUS_ADDRESS?.trim()) return false;
+  for (const file of ["/.dockerenv", "/run/.containerenv"]) {
+    if (await hasFile(file)) return true;
+  }
+  return false;
+}
+
+function isSshOrWsl(env: Environment): boolean {
+  return Boolean(
+    env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY || env.WSL_DISTRO_NAME || env.WSL_INTEROP,
+  );
+}
+
+function resolveCompositeUnifiedMarkerPath(env: Environment): string {
+  if (env.ANTIGRAVITY_EXECUTABLE_DATA_DIR?.trim()) {
+    return path.join(path.dirname(resolveAntigravityDataDir(env)), COMPOSITE_UNIFIED_MARKER);
+  }
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir();
+  return path.resolve(home, ".gemini", COMPOSITE_UNIFIED_MARKER);
+}
+
+async function isUnifiedSession(env: Environment): Promise<boolean> {
+  const markerPath =
+    isSshOrWsl(env) || (await isContainerWithoutDbus(env))
+      ? path.join(resolveAntigravityDataDir(env), DIRECT_FILE_UNIFIED_MARKER)
+      : resolveCompositeUnifiedMarkerPath(env);
+  return hasFile(markerPath);
+}
+
+export async function readCredentialFile(
+  env: Environment,
+  unified?: boolean,
+): Promise<CredentialState> {
+  const tokenFile =
+    (unified ?? (await isUnifiedSession(env))) ? UNIFIED_TOKEN_FILE : LEGACY_TOKEN_FILE;
   try {
     return credentialIdentity(
-      await readFile(path.join(resolveAntigravityDataDir(env), "antigravity-oauth-token"), "utf8"),
+      await readFile(path.join(resolveAntigravityDataDir(env), tokenFile), "utf8"),
     );
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "ENOENT"
@@ -71,16 +120,17 @@ export async function readCredentialFile(env: Environment): Promise<CredentialSt
 // A Secret Service session belongs to its D-Bus connection. Keep lookup/read/close in one process.
 // Never send a token to stdout, a log, an exception, or a command-line argument.
 const LINUX_KEYRING_READER = String.raw`
-import hashlib, json
+import hashlib, json, sys
 try:
     import dbus
+    account = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else 'antigravity'
     bus = dbus.SessionBus()
     service = dbus.Interface(bus.get_object('org.freedesktop.secrets', '/org/freedesktop/secrets'), 'org.freedesktop.Secret.Service')
     collection_path = service.ReadAlias('login')
     if str(collection_path) == '/':
         raise RuntimeError('login collection unavailable')
     collection = dbus.Interface(bus.get_object('org.freedesktop.secrets', collection_path), 'org.freedesktop.Secret.Collection')
-    items = collection.SearchItems({'service': 'gemini', 'username': 'antigravity'})
+    items = collection.SearchItems({'service': 'gemini', 'username': account})
     unlocked, locked = [], []
     for item_path in items:
         properties = dbus.Interface(bus.get_object('org.freedesktop.secrets', item_path), 'org.freedesktop.DBus.Properties')
@@ -111,7 +161,8 @@ except Exception as error:
     print(json.dumps({'status': 'file-fallback' if missing_service else 'unavailable'}))
 `;
 
-const WINDOWS_KEYRING_READER = String.raw`
+function windowsKeyringReader(account: KeyringAccount): string {
+  return String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -131,7 +182,7 @@ public class PaseoAntigravityCredential {
 }
 '@
 $ptr = [IntPtr]::Zero
-if (![PaseoAntigravityCredential]::CredReadW('gemini:antigravity', 1, 0, [ref]$ptr)) {
+if (![PaseoAntigravityCredential]::CredReadW('gemini:${account}', 1, 0, [ref]$ptr)) {
   if ([Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 1168) { exit 44 }
   exit 1
 }
@@ -143,6 +194,7 @@ try {
   [Console]::Write([Text.Encoding]::UTF8.GetString($bytes))
 } finally { [PaseoAntigravityCredential]::CredFree($ptr) }
 `;
+}
 
 async function externalCredentials(env: Environment): Promise<CredentialState | null> {
   if (env.AGY_ADC_AUTH?.trim()) {
@@ -175,23 +227,11 @@ async function linuxBusAddress(env: Environment): Promise<string | null> {
 
 async function keyringBypassed(env: Environment): Promise<boolean> {
   if (
-    env.SSH_CONNECTION ||
-    env.SSH_CLIENT ||
-    env.SSH_TTY ||
-    env.WSL_DISTRO_NAME ||
-    env.WSL_INTEROP ||
-    (process.platform === "linux" && !(await linuxBusAddress(env)))
+    isSshOrWsl(env) ||
+    (process.platform === "linux" && !(await linuxBusAddress(env))) ||
+    (await isContainerWithoutDbus(env))
   )
     return true;
-  if (process.platform === "linux" && !env.DBUS_SESSION_BUS_ADDRESS?.trim()) {
-    for (const file of ["/.dockerenv", "/run/.containerenv"]) {
-      try {
-        if ((await stat(file)).isFile()) return true;
-      } catch {
-        /* Not a container. */
-      }
-    }
-  }
   try {
     const marker = await stat(
       path.join(resolveAntigravityDataDir(env), "cache", "antigravity-keyring-unavailable"),
@@ -205,11 +245,13 @@ async function keyringBypassed(env: Environment): Promise<boolean> {
 export async function readCredentialState(env: Environment): Promise<CredentialState> {
   const external = await externalCredentials(env);
   if (external) return external;
-  if (await keyringBypassed(env)) return readCredentialFile(env);
+  const unified = await isUnifiedSession(env);
+  if (await keyringBypassed(env)) return readCredentialFile(env, unified);
 
+  const account: KeyringAccount = unified ? "antigravity-unified" : "antigravity";
   try {
     if (process.platform === "linux") {
-      const { stdout } = await execCommand("python3", ["-c", LINUX_KEYRING_READER], {
+      const { stdout } = await execCommand("python3", ["-c", LINUX_KEYRING_READER, account], {
         env: { ...env, DBUS_SESSION_BUS_ADDRESS: (await linuxBusAddress(env)) ?? undefined },
         shell: false,
         timeout: READ_TIMEOUT_MS,
@@ -217,26 +259,26 @@ export async function readCredentialState(env: Environment): Promise<CredentialS
       const result = JSON.parse(stdout);
       if (result.status === "available" && /^[a-f0-9]{64}$/.test(result.identity)) return result;
       if (result.status === "signed-out" || result.status === "file-fallback")
-        return readCredentialFile(env);
+        return readCredentialFile(env, unified);
       return unavailable;
     }
     const { stdout } =
       process.platform === "darwin"
         ? await execCommand(
             "/usr/bin/security",
-            ["find-generic-password", "-s", "gemini", "-wa", "antigravity"],
+            ["find-generic-password", "-s", "gemini", "-wa", account],
             { env: { ...env }, shell: false, timeout: READ_TIMEOUT_MS },
           )
         : await execCommand(
             "powershell.exe",
-            ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_KEYRING_READER],
+            ["-NoProfile", "-NonInteractive", "-Command", windowsKeyringReader(account)],
             { env: { ...env }, shell: false, timeout: READ_TIMEOUT_MS },
           );
     return credentialIdentity(stdout);
   } catch (error) {
     // Locked stores and read timeouts are not logout. Never propagate command errors containing secrets.
     return error instanceof Error && "code" in error && error.code === 44
-      ? readCredentialFile(env)
+      ? readCredentialFile(env, unified)
       : unavailable;
   }
 }
@@ -278,6 +320,7 @@ export class CredentialMonitor {
     const key = hash(
       JSON.stringify([
         resolveAntigravityDataDir(env),
+        resolveCompositeUnifiedMarkerPath(env),
         env.DBUS_SESSION_BUS_ADDRESS,
         env.SSH_CONNECTION,
         env.SSH_CLIENT,

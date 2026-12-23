@@ -26,8 +26,12 @@ import {
   loadRegistryPlugin,
 } from "./published";
 import curatedIndex from "../../clawmuse/public/registry/index.json";
+import orchestrationDetail from "../../clawmuse/public/registry/plugins/clawmuse/multi-agent-orchestration.json";
 import brand from "../../../../branding/brand.json";
-import { PluginRegistryIndexSchema } from "@getpaseo/protocol/plugin-registry";
+import {
+  PluginRegistryIndexSchema,
+  PublishedPluginDetailSchema,
+} from "@getpaseo/protocol/plugin-registry";
 const plugin: Plugin = {
   id: "acme/example",
   name: "Example",
@@ -61,6 +65,24 @@ describe("plugin registry", () => {
       );
     }
     expect(index.plugins.map(({ id }) => id)).toEqual(expect.arrayContaining(index.featured));
+  });
+
+  it("publishes the same orchestration revision and command in the directory and detail", () => {
+    const entry = PluginRegistryIndexSchema.parse(curatedIndex).plugins.find(
+      ({ id }) => id === "clawmuse/multi-agent-orchestration",
+    );
+    if (!entry) throw new Error("Missing orchestration listing");
+    const detail = PublishedPluginDetailSchema.parse(orchestrationDetail);
+    expect(detail).toMatchObject(entry);
+    expect(entry.repository.commit).toMatch(/^[a-f0-9]{40}$/);
+    expect(entry.artifact).toMatchObject({
+      kind: "git",
+      remote: "https://github.com/endvin/clawmuse-plugins.git",
+      pluginPath: "multi-agent-orchestration",
+      commit: entry.repository.commit,
+    });
+    expect(entry.translations?.["zh-CN"]?.name).toBe("多智能体编排");
+    expect(detail.overviewTranslations?.["zh-CN"]).toContain("/topology");
   });
 
   it("pins device preview to the public plugin repository with its preview verification status", () => {
