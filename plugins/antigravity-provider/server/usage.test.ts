@@ -2,11 +2,26 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { parseLoginStatusEmail, Usage } from "./usage.js";
+import { parseLoginStatusEmail, readQuotaLimit, Usage } from "./usage.js";
 
 const directories: string[] = [];
 afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
+});
+
+it("scopes timed stops to the model pool and ignores quotes, billing errors and unknown models", () => {
+  const notice = "⚠ Individual quota reached. Resets in 1d4h2m10s.";
+  const now = Date.parse("2026-12-23T03:00:00Z");
+  expect(readQuotaLimit(notice, "claude-opus-5", now)).toMatchObject({
+    windowIds: ["3p-5h", "3p-weekly"],
+    resetsAt: "2026-12-24T07:02:10.000Z",
+  });
+  expect(readQuotaLimit(notice, "orchestrator-carbon", now)?.id).toBe("gemini-limit");
+  expect(readQuotaLimit(notice, "unknown", now)).toBeNull();
+  expect(readQuotaLimit("Example: " + notice, "gemini-4-carbon", now)).toBeNull();
+  expect(
+    readQuotaLimit("HTTP 429: insufficient prepaid balance", "gemini-4-carbon", now),
+  ).toBeNull();
 });
 
 it("discovers the resolved account and maps the CLI's quota buckets", async () => {

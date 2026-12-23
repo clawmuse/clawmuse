@@ -371,6 +371,27 @@ async function harness(env: Record<string, string> = {}) {
   };
 }
 
+it("reports a live quota notice split across ACP chunks even when agy ends normally", async () => {
+  const h = await harness();
+  await h.open();
+  const before = Date.now();
+  await h.completed(await h.prompt("LIVE_QUOTA_NOTICE"));
+  const limits = h.events.flatMap((event) =>
+    event.type === "session.usage" && event.quotaLimit ? [event.quotaLimit] : [],
+  );
+  expect(limits).toEqual([
+    {
+      id: "gemini-limit",
+      label: "Gemini",
+      windowIds: ["gemini-5h", "gemini-weekly"],
+      resetsAt: expect.any(String),
+    },
+  ]);
+  const reportedAt = Date.parse(limits[0]!.resetsAt) - (49 * 60 + 46) * 1000;
+  expect(reportedAt).toBeGreaterThanOrEqual(before);
+  expect(reportedAt).toBeLessThanOrEqual(Date.now());
+});
+
 function isProcessDead(pid: number): boolean {
   try {
     process.kill(pid, 0);

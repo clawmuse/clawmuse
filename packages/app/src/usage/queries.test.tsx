@@ -9,9 +9,13 @@ import {
   formatHistoryModelTokens,
   formatHistoryTokenUnit,
 } from "./history-card";
-import { useAgentUsageStrip, useHostsUsage } from "./queries";
+import { useAgentUsageStrip, useHostsUsage, useReportRefresh } from "./queries";
+import type { UsageReportEntry } from "./types";
 
-const { listUsageReports } = vi.hoisted(() => ({ listUsageReports: vi.fn() }));
+const { listUsageReports, feed } = vi.hoisted(() => ({
+  listUsageReports: vi.fn(),
+  feed: { subscribe: vi.fn(), release: vi.fn(async () => {}) },
+}));
 vi.mock("@react-native-async-storage/async-storage", () => {
   const values = new Map<string, string>();
   return {
@@ -25,12 +29,18 @@ vi.mock("@react-native-async-storage/async-storage", () => {
 // Only host transport/settings are adapters; React and Query cache/observers run unchanged.
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => true,
+  useHostRuntimeClient: () => ({ observeEvents: () => feed }),
   getHostRuntimeStore: () => ({ getClient: () => ({ listUsageReports }) }),
 }));
 vi.mock("@/stores/session-store", () => ({
   useSessionStore: (selector: (state: unknown) => unknown) =>
     selector({
-      sessions: { host: { agents: new Map(), serverInfo: { features: { usageSources: true } } } },
+      sessions: {
+        host: {
+          agents: new Map(),
+          serverInfo: { features: { usageSources: true, usageReportUpdates: true } },
+        },
+      },
     }),
 }));
 vi.mock("./setting", () => ({
@@ -78,6 +88,98 @@ it("bypasses the daemon cache at five-hour reset without looping on a stale resp
     expect(listUsageReports.mock.calls.map(([request]) => request.forceRefresh)).toEqual([false]);
     await advance(1);
     await advance(5_000);
+    expect(listUsageReports.mock.calls.map(([request]) => request.forceRefresh)).toEqual([
+      false,
+      true,
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    queries.clear();
+    vi.useRealTimers();
+  }
+});
+
+it("updates a standalone strip from a quota push and manual refresh without background fetches", async () => {
+  const queries = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  feed.subscribe.mockClear();
+  const history = { days: [] };
+  queries.setQueryData(["usage", "host", "dailyHistory"], history);
+  const entry: UsageReportEntry = {
+    id: "antigravity:default",
+    sourceId: "antigravity",
+    sourceLabel: "Antigravity",
+    account: {},
+    refresh: "manual",
+    fetchedAt: "2026-12-23T01:33:22Z",
+    report: {
+      status: "available",
+      windows: [{ id: "gemini-weekly", label: "Gemini wk", usedPct: 65 }],
+    },
+  };
+  const refreshed = {
+    ...entry,
+    fetchedAt: "2026-12-23T03:39:54Z",
+    report: {
+      status: "available",
+      windows: [{ id: "gemini-weekly", label: "Gemini wk", usedPct: 0 }],
+    },
+  };
+  listUsageReports
+    .mockReset()
+    .mockResolvedValueOnce({ reports: [entry] })
+    .mockResolvedValueOnce({ reports: [refreshed] });
+  function Strip() {
+    const view = useAgentUsageStrip("host", "agent");
+    const { refresh } = useReportRefresh("host", entry, "agent");
+    const report = view.kind === "ready" ? view.reports[0]?.report : null;
+    return (
+      <button type="button" onClick={refresh}>
+        {report?.status === "available" && report.windows[0]?.usedPct}
+      </button>
+    );
+  }
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Strip />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5);
+    });
+    expect(container.textContent).toBe("65");
+    const listener = feed.subscribe.mock.calls.at(-1)?.[0];
+    expect(listener).toBeDefined();
+    await act(async () => {
+      listener.update({
+        type: "status",
+        payload: {
+          status: "usage_report_changed",
+          report: {
+            ...refreshed,
+            fetchedAt: "2026-12-23T02:48:21Z",
+            report: {
+              status: "available",
+              windows: [{ id: "gemini-weekly", label: "Gemini wk", usedPct: 100 }],
+            },
+          },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(5);
+    });
+    expect(container.textContent).toBe("100");
+    expect(queries.getQueryData(["usage", "host", "dailyHistory"])).toBe(history);
+    expect(listUsageReports).toHaveBeenCalledTimes(1);
+    await act(async () => container.querySelector("button")!.click());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5);
+    });
+    expect(container.textContent).toBe("0");
     expect(listUsageReports.mock.calls.map(([request]) => request.forceRefresh)).toEqual([
       false,
       true,

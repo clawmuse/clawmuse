@@ -191,7 +191,11 @@ test.describe("Usage item", () => {
 
     await test.step("the icon opens a sheet without leaving the current screen", async () => {
       await openUsageFromIcon(page);
-      await expect(usageModal(page).getByText("Claude", { exact: true })).toBeVisible();
+      await expect(
+        usageModal(page)
+          .getByTestId("usage-report-claude:default")
+          .getByText("Claude", { exact: true }),
+      ).toBeVisible();
       await expect(page).toHaveURL(startingUrl);
       await qaScreenshot(page, "compact-usage-icon-sheet");
       await setSummaryInSidebar(page, true);
@@ -224,7 +228,9 @@ test.describe("Usage item", () => {
       await test.step("the summary opens a dialog over the workspace", async () => {
         await openUsageFromItem(page);
         const dialog = page.getByRole("dialog");
-        await expect(dialog.getByText("Claude", { exact: true })).toBeVisible();
+        await expect(
+          dialog.getByTestId("usage-report-claude:default").getByText("Claude", { exact: true }),
+        ).toBeVisible();
         await expect(
           dialog.getByRole("button", { name: "Refresh all", exact: true }),
         ).toBeVisible();

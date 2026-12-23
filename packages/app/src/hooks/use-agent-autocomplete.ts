@@ -32,6 +32,11 @@ import {
   findActiveFileMention,
   type FileMentionRange,
 } from "@/utils/file-mention-autocomplete";
+import { useTargetMentions } from "@/clawmuse/use-target-mentions";
+import {
+  applyTargetMentionReplacement,
+  type ComposerTargetMentionOption,
+} from "@/clawmuse/composer-target-mentions";
 
 interface UseAgentAutocompleteInput {
   userInput: string;
@@ -68,7 +73,8 @@ type AgentAutocompleteOption =
       type: "workspace_entry";
       entryPath: string;
       mention: FileMentionRange;
-    });
+    })
+  | ComposerTargetMentionOption;
 
 interface AgentAutocompleteResult {
   isVisible: boolean;
@@ -236,6 +242,8 @@ interface BuildAutocompleteOptionsInput {
   activeSlashCommand: SlashCommandRange | null;
   activeFileMention: FileMentionRange | null;
   fileSuggestions: DirectorySuggestionEntry[];
+  targetMentionOptions: readonly ComposerTargetMentionOption[];
+  suppressFiles: boolean;
   t: TFunction;
 }
 
@@ -278,8 +286,11 @@ function buildAutocompleteOptions(input: BuildAutocompleteOptionsInput): AgentAu
 
   const activeFileMention = input.activeFileMention;
   if (input.mode === "file" && activeFileMention) {
+    if (input.suppressFiles) {
+      return [...input.targetMentionOptions];
+    }
     const orderedEntries = orderAutocompleteOptions(input.fileSuggestions);
-    return orderedEntries.map((entry) => ({
+    const fileOptions: AgentAutocompleteOption[] = orderedEntries.map((entry) => ({
       type: "workspace_entry" as const,
       id: `${entry.kind}:${entry.path}`,
       label: entry.path,
@@ -287,6 +298,7 @@ function buildAutocompleteOptions(input: BuildAutocompleteOptionsInput): AgentAu
       entryPath: entry.path,
       mention: activeFileMention,
     }));
+    return [...input.targetMentionOptions, ...fileOptions];
   }
 
   return [];
@@ -310,12 +322,15 @@ function resolveAutocompleteIsVisible(args: {
   canLoadCommands: boolean;
   serverId: string;
   autocompleteCwd: string;
+  hasTargetMentionNamespace: boolean;
 }): boolean {
   if (args.mode === "command") {
     return args.canLoadCommands;
   }
   if (args.mode === "file") {
-    return Boolean(args.serverId) && args.autocompleteCwd.length > 0;
+    return (
+      Boolean(args.serverId) && (args.autocompleteCwd.length > 0 || args.hasTargetMentionNamespace)
+    );
   }
   return false;
 }
@@ -389,13 +404,13 @@ function resolveFileMenu(input: {
   t: TFunction;
 }): AutocompleteMenu {
   const options = input.options();
-  if (input.isPending || (input.isLoading && options.length === 0)) {
+  if ((input.isPending || input.isLoading) && options.length === 0) {
     return {
       options: [],
       status: { kind: "loading", message: input.t("agentAutocomplete.searchingWorkspace") },
     };
   }
-  if (input.error instanceof Error) {
+  if (input.error instanceof Error && options.length === 0) {
     return {
       options: [],
       status: {
@@ -492,6 +507,16 @@ function resolveCommandsEmptyText(args: {
   return args.t("agentAutocomplete.noCommands");
 }
 
+function canQueryWorkspaceFiles(
+  mode: string | null,
+  suppressFiles: boolean,
+  serverId: string,
+  cwd: string,
+  connected: boolean,
+) {
+  return mode === "file" && !suppressFiles && Boolean(serverId) && cwd.length > 0 && connected;
+}
+
 export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAutocompleteResult {
   const { t } = useTranslation();
   const {
@@ -555,11 +580,23 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const mode = resolveAutocompleteMode({ showFileAutocomplete, showCommandAutocomplete });
+  const targetMentionBuild = useTargetMentions({
+    orchestrationEnabled: pluginClientSlashCommands.some(
+      (command) => command.pluginId === "multi-agent-orchestration",
+    ),
+    serverId,
+    agentId,
+    autocompleteCwd,
+    activeFileMention: mode === "file" ? activeFileMention : null,
+    debouncedFileFilterQuery,
+  });
+  const { effectiveFileDirectoryQuery } = targetMentionBuild;
   const canShowAutocomplete = resolveAutocompleteIsVisible({
     mode,
     canLoadCommands,
     serverId,
     autocompleteCwd,
+    hasTargetMentionNamespace: targetMentionBuild.suppressFiles,
   });
 
   const commandsQuery = useAutocompleteCommands({
@@ -593,7 +630,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       "directorySuggestions",
       serverId,
       autocompleteCwd,
-      debouncedFileFilterQuery,
+      effectiveFileDirectoryQuery,
       true,
       true,
     ],
@@ -603,7 +640,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       }
       const response = await client.getDirectorySuggestions({
         cwd: autocompleteCwd,
-        query: debouncedFileFilterQuery,
+        query: effectiveFileDirectoryQuery,
         limit: 50,
         includeFiles: true,
         includeDirectories: true,
@@ -613,12 +650,13 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       }
       return mapDirectorySuggestionsToEntries(response);
     },
-    enabled:
-      mode === "file" &&
-      Boolean(serverId) &&
-      autocompleteCwd.length > 0 &&
-      Boolean(client) &&
-      isConnected,
+    enabled: canQueryWorkspaceFiles(
+      mode,
+      targetMentionBuild.suppressFiles,
+      serverId,
+      autocompleteCwd,
+      Boolean(client) && isConnected,
+    ),
     retry: false,
     staleTime: 15_000,
     placeholderData: keepPreviousData,
@@ -642,6 +680,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
         pluginNames,
         activeSlashCommand,
         fileSuggestions: fileSuggestionsQuery.data ?? [],
+        targetMentionOptions: targetMentionBuild.options,
+        suppressFiles: targetMentionBuild.suppressFiles,
         isDraftContext,
         mode,
         t,
@@ -649,9 +689,9 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     if (mode === "file") {
       return resolveFileMenu({
         options: buildOptions,
-        isPending: fileSuggestionsQuery.isPending,
-        isLoading: fileSuggestionsQuery.isLoading,
-        error: fileSuggestionsQuery.error,
+        isPending: !targetMentionBuild.suppressFiles && fileSuggestionsQuery.isPending,
+        isLoading: !targetMentionBuild.suppressFiles && fileSuggestionsQuery.isLoading,
+        error: targetMentionBuild.suppressFiles ? null : fileSuggestionsQuery.error,
         t,
       });
     }
@@ -684,6 +724,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     providerLabel,
     retryCommands,
     t,
+    targetMentionBuild.options,
+    targetMentionBuild.suppressFiles,
   ]);
 
   const onSelectOption = useCallback(
@@ -729,6 +771,16 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       }
 
       if (!current.fileMention) return;
+      if (selected.type === "target_mention") {
+        const nextInput = applyTargetMentionReplacement({
+          text: current.text,
+          mention: current.fileMention,
+          token: selected.token,
+        });
+        setUserInput(nextInput);
+        onAutocompleteApplied?.();
+        return;
+      }
       const nextInput = applyFileMentionReplacement({
         text: current.text,
         mention: current.fileMention,

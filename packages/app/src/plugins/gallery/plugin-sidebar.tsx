@@ -16,9 +16,9 @@ import { ExternalLink } from "@/components/ui/external-link";
 import { FundingButton } from "./funding-button";
 import {
   formatPluginDate,
+  installedListingId,
   listingAuthor,
   listingAuthorAvatar,
-  listingSource,
   listingVersion,
 } from "./listing";
 import { AuthorAvatar } from "./plugin-row";
@@ -31,11 +31,18 @@ function DetailValue({ children, mono = false }: { children: ReactNode; mono?: b
   );
 }
 
-function detailSource(plugin: PluginListItem | undefined, listing: PluginListing | undefined) {
-  if (plugin?.installation) return formatPluginInstallation(plugin.installation);
-  if (plugin) return plugin.path;
-  if (!listing) return undefined;
-  return listingSource(listing);
+function detailInstallation(
+  plugin: PluginListItem | undefined,
+  listing: PluginListing | undefined,
+) {
+  const revision = plugin?.installation?.currentRevision;
+  if (listing && (!plugin || installedListingId(plugin) === listing.id)) {
+    return { version: revision ?? listingVersion(listing) };
+  }
+  const source = plugin?.installation
+    ? formatPluginInstallation(plugin.installation)
+    : plugin?.path;
+  return { version: revision, source };
 }
 
 function formatPlatforms(
@@ -81,8 +88,7 @@ export function DetailsCard({
   categories?: readonly string[];
 }) {
   const { t } = useTranslation();
-  const version = plugin?.installation?.currentRevision ?? (listing && listingVersion(listing));
-  const source = listing ? undefined : detailSource(plugin, listing);
+  const { version, source } = detailInstallation(plugin, listing);
   const compatibility = listing?.requirements?.paseo;
   const platforms = formatPlatforms(detail?.review?.platforms, t);
   const rows: Array<{ key: string; label: string; value: string; mono?: boolean }> = [];

@@ -85,12 +85,21 @@ export function installedListingId(plugin: PluginListItem): string | undefined {
   return identity.registry?.id;
 }
 
-/** Installed plugins by the listing they came from. */
+/** Installed plugins that have a matching directory listing. */
 export function installedByListing(plugins: readonly PluginListItem[]) {
   const byListing = new Map<string, PluginListItem>();
   for (const plugin of plugins) {
     const listingId = installedListingId(plugin);
     if (listingId) byListing.set(listingId, plugin);
+  }
+  // ClawMuse shipped a directory fork under the same runtime ID before it listed Auto Resume.
+  const autoResumeListing = "clawmuse/usage-auto-resume";
+  if (!byListing.has(autoResumeListing)) {
+    const localAutoResume = plugins.find(
+      (plugin) =>
+        plugin.id === "usage-auto-resume" && plugin.installation?.identity.kind === "directory",
+    );
+    if (localAutoResume) byListing.set(autoResumeListing, localAutoResume);
   }
   return byListing;
 }

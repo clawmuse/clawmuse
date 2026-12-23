@@ -213,7 +213,7 @@ async function getReport(
 }
 
 /**
- * Applies the reports a host updates on its own (from live Claude or Codex rate-limit telemetry)
+ * Applies the reports a host updates on its own from live provider quota events
  * to every usage list of that host showing the account, so they move without a poll.
  */
 function useLiveUsageReports(serverId: string | null, enabled: boolean): void {
@@ -235,7 +235,8 @@ function useLiveUsageReports(serverId: string | null, enabled: boolean): void {
         for (const query of queryClient
           .getQueryCache()
           .findAll({ queryKey: hostUsageQueryKey(serverId) })) {
-          const current = query.state.data as UsageReportEntry[] | undefined;
+          if (!Array.isArray(query.state.data)) continue;
+          const current = query.state.data as UsageReportEntry[];
           const next = applyPushedReport(current, parsed.data.report);
           if (!next || next === current) continue;
           // Preserve `dataUpdatedAt` so pushing one source never postpones the poll schedule
@@ -463,6 +464,7 @@ const AGENT_USAGE_STRIP_REFETCH_MS = 60_000;
 export function useAgentUsageStrip(serverId: string, agentId: string): AgentUsageView {
   const queryClient = useQueryClient();
   const canReport = useHostReportsUsage(serverId);
+  useLiveUsageReports(serverId, canReport);
   const usageScopeKey = useAgentUsageScopeKey(serverId, agentId);
   const queryKey = agentUsageStripQueryKey(serverId, agentId, usageScopeKey);
   const query = useFetchQuery({
@@ -549,11 +551,16 @@ export function useReportRefresh(
     mutationKey: [...queryKey, "refresh", entry.id],
     mutationFn: (attempted: UsageReportEntry) => getReport(serverId, attempted.id, true, agentId),
     onSuccess: (report, attempted) => {
-      queryClient.setQueryData<UsageReportEntry[]>(queryKey, (reports) =>
+      // The strip shares the agent's query prefix, including its login scope.
+      queryClient.setQueriesData<UsageReportEntry[]>({ queryKey }, (reports) =>
         reports ? replaceReport(reports, attempted.id, report) : reports,
       );
     },
-    onError: (_error, attempted) => recordUsageRefreshFailure(queryClient, queryKey, [attempted]),
+    onError: (_error, attempted) => {
+      for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+        recordUsageRefreshFailure(queryClient, query.queryKey, [attempted]);
+      }
+    },
   });
   const { mutate } = mutation;
   const refresh = useCallback(() => mutate(entry), [mutate, entry]);

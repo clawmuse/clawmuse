@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import type { PluginListItem } from "@getpaseo/protocol/messages";
 import type { PluginListing } from "@getpaseo/protocol/plugin-registry";
 import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { installedListingId } from "./listing";
 import type { PluginOperation } from "./operations";
 
 function useInstallLabel(operation: PluginOperation | undefined): string {
@@ -14,8 +16,7 @@ function useInstallLabel(operation: PluginOperation | undefined): string {
 
 /**
  * A listing's install state where the user is looking: Install, Installing… while it runs, Retry
- * after a failure (the row or page shows why), and Uninstall once it is on the host. Both ask
- * before they act.
+ * after a failure, Uninstall for registry installations, and Installed for the local copy.
  */
 export function ListingInstallControl({
   listing,
@@ -27,7 +28,6 @@ export function ListingInstallControl({
   primary = false,
 }: {
   listing: PluginListing;
-  /** The plugin this listing installed on the host, when it is installed. */
   installedPlugin?: PluginListItem;
   operation: PluginOperation | undefined;
   uninstalling?: boolean;
@@ -43,6 +43,9 @@ export function ListingInstallControl({
     if (installedPlugin) onUninstall?.(installedPlugin);
   }, [installedPlugin, onUninstall]);
   if (installedPlugin) {
+    if (installedListingId(installedPlugin) !== listing.id) {
+      return <StatusBadge label={t("settings.plugins.gallery.actions.installed")} />;
+    }
     const label = uninstalling
       ? t("settings.plugins.actions.removing")
       : t("settings.plugins.actions.remove");

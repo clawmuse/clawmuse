@@ -551,6 +551,7 @@ export type AgentStreamEvent =
        */
       type: "usage_observed";
       provider: AgentProvider;
+      quotaLimit?: import("@getpaseo/plugin/server/provider").ProviderQuotaLimit;
       /** The usage source whose report the windows belong to. */
       sourceId: string;
       windows: import("@getpaseo/plugin/server/usage").UsageWindow[];

@@ -2,11 +2,16 @@ import { Fragment, memo } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { PressHighlight } from "@/components/ui/press-highlight";
 import { useAppSettings } from "@/hooks/use-settings";
 import { formatSessionCost } from "./format";
 import { UsageFooter } from "./footer";
-import { useAgentUsageStrip } from "./queries";
-import { resolveAgentUsageStrip, type AgentUsageStripWindow } from "./strip";
+import { useAgentUsageStrip, useReportRefresh } from "./queries";
+import {
+  resolveAgentUsageStrip,
+  type AgentUsageStripAccount,
+  type AgentUsageStripWindow,
+} from "./strip";
 import type { UsageTone } from "./types";
 import { useRelativeTimeTick } from "./use-relative-time-tick";
 import { useConversationPluginActive } from "@/plugins/conversation-features";
@@ -75,6 +80,9 @@ function ActiveAgentUsageStrip({
                   {account.sourceLabel}
                 </Text>
               ) : null}
+              {account.manual ? (
+                <ManualRefresh serverId={serverId} agentId={agentId} manual={account.manual} />
+              ) : null}
               {account.windows.map((window) => (
                 <StripWindow key={window.key} window={window} />
               ))}
@@ -90,6 +98,39 @@ function ActiveAgentUsageStrip({
     </View>
   );
   return inline ? content : <UsageFooter>{content}</UsageFooter>;
+}
+
+function ManualRefresh({
+  serverId,
+  agentId,
+  manual: { entry, updatedText },
+}: {
+  serverId: string;
+  agentId: string;
+  manual: NonNullable<AgentUsageStripAccount["manual"]>;
+}) {
+  const { t } = useTranslation();
+  const { refresh, refreshState } = useReportRefresh(serverId, entry, agentId);
+  const pending = refreshState === "pending";
+  const failed = refreshState === "failed" || entry.report.status === "error";
+  return (
+    <PressHighlight
+      accessibilityRole="button"
+      accessibilityLabel={`${t("providerUsage.refresh")} ${entry.sourceLabel}`}
+      highlightStyle={styles.refreshPressed}
+      disabled={pending}
+      onPress={refresh}
+      testID="agent-usage-strip-refresh"
+    >
+      <Text numberOfLines={1} style={styles.muted}>
+        <Text style={styles.refresh}>
+          {t(pending ? "providerUsage.refreshing" : "providerUsage.refresh")}
+        </Text>
+        {failed && !pending ? ` · ${t("providerUsage.refreshFailed")}` : null}
+        {updatedText ? ` · ${updatedText}` : null}
+      </Text>
+    </PressHighlight>
+  );
 }
 
 function StripWindow({ window }: { window: AgentUsageStripWindow }) {
@@ -135,6 +176,8 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: Math.round(theme.fontSize.sm * 0.875),
     lineHeight: Math.round(theme.fontSize.sm * 0.875 * 1.4),
   },
+  refresh: { textDecorationLine: "underline" },
+  refreshPressed: { backgroundColor: theme.colors.surface2 },
   percent: { color: theme.colors.foreground },
   percentWarning: { color: theme.colors.statusWarning },
   percentDanger: { color: theme.colors.statusDanger },

@@ -1201,6 +1201,41 @@ function expectNestedChildren(events: AgentStreamEvent[]) {
 }
 
 describe("PluginAgentClientRegistry", () => {
+  test("forwards live account limits without replacing token usage or replaying them", async () => {
+    const harness = createProviderHarness();
+    const registry = new PluginAgentClientRegistry(createTestLogger());
+    registry.replace([harness.registration]);
+    const client = registry.clients()[harness.registration.id]!;
+    const session = await client.createSession({ provider: client.provider, cwd: "/tmp" });
+    const opened = harness.inputs.find((input) => input.type === "session.open");
+    if (opened?.type !== "session.open") throw new Error("missing session open");
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const quotaLimit = {
+      id: "pool",
+      label: "Pool",
+      windowIds: ["weekly"],
+      resetsAt: "2026-12-23T03:38:07Z",
+    };
+    try {
+      harness.emit({ type: "session.usage", sessionId: opened.sessionId, usage: {}, quotaLimit });
+      expect(events).toEqual([
+        {
+          type: "usage_observed",
+          provider: client.provider,
+          sourceId: client.provider,
+          windows: [],
+          quotaLimit,
+        },
+      ]);
+      for await (const event of session.streamHistory())
+        expect(event.type).not.toBe("usage_observed");
+    } finally {
+      await session.close();
+      await registry.shutdown();
+    }
+  });
+
   test("history keeps the tool's first position when completion follows later text", async () => {
     const harness = createProviderHarness();
     const registry = new PluginAgentClientRegistry(createTestLogger());

@@ -42,13 +42,16 @@ test("Check usage applies to the host and Turn on restores cards", async ({
     await expect(page.getByRole("button", { name: "Turn on", exact: true })).toBeVisible();
     expect(usage.listRequests()).toHaveLength(before);
     await page.getByRole("button", { name: "Turn on", exact: true }).click();
-    await expect(page.getByText("Claude", { exact: true })).toBeVisible();
+    const claude = page
+      .getByTestId("usage-report-claude:default")
+      .getByText("Claude", { exact: true });
+    await expect(claude).toBeVisible();
     expect((await e2eWorkerClient.getDaemonConfig()).config.usage).toEqual({ enabled: true });
     // A separate client changes the policy, as another device would.
     await e2eWorkerClient.patchDaemonConfig({ usage: { enabled: false } });
     await expect(page.getByRole("button", { name: "Turn on", exact: true })).toBeVisible();
     await e2eWorkerClient.patchDaemonConfig({ usage: { enabled: true } });
-    await expect(page.getByText("Claude", { exact: true })).toBeVisible();
+    await expect(claude).toBeVisible();
   } finally {
     await e2eWorkerClient.patchDaemonConfig({ usage: previous });
   }
@@ -63,7 +66,9 @@ test("older hosts keep usage without a Check usage switch", async ({ page }) => 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await gotoAppShell(page);
   await openUsageFromIcon(page);
-  await expect(page.getByText("Claude", { exact: true })).toBeVisible();
+  await expect(
+    page.getByTestId("usage-report-claude:default").getByText("Claude", { exact: true }),
+  ).toBeVisible();
   await openUsageOptions(page);
   await expect(page.getByRole("switch", { name: "Check usage", exact: true })).toHaveCount(0);
 });

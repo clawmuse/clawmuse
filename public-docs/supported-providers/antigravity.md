@@ -41,9 +41,11 @@ Personal Google sign-in (`oauth-personal`) uses the quota of your Antigravity pl
 
 ## Usage
 
-Paseo shows the quota of your Antigravity plan in **Usage**. To read it, Paseo runs `agy -p "/usage" --output-format json`. This command starts no model turn and uses no model quota, but each run refreshes your quota on Google's backend.
+Paseo shows the quota of your Antigravity plan in **Usage**. To read it, Paseo runs `agy usage --json`. This command starts no model turn and uses no model quota, but each run refreshes your quota on Google's backend.
 
-Paseo runs the command only when you select **Refresh** on the Antigravity card or **Refresh all**. It never runs the command when the daemon starts, when you open Usage, or on a schedule. Until your first refresh after the daemon starts, the card says that usage is not checked yet. After a refresh, the card keeps the result until you refresh again.
+Select **Refresh** beside the composer or on the Antigravity card, or select **Refresh all** in Usage. Paseo runs the quota command only on request. Percentages expire after five minutes. A confirmed limit stays visible until its scheduled reset.
+
+When a live session reports that it reached a limit, Paseo updates the account immediately. The notice gives a reset time but can omit the period. If the reset matches exactly one known window for that model group, Paseo marks that window exhausted. Otherwise it shows the exhausted group without guessing whether the limit is weekly or five-hour.
 
 API-key authentication has no subscription quota, so with an API key the Antigravity card shows a message instead of quota.
 

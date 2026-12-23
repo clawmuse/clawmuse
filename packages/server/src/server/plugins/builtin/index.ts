@@ -32,6 +32,7 @@ export const optionalBundledPlugins = [
   "conversation-translation",
   "capacity-retry",
   "device-preview",
+  "multi-agent-orchestration",
   "product-evolution",
 ] as const;
 

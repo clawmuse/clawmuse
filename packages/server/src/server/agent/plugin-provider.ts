@@ -1845,6 +1845,17 @@ class PluginAgentSession implements AgentSession {
   }
 
   private accept(event: ProviderEvent, live: boolean): void {
+    if (event.type === "session.usage" && event.quotaLimit) {
+      if (live)
+        this.emit({
+          type: "usage_observed",
+          provider: this.provider,
+          sourceId: this.provider,
+          windows: [],
+          quotaLimit: event.quotaLimit,
+        });
+      if (Object.keys(event.usage).length === 0) return;
+    }
     const translated = this.translate(event);
     for (const next of translated) {
       this.history.push(next);

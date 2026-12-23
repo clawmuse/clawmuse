@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ProviderQuotaLimit } from "@getpaseo/plugin/server/provider";
 import type { AgentUsageSession, ProviderUsageEnvironment } from "../../agent/agent-sdk-types.js";
 import {
   toneFromUsedPct,
@@ -84,6 +85,7 @@ interface MergeReportsOptions {
 export interface UsageObservation {
   sourceId: string;
   windows: UsageWindow[];
+  quotaLimit?: ProviderQuotaLimit;
   balances?: UsageBalance[];
   planLabel?: string;
 }
@@ -103,8 +105,7 @@ export interface ListUsageReportsOptions {
  * Groups discovered logins by account and caches their usage for five minutes (failures for
  * less, or until the `retryAt` the source gave). Usage an agent observes while working is merged
  * into the cached report of its account and announced to subscribers; it never fetches. A manual
- * source is fetched only by `forceRefresh`, and its result answers every other request until the
- * next one.
+ * source is fetched only by `forceRefresh`. Expiry and live limit notices never fetch quota.
  */
 export class UsageSourceRegistry {
   private readonly sources = new Map<string, UsageSource>();
@@ -210,10 +211,25 @@ export class UsageSourceRegistry {
    * announces each one changed. Windows the observation does not name (per-model weekly limits)
    * keep their fetched values, and the cache keeps its fetch time, so the next refresh still
    * fetches them. An observation carries data only: it never fetches, so an agent's work never
-   * spends the vendor's rate limit. With no successful report to merge into, it changes nothing.
-   * With no app listening, only reports a client already listed take the observation.
+   * spends the vendor's rate limit. A timed stop can stand on its own, even before a first check.
    */
   async observeUsage(agentId: string, observation: UsageObservation): Promise<void> {
+    if (observation.quotaLimit) {
+      // A hard stop is useful even before the first manual check. Resolve the current
+      // session login, never the host default or a previous login for the same agent.
+      const reports = await this.discoverAgent(agentId);
+      this.mergeKnown();
+      for (const [id, known] of reports) {
+        if (
+          known.source.id === observation.sourceId &&
+          known.source.refresh === "manual" &&
+          this.sources.get(observation.sourceId) === known.source
+        ) {
+          this.observeQuotaLimit(id, known, observation.quotaLimit);
+        }
+      }
+      return;
+    }
     const reports =
       this.listeners.size > 0
         ? await this.observedReports(agentId)
@@ -225,6 +241,71 @@ export class UsageSourceRegistry {
       )
         this.mergeObservation(id, observation);
     }
+  }
+
+  private observeQuotaLimit(id: string, known: KnownReport, limit: ProviderQuotaLimit): void {
+    const now = this.now();
+    const reset = Date.parse(limit.resetsAt);
+    if (!Number.isFinite(reset) || reset <= now) return;
+    const previous = this.successful.get(id);
+    const windows = previous?.report.windows ?? [];
+    // agy rounds the countdown and the message can arrive a few seconds later.
+    const candidates = windows.filter(
+      (window) =>
+        limit.windowIds.includes(window.id) &&
+        window.resetsAt &&
+        Date.parse(window.resetsAt) > now &&
+        Math.abs(Date.parse(window.resetsAt) - reset) <= 60_000,
+    );
+    const matched = candidates.length === 1 ? candidates[0] : undefined;
+    const exhausted: UsageWindow = {
+      ...(matched ?? { id: limit.id, label: limit.label, resetsAt: limit.resetsAt }),
+      summary: true,
+      usedPct: 100,
+      remainingPct: 0,
+      tone: "danger",
+    };
+    const next: UsageWindow[] = matched ? [] : [exhausted];
+    for (const window of windows) {
+      if (window === matched) next.push(exhausted);
+      else if (matched || !limit.windowIds.includes(window.id) || window.usedPct === 100) {
+        if (matched || window.id !== limit.id) next.push(window);
+      } else {
+        // Retain reset times for the next notice without advertising unconfirmed headroom.
+        next.push({ ...window, usedPct: null, remainingPct: null, tone: "default" });
+      }
+    }
+    const at = new Date(now).toISOString();
+    const report = { ...previous?.report, status: "available" as const, windows: next };
+    // Only this limit was observed. Other pools keep their original measurement time.
+    const successfulAt = previous?.fetchedAt ?? at;
+    const entry = { ...this.notFetched(id, known), fetchedAt: at, successfulAt, report };
+    this.successful.set(id, { fetchedAt: successfulAt, report });
+    this.writeCache(id, entry, known.source);
+    this.announce(presentReport({ entry: this.currentReading(entry, known), known }));
+  }
+
+  private currentReading(entry: UsageReportEntry, known: KnownReport): UsageReportEntry {
+    if (known.source.id !== "antigravity" || known.source.refresh !== "manual") return entry;
+    const now = this.now();
+    const current = (windows: UsageWindow[], at: string) =>
+      windows.filter((window) => {
+        const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+        if (reset <= now) return false;
+        return (window.usedPct === 100 && reset > now) || now - Date.parse(at) < this.ttlMs;
+      });
+    if (entry.report.status === "available") {
+      const windows = current(entry.report.windows, entry.successfulAt ?? entry.fetchedAt);
+      if (!windows.length) return this.notFetched(entry.id, known);
+      return { ...entry, report: { ...entry.report, windows } };
+    }
+    const last = entry.lastSuccessful;
+    if (!last) return entry;
+    const windows = current(last.report.windows, last.fetchedAt);
+    return {
+      ...entry,
+      lastSuccessful: windows.length ? { ...last, report: { ...last.report, windows } } : undefined,
+    };
   }
 
   private async observedReports(agentId: string): Promise<Map<string, KnownReport>> {
@@ -316,7 +397,7 @@ export class UsageSourceRegistry {
             this.resolveDefaultEnabled(known, checkProvider),
           ]).then(([entry, defaultEnabled]) => {
             if (monitoringKey !== this.monitoringKey(known.source.id)) return null;
-            const presented = presentReport({ entry, known });
+            const presented = presentReport({ entry: this.currentReading(entry, known), known });
             const stamped =
               defaultEnabled === false ? { ...presented, defaultEnabled: false } : presented;
             options.onReport?.(stamped);
@@ -592,6 +673,9 @@ export class UsageSourceRegistry {
     const request = (async () => {
       const fetchedAt = new Date(this.now()).toISOString();
       const outcome = await this.fetchWithFallback(known);
+      // A check started before a live limit must not undo that newer observation.
+      const latest = this.cache.get(cacheKey);
+      if (known.source.refresh === "manual" && latest && latest !== cached) return latest.entry;
       const completedAt = new Date(this.now()).toISOString();
       const entry: UsageReportEntry = {
         id,
@@ -649,10 +733,20 @@ export class UsageSourceRegistry {
   /**
    * How long a cached entry answers: the TTL, or a backoff from 30s after consecutive errors,
    * extended to an error's `retryAt`. With several failed logins, the first one that may succeed
-   * decides. A manual source's entry answers until the next explicit refresh.
+   * decides. Manual sources never retry automatically.
    */
   private freshFor(cacheKey: string, entry: UsageReportEntry, source: UsageSource): number {
-    if (source.refresh === "manual") return Number.POSITIVE_INFINITY;
+    if (source.refresh === "manual") {
+      if (source.id !== "antigravity" || entry.report.status !== "available")
+        return Number.POSITIVE_INFINITY;
+      // A manual result expires without scheduling a vendor call. Keep confirmed stops
+      // until reset, even after the ordinary percentages have expired.
+      const now = this.now();
+      return entry.report.windows.reduce((ttl, window) => {
+        const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+        return window.usedPct === 100 && reset > now ? Math.max(ttl, reset - now) : ttl;
+      }, this.ttlMs);
+    }
     if (entry.report.status !== "error") return this.ttlMs;
     const failures = Math.max(1, this.failures.get(cacheKey) ?? 1);
     const backoff = Math.min(this.ttlMs, ERROR_RETRY_MS * 2 ** (failures - 1));

@@ -1,0 +1,8 @@
+{
+  "id": "multi-agent-orchestration",
+  "name": "Multi-Agent Orchestration",
+  "description": "在聊天中用 @ 选择模型、配置或会话。通过 /topology 查看任务依赖、派发并行任务和处理审批。",
+  "requirements": {
+    "paseo": ">=1.5.0-beta.2"
+  }
+}

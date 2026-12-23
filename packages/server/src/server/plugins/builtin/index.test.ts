@@ -3,12 +3,13 @@ import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { compilePlugin } from "../compiler.js";
 import { readPluginManifest } from "../manifest.js";
 import { DaemonClient } from "../../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../../test-utils/paseo-daemon.js";
+import { createTestAgentClients } from "../../test-utils/fake-agent-client.js";
 import { loadConfig } from "../../config.js";
 import {
   BuiltinPluginLoader,
@@ -19,7 +20,79 @@ import {
 import { capabilitiesRpc } from "../../../../../../plugins/device-preview/shared/contracts.js";
 import { getStateRpc as evolutionGetStateRpc } from "../../../../../../plugins/product-evolution/shared/contracts.js";
 
+import {
+  listRunsRpc,
+  getRunRpc,
+  createRunRpc,
+} from "../../../../../../plugins/multi-agent-orchestration/shared/contracts.js";
+
 const roots: string[] = [];
+
+test("optional orchestration loads both bundles and validates DAGs before dispatch", async () => {
+  const id = "multi-agent-orchestration";
+  expect(optionalBundledPlugins).toContain(id);
+  const daemon = await createTestPaseoDaemon({
+    agentClients: createTestAgentClients(),
+    daemonVersion: "1.6.5",
+    pluginsEnabled: true,
+    builtinPlugins: new BuiltinPluginLoader(resolveBuiltinPluginsRoot(), [], [id]),
+  });
+  const client = new DaemonClient({
+    url: "ws://127.0.0.1:" + daemon.port + "/ws",
+    appVersion: "1.6.5",
+  });
+  try {
+    vi.stubEnv("PASEO_HOME", daemon.paseoHome);
+    await client.connect();
+    expect(await client.listPlugins()).toMatchObject([{ id, enabled: false }]);
+    await client.enablePlugin(id);
+    expect(await client.listPlugins()).toMatchObject([{ id, enabled: true, status: "running" }]);
+    const initial = await client.invokePluginRpc(id, listRunsRpc.name, {
+      workspaceId: "test-only",
+    });
+    expect(listRunsRpc.output.parse(initial)).toEqual({ runs: [] });
+    await expect(
+      client.invokePluginRpc(id, createRunRpc.name, {
+        title: "cycle",
+        autoStart: false,
+        tasks: [{ slug: "self", title: "self", prompt: "noop", dependsOn: ["self"] }],
+      }),
+    ).rejects.toThrow(/cycle/i);
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "orch-project-"));
+    roots.push(cwd);
+    const parent = await client.createAgent({ provider: "codex", cwd, modeId: "default" });
+    await client.sendMessage(parent.id, ">> model:codex/gpt-5.4-mini Say hello");
+    await expect
+      .poll(
+        async () => {
+          const result = await client.invokePluginRpc(id, listRunsRpc.name, {
+            coordinatorAgentId: parent.id,
+          });
+          const run = listRunsRpc.output.parse(result).runs[0];
+          if (!run) return null;
+          const details = await client.invokePluginRpc(id, getRunRpc.name, { runId: run.id });
+          const snapshot = getRunRpc.output.parse(details).snapshot;
+          return {
+            status: run.status,
+            error: snapshot?.tasks[0]?.latestError,
+            worker: snapshot?.dispatches[0]?.agentId,
+          };
+        },
+        { timeout: 10000 },
+      )
+      .toMatchObject({ status: "completed", error: null, worker: expect.any(String) });
+    await expect
+      .poll(async () => {
+        const history = await client.fetchAgentTimeline(parent.id, { projection: "projected" });
+        return history.entries.filter((e) => e.item.type === "plugin").map((e) => e.item);
+      })
+      .toMatchObject([{ kind: "orch-run-card", data: { status: "completed" } }]);
+  } finally {
+    vi.unstubAllEnvs();
+    await client.close();
+    await daemon.close();
+  }
+}, 90_000);
 
 test("product evolution is optional, compiles cleanly, and serves state RPC without invoking models", async () => {
   expect(builtinPlugins).not.toContain("product-evolution");

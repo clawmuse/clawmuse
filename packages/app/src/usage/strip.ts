@@ -1,10 +1,18 @@
 import type { TFunction } from "i18next";
 import { i18n } from "@/i18n/i18next";
-import { formatCompactCountdown, formatDisplayPct, formatProviderUsageLabel } from "./format";
-import { displayPercent, resolveUsageReport, resolveUsageSnapshot } from "./model";
+import {
+  formatAgo,
+  formatCompactCountdown,
+  formatDisplayPct,
+  formatProviderUsageLabel,
+} from "./format";
+import { displayPercent, resolveUsageSnapshot, usedPercent } from "./model";
 import type { UsageDisplayAs } from "./preferences";
 import { windowTone } from "./tone";
 import type { UsageReportEntry, UsageTone, UsageWindow } from "./types";
+
+// Match the daemon's ordinary cache lifetime. Manual readings can otherwise live indefinitely.
+const MANUAL_READING_TTL_MS = 5 * 60_000;
 
 /** One limit window as the composer's usage strip shows it: "5h 72% left · resets in 2h 13m". */
 export interface AgentUsageStripWindow {
@@ -19,8 +27,9 @@ export interface AgentUsageStripWindow {
 /** One account the agent runs under. */
 export interface AgentUsageStripAccount {
   key: string;
-  /** The source's name, only when the agent reports more than one account. */
+  /** Identifies multiple accounts and manual sources without a visible window. */
   sourceLabel: string | null;
+  manual?: { entry: UsageReportEntry; updatedText: string | null };
   windows: AgentUsageStripWindow[];
 }
 
@@ -32,6 +41,7 @@ function fiveHourReset(window: UsageWindow): number {
 export function nextStripReset(reports: readonly UsageReportEntry[] = []): number {
   let next = Infinity;
   for (const entry of reports) {
+    if (entry.refresh === "manual") continue;
     const attemptedAt = Date.parse(entry.fetchedAt);
     for (const window of resolveUsageSnapshot(entry)?.report.windows ?? []) {
       const reset = fiveHourReset(window);
@@ -60,31 +70,54 @@ export function resolveAgentUsageStrip(input: {
 }): AgentUsageStripAccount[] {
   const { reports, displayAs, now, t = i18n.t } = input;
   return reports.flatMap((entry) => {
-    const { windows } = resolveUsageReport(entry, t);
-    const measured = windows.filter((window) => displayPercent(window, displayAs) !== null);
-    const summary = measured.filter((window) => window.summary);
-    const shown = (summary.length > 0 ? summary : measured)
-      .filter((window) => !(fiveHourReset(window) <= now))
-      .map((window) => {
+    const snapshot = resolveUsageSnapshot(entry);
+    const manual = entry.refresh === "manual";
+    const relativeTime = manual ? formatAgo(snapshot?.successfulAt, now, t) : null;
+    const stale =
+      manual &&
+      (!snapshot ||
+        snapshot.retained ||
+        entry.forecastStale ||
+        !relativeTime ||
+        now - Date.parse(snapshot.successfulAt) >= MANUAL_READING_TTL_MS);
+    const measured = (snapshot?.report.windows ?? []).filter(
+      (window) => displayPercent(window, displayAs) !== null,
+    );
+    const hasSummary = measured.some((window) => window.summary);
+    const shown = measured
+      .filter((window) => {
+        if (hasSummary && !window.summary && !(manual && usedPercent(window) === 100)) return false;
+        const reset =
+          manual && window.resetsAt ? Date.parse(window.resetsAt) : fiveHourReset(window);
+        return !Number.isFinite(reset) || reset > now;
+      })
+      .map((window): AgentUsageStripWindow => {
         const reset = formatCompactCountdown(window.resetsAt, now);
+        // An exhausted window stays blocked until its known reset. Available quota can be spent.
+        const hidePercent = stale && !(reset && usedPercent(window) === 100);
         return {
           key: window.id,
           name: windowName(window, t),
-          percentText: formatDisplayPct(
-            displayPercent(window, displayAs) ?? 0,
-            displayAs,
-            undefined,
-            t,
-          ),
+          percentText: hidePercent
+            ? "—"
+            : formatDisplayPct(displayPercent(window, displayAs) ?? 0, displayAs, undefined, t),
           resetText: reset ? t("agentUsageStrip.resetsIn", { duration: reset }) : null,
-          tone: windowTone(window),
+          tone: hidePercent ? "default" : windowTone(window),
         };
       });
-    if (shown.length === 0) return [];
+    if (shown.length === 0 && (!manual || entry.report.status === "unavailable")) return [];
     return [
       {
         key: entry.id,
-        sourceLabel: reports.length > 1 ? entry.sourceLabel : null,
+        sourceLabel: reports.length > 1 || shown.length === 0 ? entry.sourceLabel : null,
+        manual: manual
+          ? {
+              entry,
+              updatedText: relativeTime
+                ? t("providerUsage.timing.lastUpdated", { relativeTime })
+                : null,
+            }
+          : undefined,
         windows: shown,
       },
     ];

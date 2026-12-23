@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.5-beta.4 - 2026-12-23
+
+### Fixed
+
+- Antigravity now shows when quota was last checked and lets you refresh it from the composer. Live limit notices update the affected quota immediately, and stale readings expire.
+- ChatGPT and Antigravity quota views now update when the connected daemon receives new usage data.
+
 ## 1.6.5-beta.2 - 2026-12-16
 
 ### Added

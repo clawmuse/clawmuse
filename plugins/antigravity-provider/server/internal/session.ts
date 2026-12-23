@@ -28,6 +28,7 @@ import {
   unrefTimer,
 } from "./data-dir.js";
 import { DriverProcess } from "./process.js";
+import { readQuotaLimit } from "../usage.js";
 import type { CredentialState, CredentialWatch } from "./credentials.js";
 import { PromptFiles } from "./prompt.js";
 import { SubagentManager } from "./subagents.js";
@@ -930,12 +931,14 @@ export class Session {
       });
       return;
     }
+    const failure = toProviderError(error);
+    this.reportQuotaLimit(failure.message, turn.id);
     this.options.emit({
       type: "session.turn",
       sessionId: this.id,
       turnId: turn.id,
       state: "failed",
-      error: toProviderError(error),
+      error: failure,
     });
   }
 
@@ -2384,12 +2387,28 @@ export class Session {
     });
   }
 
+  private reportQuotaLimit(text: string, turnId: string): void {
+    const quotaLimit = readQuotaLimit(text, this.effectiveModelId(), Date.now());
+    if (quotaLimit) {
+      this.options.emit({
+        type: "session.usage",
+        sessionId: this.id,
+        turnId,
+        usage: {},
+        quotaLimit,
+      });
+    }
+  }
+
   private recordLastAssistantMessage(
     updateKind: AcpSessionUpdate["sessionUpdate"],
     text: string,
   ): void {
-    if (this.turn && this.replayWindow === null && updateKind === "agent_message_chunk") {
-      this.turn.lastAssistantMessage = text;
+    if (this.replayWindow !== null || updateKind !== "agent_message_chunk") return;
+    if (this.turn) this.turn.lastAssistantMessage = text;
+    const active = this.turn ?? this.autonomousTurn;
+    if (active && !this.turn?.interrupted && text.length <= 512 && text.includes("⚠")) {
+      this.reportQuotaLimit(text, active.id);
     }
   }
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { i18n } from "@/i18n/i18next";
-import { resolveAgentUsageStrip } from "./strip";
+import { nextStripReset, resolveAgentUsageStrip } from "./strip";
 import type { UsageReportEntry, UsageWindow } from "./types";
 
 const NOW = Date.parse("2026-07-19T00:00:00.000Z");
@@ -96,6 +96,67 @@ describe("resolveAgentUsageStrip", () => {
       });
       expect(account?.windows.map((window) => window.key)).toEqual(["weekly"]);
     }
+  });
+
+  it("dates manual readings and stops showing old headroom or expired limits", () => {
+    const agy: UsageReportEntry = {
+      ...report({
+        sourceId: "antigravity",
+        sourceLabel: "Antigravity",
+        windows: [
+          {
+            id: "gemini-weekly",
+            label: "Gemini wk",
+            summary: true,
+            usedPct: 64.51,
+            resetsAt: inHours(2),
+          },
+          {
+            id: "3p-weekly",
+            label: "Claude/GPT wk",
+            summary: true,
+            usedPct: 100,
+            resetsAt: inHours(3),
+          },
+        ],
+      }),
+      refresh: "manual",
+      successfulAt: inHours(0),
+    };
+    function strip(now: number, entry = agy) {
+      return resolveAgentUsageStrip({ reports: [entry], displayAs: "used", now })[0];
+    }
+    expect(strip(NOW)?.windows[0]?.percentText).toBe("已用 65%");
+    expect(strip(NOW + 5 * 60_000)?.manual?.updatedText).toBe("上次更新于 5分钟前");
+    expect(strip(NOW + 5 * 60_000)?.windows.map((w) => w.percentText)).toEqual(["—", "已用 100%"]);
+    expect(strip(Date.parse(inHours(3)))?.windows).toEqual([]);
+    expect(strip(NOW, { ...agy, report: { status: "not_fetched" } })?.manual).toBeDefined();
+    if (agy.report.status !== "available") throw new Error("Expected a successful fixture");
+    const failed: UsageReportEntry = {
+      ...agy,
+      fetchedAt: inHours(1),
+      report: { status: "error", error: "offline" },
+      lastSuccessful: { fetchedAt: inHours(0), report: agy.report },
+    };
+    expect(strip(Date.parse(inHours(1)), failed)?.windows[0]?.percentText).toBe("—");
+    expect(nextStripReset([{ ...claude, refresh: "manual" }])).toBe(Infinity);
+  });
+
+  it("shows an exhausted manual short window even when the weekly summary has room", () => {
+    const agy = report({
+      sourceId: "antigravity",
+      sourceLabel: "Antigravity",
+      windows: [
+        { id: "gemini-5h", label: "Gemini 5h", remainingPct: 0, resetsAt: inHours(1) },
+        { id: "gemini-weekly", label: "Gemini wk", summary: true, usedPct: 65 },
+      ],
+    });
+    const [account] = resolveAgentUsageStrip({
+      reports: [{ ...agy, refresh: "manual" }],
+      displayAs: "remaining",
+      now: NOW,
+    });
+    expect(account?.windows.map((w) => w.percentText)).toEqual(["剩余 0%", "剩余 35%"]);
   });
 
   it("shows every measured window when the source marks no summary", () => {

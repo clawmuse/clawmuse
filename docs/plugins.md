@@ -117,6 +117,12 @@ The optional bundled `device-preview` plugin opens a native workspace or Explore
 simulators on the selected daemon host. Its [setup, runtime provenance and verification](../plugins/device-preview/README.md)
 own the platform requirements, input capabilities and device lease contract.
 
+## Multi-agent orchestration
+
+The optional bundled [Multi-Agent Orchestration](../plugins/multi-agent-orchestration/README.md)
+plugin adds target mentions, inline task cards, and a workspace dependency view. Keep scheduling
+and run state in the plugin so upstream agent creation, timelines, and workspaces stay authoritative.
+
 ## Product evolution
 
 The optional bundled `product-evolution` plugin adds a Triage Inbox screen, an optional urgency-grouped

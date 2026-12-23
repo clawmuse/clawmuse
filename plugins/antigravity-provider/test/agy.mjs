@@ -242,6 +242,22 @@ function requestClient(method, params) {
 }
 
 const PROMPT_ROUTES = [
+  [
+    "LIVE_QUOTA_NOTICE",
+    (id) => {
+      for (const text of [
+        "\n⚠ Individual quota reached. Please upgrade your subscription",
+        " to increase your limits. Resets in 49m46s.\n",
+      ]) {
+        notifyUpdate({
+          sessionUpdate: "agent_message_chunk",
+          messageId: "quota",
+          content: { type: "text", text },
+        });
+      }
+      respond(id, { stopReason: "end_turn" });
+    },
+  ],
   ["POST_TURN_STALE_TOOL_AND_ORPHAN_ACP", (id) => handlePostTurnStaleToolUpdates(id)],
   ["POST_TURN_ORPHAN_ACP_CHUNK", (id) => handlePostTurnOrphanAcpChunk(id)],
   ["BG_WAKEUP_ACP_STALLED_WAITING", (id) => handleBgWakeupAcpStalledWaiting(id)],

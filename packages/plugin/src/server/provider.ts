@@ -608,6 +608,14 @@ export interface ProviderTokenSpeed {
   streaming: boolean;
 }
 
+/** An exhausted shared pool. The reset identifies the window when the provider omits its period. */
+export interface ProviderQuotaLimit {
+  id: string;
+  label: string;
+  windowIds: string[];
+  resetsAt: string;
+}
+
 export interface ProviderUsage {
   inputTokens?: number;
   cachedInputTokens?: number;
@@ -807,7 +815,13 @@ export type ProviderEvent =
       /** Shown on the turn's footer. Read when `state` is `"completed"`. */
       metrics?: readonly ProviderMetric[];
     }
-  | { type: "session.usage"; sessionId: string; turnId?: string; usage: ProviderUsage }
+  | {
+      type: "session.usage";
+      sessionId: string;
+      turnId?: string;
+      usage: ProviderUsage;
+      quotaLimit?: ProviderQuotaLimit;
+    }
   | {
       type: "session.metrics";
       sessionId: string;
@@ -1674,6 +1688,14 @@ export const ProviderEventSchema: z.ZodType<ProviderEvent> = z.discriminatedUnio
       sessionId: idSchema,
       turnId: idSchema.optional(),
       usage: usageSchema,
+      quotaLimit: z
+        .object({
+          id: idSchema,
+          label: z.string().min(1),
+          windowIds: z.array(idSchema).min(1),
+          resetsAt: z.iso.datetime(),
+        })
+        .optional(),
     })
     .strip(),
   z

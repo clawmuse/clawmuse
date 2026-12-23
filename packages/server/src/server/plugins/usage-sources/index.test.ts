@@ -2270,6 +2270,158 @@ test("an agent's observation never refetches a manual source", async () => {
   expect(manual.fetches()).toBe(0);
 });
 
+test("live quota notices correct stale manual snapshots by account and reset without fetching", async () => {
+  const start = Date.parse("2026-12-23T01:33:22Z");
+  let now = start;
+  const registry = new UsageSourceRegistry(() => now, 300_000, undefined, {
+    hasAgent: () => true,
+    usageSession: (id) => ({ provider: "antigravity", env: { ACCOUNT: id }, sessionKey: id }),
+  });
+  const weekly = "2026-12-23T03:38:07Z";
+  const manual = manualSource(async () => ({
+    status: "available",
+    windows: [
+      {
+        id: "gemini-weekly",
+        label: "Gemini wk",
+        summary: true,
+        usedPct: 65,
+        remainingPct: 35,
+        resetsAt: weekly,
+      },
+      { id: "gemini-5h", label: "Gemini 5h", usedPct: 3, resetsAt: "2026-12-23T02:15:08Z" },
+      { id: "3p-weekly", label: "Claude/GPT wk", usedPct: 100, resetsAt: "2026-12-24T07:45:57Z" },
+    ],
+  }));
+  registry.register({
+    ...manual.registered,
+    id: "antigravity",
+    discover: async (scope) => [
+      { key: scope.kind === "session" ? scope.env.ACCOUNT : "work", input: {} },
+    ],
+  });
+  const pushed: UsageReportEntry[] = [];
+  registry.subscribe((entry) => pushed.push(entry));
+  await registry.listReports({ agentId: "work", forceRefresh: true });
+  await registry.listReports({ agentId: "other" });
+  now = Date.parse("2026-12-23T02:48:21Z");
+  const limit = (resetsAt: string) => ({
+    sourceId: "antigravity",
+    windows: [],
+    quotaLimit: {
+      id: "gemini-limit",
+      label: "Gemini",
+      windowIds: ["gemini-5h", "gemini-weekly"],
+      resetsAt,
+    },
+  });
+  const [stale] = await registry.listReports({ agentId: "work" });
+  expect(stale?.report).toMatchObject({ windows: [{ id: "3p-weekly" }] });
+  await registry.observeUsage("work", limit("2026-12-23T03:38:06Z"));
+  expect(pushed).toHaveLength(1);
+  expect(pushed[0]).toMatchObject({
+    id: "antigravity:work",
+    refresh: "manual",
+    report: {
+      windows: [
+        { id: "gemini-weekly", usedPct: 100, remainingPct: 0, resetsAt: weekly, tone: "danger" },
+        { id: "3p-weekly", usedPct: 100 },
+      ],
+    },
+  });
+  expect((await registry.listReports())[0]?.report).toEqual(pushed[0]?.report);
+  expect((await registry.listReports({ agentId: "other" }))[0]?.report.status).toBe("not_fetched");
+  await registry.observeUsage("other", limit("2026-12-23T07:15:07Z"));
+  expect(pushed.at(-1)).toMatchObject({
+    id: "antigravity:other",
+    report: { windows: [{ id: "gemini-limit", usedPct: 100, resetsAt: "2026-12-23T07:15:07Z" }] },
+  });
+  now = Date.parse(weekly);
+  expect((await registry.listReports({ agentId: "work" }))[0]?.report).toMatchObject({
+    windows: [{ id: "3p-weekly" }],
+  });
+  now = Date.parse("2026-12-23T07:15:07Z");
+  expect((await registry.listReports({ agentId: "other" }))[0]?.report.status).toBe("not_fetched");
+  expect(manual.fetches()).toBe(1);
+});
+
+test("a five-hour stop wins over an older check in flight and leaves the week unchanged", async () => {
+  let now = Date.parse("2026-12-23T02:00:00Z");
+  const registry = new UsageSourceRegistry(() => now, 300_000, undefined, {
+    hasAgent: () => true,
+    usageSession: () => ({ provider: "antigravity", env: {}, sessionKey: "s" }),
+  });
+  const resetsAt = "2026-12-23T02:15:08Z";
+  const reading = {
+    status: "available",
+    windows: [
+      { id: "gemini-5h", label: "Gemini 5h", usedPct: 40, resetsAt },
+      { id: "gemini-weekly", label: "Gemini wk", usedPct: 65, resetsAt: "2026-12-23T03:38:07Z" },
+    ],
+  };
+  let start!: () => void;
+  let finish!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let checks = 0;
+  const manual = manualSource(async () => {
+    if (++checks === 2) {
+      start();
+      await pending;
+    }
+    return reading;
+  });
+  registry.register({ ...manual.registered, id: "antigravity" });
+  const refresh = () => registry.listReports({ agentId: "working", forceRefresh: true });
+  await refresh();
+  const inFlight = refresh();
+  await started;
+  now += 1000;
+  await registry.observeUsage("working", {
+    sourceId: "antigravity",
+    windows: [],
+    quotaLimit: {
+      id: "gemini-limit",
+      label: "Gemini",
+      windowIds: ["gemini-5h", "gemini-weekly"],
+      resetsAt,
+    },
+  });
+  finish();
+  expect((await inFlight)[0]?.report).toMatchObject({
+    windows: [
+      { id: "gemini-5h", usedPct: 100, remainingPct: 0, summary: true },
+      { id: "gemini-weekly", usedPct: 65 },
+    ],
+  });
+  await registry.observeUsage("working", {
+    sourceId: "antigravity",
+    windows: [],
+    quotaLimit: {
+      id: "gemini-limit",
+      label: "Gemini",
+      windowIds: ["gemini-5h", "gemini-weekly"],
+      resetsAt: "2026-12-23T02:10:00Z",
+    },
+  });
+  expect((await registry.listReports({ agentId: "working" }))[0]?.report).toMatchObject({
+    windows: [
+      { id: "gemini-limit", usedPct: 100 },
+      { id: "gemini-5h", usedPct: 100 },
+      { id: "gemini-weekly", usedPct: null },
+    ],
+  });
+  now = Date.parse(resetsAt);
+  expect((await registry.listReports({ agentId: "working" }))[0]?.report.status).toBe(
+    "not_fetched",
+  );
+  expect(manual.fetches()).toBe(2);
+});
+
 test("a manual result survives agents joining and leaving the account", async () => {
   // Each agent launches with its own env, so each one adds a login to the same account.
   const agents = new Map([

@@ -1,1 +1,1 @@
-/tmp/clawmuse-website-deploy-FVKqKN/export/packages/server/CLAUDE.md
+CLAUDE.md

@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { execCommand } from "@getpaseo/plugin/server";
-import type { ProviderLaunch } from "@getpaseo/plugin/server/provider";
+import type { ProviderLaunch, ProviderQuotaLimit } from "@getpaseo/plugin/server/provider";
 import {
   hashAccountKey,
   toneFromUsedPct,
@@ -13,6 +13,36 @@ import {
 
 const LOGIN_STATUS_TIMEOUT_MS = 5_000;
 const ACCOUNT_STATUS_TTL_MS = 10_000;
+
+// ACP reports the same warning for a five-hour and a weekly stop. The duration alone
+// cannot distinguish them, even when less than five hours remain.
+export function readQuotaLimit(
+  text: string,
+  model: string | null,
+  now: number,
+): ProviderQuotaLimit | null {
+  if (!model || text.length > 512) return null;
+  const match =
+    /^(?:⚠️?\s*)?Individual quota reached\.(?: Please upgrade your subscription to increase your limits\.)? Resets in (?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.$/i.exec(
+      text.trim(),
+    );
+  if (!match) return null;
+  const seconds =
+    Number(match[1] ?? 0) * 86400 +
+    Number(match[2] ?? 0) * 3600 +
+    Number(match[3] ?? 0) * 60 +
+    Number(match[4] ?? 0);
+  if (!(seconds > 0 && seconds <= 7 * 86400)) return null;
+  const gemini = /^(gemini|orchestrator)\b/i.test(model);
+  if (!gemini && !/^(claude|gpt)\b/i.test(model)) return null;
+  const group = gemini ? "gemini" : "3p";
+  return {
+    id: `${group}-limit`,
+    label: gemini ? "Gemini" : "Claude/GPT",
+    windowIds: [`${group}-5h`, `${group}-weekly`],
+    resetsAt: new Date(now + seconds * 1000).toISOString(),
+  };
+}
 
 const input = z.object({ launch: z.string() }).strict();
 const response = z.object({
