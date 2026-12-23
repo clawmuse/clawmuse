@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.5-beta.5 - 2026-12-23
+
+### 修复
+
+- 适配 Antigravity CLI 1.6+ 统一会话凭证，避免新登录的 Windows、macOS 与 Linux 环境被误判为未登录。
+
 ## 1.6.5-beta.4 - 2026-12-23
 
 ### 修复

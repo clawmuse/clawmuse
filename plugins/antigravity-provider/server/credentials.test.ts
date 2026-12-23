@@ -120,7 +120,11 @@ it("reads unified session token files and keyring accounts for agy 1.6+", async 
   const dataDir = path.join(geminiDir, "antigravity-cli");
   await mkdir(path.join(dataDir, "cache"), { recursive: true });
 
-  const localEnv = { HOME: root, USERPROFILE: root };
+  const localEnv = {
+    HOME: root,
+    USERPROFILE: root,
+    ...(process.platform === "linux" ? { DBUS_SESSION_BUS_ADDRESS: "fixture-bus" } : {}),
+  };
   await writeFile(path.join(geminiDir, "antigravity-unified-session"), "");
   expect(await readCredentialFile(localEnv)).toEqual({ status: "signed-out" });
 

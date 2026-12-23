@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.5-beta.5 - 2026-12-23
+
+### Fixed
+
+- Detect Antigravity CLI 1.6+ unified session credentials so newly signed-in Windows, macOS, and Linux installs are no longer reported as signed out.
+
 ## 1.6.5-beta.4 - 2026-12-23
 
 ### Fixed

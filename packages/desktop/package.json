@@ -1,6 +1,6 @@
 {
   "name": "@getpaseo/desktop",
-  "version": "1.6.5-beta.4",
+  "version": "1.6.5-beta.5",
   "private": true,
   "description": "ClawMuse desktop app (Electron wrapper)",
   "homepage": "https://clawmuse.com",
