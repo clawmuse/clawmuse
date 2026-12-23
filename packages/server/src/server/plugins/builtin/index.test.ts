@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -27,6 +27,21 @@ import {
 } from "../../../../../../plugins/multi-agent-orchestration/shared/contracts.js";
 
 const roots: string[] = [];
+
+test("orchestration builds outside the monorepo without workspace dependencies", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "standalone-orchestration-"));
+  roots.push(directory);
+  await cp(path.join(resolveBuiltinPluginsRoot(), "multi-agent-orchestration"), directory, {
+    recursive: true,
+    filter: (source) => path.basename(source) !== "node_modules",
+  });
+  const bundles = await compilePlugin({
+    server: path.join(directory, "index.server.ts"),
+    client: path.join(directory, "index.client.tsx"),
+  });
+  expect(bundles.serverBundle).toBeTruthy();
+  expect(bundles.clientBundle).toContain("topology");
+});
 
 test("optional orchestration loads both bundles and validates DAGs before dispatch", async () => {
   const id = "multi-agent-orchestration";

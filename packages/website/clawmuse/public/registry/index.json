@@ -141,21 +141,21 @@
       },
       "repository": {
         "url": "https://github.com/endvin/clawmuse-plugins",
-        "commit": "e06569c72d988ca0fa7f8ae8f79ac79af305cb0c"
+        "commit": "dc145f74c7b48d6daa66ce278b81d7840c947d30"
       },
       "artifact": {
         "kind": "git",
         "remote": "https://github.com/endvin/clawmuse-plugins.git",
-        "commit": "e06569c72d988ca0fa7f8ae8f79ac79af305cb0c",
+        "commit": "dc145f74c7b48d6daa66ce278b81d7840c947d30",
         "pluginPath": "multi-agent-orchestration"
       },
       "media": [],
       "submittedAt": "2026-12-23T12:49:36Z",
-      "reviewedAt": "2026-12-23T12:49:36Z",
-      "updatedAt": "2026-12-23T12:49:36Z",
+      "reviewedAt": "2026-12-23T13:00:53Z",
+      "updatedAt": "2026-12-23T13:00:53Z",
       "publishedAt": "2026-12-23T12:49:36Z"
     }
   ],
   "featured": ["clawmuse/device-preview"],
-  "generatedAt": "2026-12-23T12:49:36Z"
+  "generatedAt": "2026-12-23T13:00:53Z"
 }
