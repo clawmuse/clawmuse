@@ -13,7 +13,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { isNative } from "@/constants/platform";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import type { TFunction } from "i18next";
 import { useCallback } from "react";
 import { UsageBalanceBar } from "./balance-bar";
@@ -21,15 +21,18 @@ import type { UsageDisplay } from "./display";
 import {
   formatAgo,
   formatProviderUsageLabel,
+  formatRetryLabel,
   formatUsageAccountName,
   formatUsageDetailValue,
   formatUsagePlanLabel,
   formatUsageSourceLabel,
+  formatUsageSourceName,
 } from "./format";
 import { isAntigravityGptWindow, resolveUsageReport, type UsageRefresh } from "./model";
+import { canPinBalance } from "./pinned";
 import { useReportRefresh } from "./queries";
 import { UsageSourceIcon } from "./source-icon";
-import type { UsageReport, UsageReportEntry, UsageWindow } from "./types";
+import type { UsageBalance, UsageReport, UsageReportEntry, UsageWindow } from "./types";
 import { UsageWindowBar } from "./window-bar";
 import { useRelativeTimeTick } from "./use-relative-time-tick";
 
@@ -74,16 +77,23 @@ export function UsageCard({
 }) {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
+  const revealsWithoutHover = useRevealsWithoutHover();
   const { refresh, refreshState } = useReportRefresh(serverId, entry, agentId);
   // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
-  const showsFreshnessInline =
-    isNative || isCompact || !refreshable || entry.sourceId === "copilot";
+  const showsFreshnessInline = revealsWithoutHover || !refreshable || entry.sourceId === "copilot";
   const usage = entry.report;
   const status = statusText(usage, t);
-  // A failure that says when it is retried counts down to that time.
-  const now = useRelativeTimeTick({ enabled: usage.status === "error" });
+  // A failure or acknowledged deferred refresh counts down to its retry time.
+  const now = useRelativeTimeTick({
+    enabled:
+      usage.status === "error" ||
+      (usage.status === "available" &&
+        entry.refreshDeferred != null &&
+        Boolean(entry.deferredRefreshAcknowledged)),
+  });
   const report = resolveUsageReport(entry, t, now);
-  const { planLabel, successfulAt, retained } = report;
+  const sourceName = formatUsageSourceName(entry);
+  const { planLabel, successfulAt, retained, deferredRetryAt } = report;
 
   const containerStyle = useMemo(
     () => [styles.container, compact ? styles.containerCompact : styles.containerPadded],
@@ -108,8 +118,12 @@ export function UsageCard({
           />
         ) : null}
         <UsageSourceIcon svg={entry.icon ?? null} size={14} />
-        <Text style={styles.name} numberOfLines={1}>
-          {formatUsageSourceLabel(entry.sourceId, entry.sourceLabel, t)}
+        {/* A shared card names several providers, which a phone cannot fit on one line. */}
+        <Text
+          style={styles.name}
+          numberOfLines={(entry.providerInstances?.length ?? 0) > 1 ? 2 : 1}
+        >
+          {formatUsageSourceLabel(entry.sourceId, sourceName, t)}
         </Text>
         {planLabel ? (
           <StatusBadge
@@ -127,9 +141,10 @@ export function UsageCard({
         ) : null}
         {refreshable ? (
           <UsageRefreshButton
-            sourceLabel={entry.sourceLabel}
+            sourceName={sourceName}
             successfulAt={successfulAt}
             retained={retained}
+            deferredRetryAt={deferredRetryAt}
             refreshState={refreshState}
             onRefresh={refresh}
             compact={isCompact}
@@ -165,16 +180,25 @@ function UsageCardBody({
   refreshState: UsageRefresh;
 }) {
   const { t } = useTranslation();
-  const { windows, balances, details, retained, successfulAt, forecastAt, messages, notice } =
-    report;
+  const {
+    windows,
+    balances,
+    details,
+    retained,
+    successfulAt,
+    forecastAt,
+    messages,
+    notice,
+    deferredRetryAt,
+  } = report;
   const visibleWindows =
     entry.sourceId.toLowerCase() === "antigravity" && !display.showAntigravityGpt
       ? windows.filter((window) => !isAntigravityGptWindow(window))
       : windows;
   const rawFooter = entry.account.label ?? null;
   const footer = !display.showAccountEmail && rawFooter?.includes("@") ? null : rawFooter;
-  // A notice already says the report was never fetched.
-  const showsFreshness = showsFreshnessInline && !notice;
+  // A not-fetched report has no successful update to timestamp.
+  const showsFreshness = showsFreshnessInline && entry.report.status !== "not_fetched";
   return (
     <>
       {notice ? (
@@ -203,11 +227,13 @@ function UsageCardBody({
             />
           ))}
           {balances.map((balance) => (
-            <UsageBalanceBar
+            <CardBalanceBar
               key={balance.id}
+              entry={entry}
               balance={balance}
               retained={retained}
-              displayAs={display.displayAs}
+              display={display}
+              pinnable={pinnable}
             />
           ))}
         </View>
@@ -237,6 +263,7 @@ function UsageCardBody({
             <UsageFreshness
               successfulAt={successfulAt}
               retained={retained}
+              deferredRetryAt={deferredRetryAt}
               style={styles.freshness}
               testID="usage-freshness"
             />
@@ -301,24 +328,60 @@ function CardWindowBar({
       pinnable={pinnable}
       pinned={display.isPinned(pin)}
       onTogglePin={toggle}
-      pinLabel={`${t("providerUsage.pin")} ${entry.sourceLabel} ${formatProviderUsageLabel(window.id, window.label, t)}`}
+      pinLabel={`${t("providerUsage.pin")} ${formatUsageSourceName(entry)} ${formatProviderUsageLabel(window.id, window.label, t)}`}
       pinTestID={`usage-pin-${entry.sourceId}-${window.id}`}
+    />
+  );
+}
+
+function CardBalanceBar({
+  entry,
+  balance,
+  display,
+  pinnable,
+  retained,
+}: {
+  entry: UsageReportEntry;
+  balance: UsageBalance;
+  display: UsageDisplay;
+  pinnable: boolean;
+  retained: boolean;
+}) {
+  const { t } = useTranslation();
+  const pin = useMemo(
+    () => ({ sourceId: entry.sourceId, balanceId: balance.id }),
+    [entry.sourceId, balance.id],
+  );
+  const { togglePin } = display;
+  const toggle = useCallback(() => togglePin(pin), [pin, togglePin]);
+  return (
+    <UsageBalanceBar
+      balance={balance}
+      retained={retained}
+      displayAs={display.displayAs}
+      pinnable={pinnable && canPinBalance(balance)}
+      pinned={display.isPinned(pin)}
+      onTogglePin={toggle}
+      pinLabel={`${t("providerUsage.pin")} ${formatUsageSourceName(entry)} ${formatProviderUsageLabel(balance.id, balance.label, t)}`}
+      pinTestID={`usage-pin-${entry.sourceId}-balance-${balance.id}`}
     />
   );
 }
 
 /** Refreshes this one report. Its tooltip says when the report on screen was fetched. */
 function UsageRefreshButton({
-  sourceLabel,
+  sourceName,
   successfulAt,
   retained,
+  deferredRetryAt,
   refreshState,
   onRefresh,
   compact,
 }: {
-  sourceLabel: string;
+  sourceName: string;
   successfulAt: string | null;
   retained: boolean;
+  deferredRetryAt: string | null;
   refreshState: UsageRefresh;
   onRefresh: () => void;
   compact: boolean;
@@ -331,15 +394,16 @@ function UsageRefreshButton({
       <UsageFreshness
         successfulAt={successfulAt}
         retained={retained}
+        deferredRetryAt={deferredRetryAt}
         style={styles.tooltipText}
         testID="usage-freshness-tooltip"
       />
     ),
-    [successfulAt, retained],
+    [successfulAt, retained, deferredRetryAt],
   );
   return (
     <ToolbarButton
-      label={`${t("providerUsage.refresh")} ${sourceLabel}`}
+      label={`${t("providerUsage.refresh")} ${sourceName}`}
       tooltip={freshness}
       tooltipSide="top"
       compact={compact}
@@ -361,25 +425,28 @@ function UsageRefreshButton({
 function UsageFreshness({
   successfulAt,
   retained,
+  deferredRetryAt,
   style,
   testID,
 }: {
   successfulAt: string | null;
   retained: boolean;
+  deferredRetryAt: string | null;
   style: StyleProp<TextStyle>;
   testID: string;
 }) {
   const { t } = useTranslation();
-  const now = useRelativeTimeTick({ enabled: successfulAt != null });
+  const now = useRelativeTimeTick({ enabled: successfulAt != null || deferredRetryAt != null });
   const relativeTime = formatAgo(successfulAt, now, t);
   const freshness = relativeTime
     ? t(retained ? "providerUsage.timing.lastUpdated" : "providerUsage.timing.updated", {
         relativeTime,
       })
     : t("providerUsage.timing.noSuccessfulUpdate");
+  const retryLabel = deferredRetryAt ? formatRetryLabel(deferredRetryAt, now, t) : null;
   return (
     <Text style={style} numberOfLines={1} testID={testID}>
-      {freshness}
+      {retryLabel ? `${freshness} · ${retryLabel}` : freshness}
     </Text>
   );
 }
@@ -466,7 +533,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
-  // Window rows carry their own vertical padding, which already separates them.
+  // Window and balance rows carry their own vertical padding, which already separates them.
   bars: {
     gap: theme.spacing[1],
   },

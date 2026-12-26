@@ -4,21 +4,33 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { ClawMuseAccountPanel } from "./account-panel";
-import { useClawMuseAccount, useClawMuseAccountContextBridge } from "./account-provider";
+import {
+  useClawMuseAccount,
+  useClawMuseAccountContextBridge,
+  useOptionalClawMuseAccountModel,
+} from "./account-provider";
 
 const SNAP_POINTS = ["85%"];
+
+interface ClawMuseAccountButtonProps {
+  prominent?: boolean;
+  renderTrigger?: (input: { open: () => void; label: string }) => ReactNode;
+}
 
 /**
  * Opens the account sheet. `renderTrigger` swaps the full-width button for the caller's own
  * trigger, such as an icon in the phone sidebar's footer line.
  */
-export function ClawMuseAccountButton({
+export function ClawMuseAccountButton(props: ClawMuseAccountButtonProps = {}) {
+  const model = useOptionalClawMuseAccountModel();
+  if (!model) return null;
+  return <ClawMuseAccountButtonInner {...props} />;
+}
+
+function ClawMuseAccountButtonInner({
   renderTrigger,
   prominent = false,
-}: {
-  prominent?: boolean;
-  renderTrigger?: (input: { open: () => void; label: string }) => ReactNode;
-} = {}) {
+}: ClawMuseAccountButtonProps) {
   const { t } = useTranslation();
   const { state } = useClawMuseAccount();
   const contextBridge = useClawMuseAccountContextBridge();

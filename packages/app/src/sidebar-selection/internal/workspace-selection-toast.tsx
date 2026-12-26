@@ -1,4 +1,4 @@
-import { X } from "lucide-react-native";
+import X from "lucide-react-native/icons/x";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -35,6 +35,7 @@ export function WorkspaceSelectionToast({
           onPress={onArchive}
           disabled={selectedCount === 0}
           loading={isArchiving}
+          style={styles.archiveButton}
           testID="workspace-selection-archive"
         >
           {t("sidebar.workspace.actions.archive")}
@@ -59,12 +60,13 @@ export function WorkspaceSelectionToast({
 const styles = StyleSheet.create((theme) => ({
   row: {
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
-    gap: theme.spacing[3],
+    maxWidth: "100%",
+    gap: theme.spacing[2],
   },
   message: {
     flexShrink: 1,
+    minWidth: 0,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.normal,
@@ -72,11 +74,19 @@ const styles = StyleSheet.create((theme) => ({
   actions: {
     flexDirection: "row",
     alignItems: "center",
+    flexShrink: 1,
+    minWidth: 0,
     gap: theme.spacing[1],
+  },
+  archiveButton: {
+    flexShrink: 1,
+    minWidth: 0,
+    paddingHorizontal: theme.spacing[2],
   },
   // Matches the Archive button's sm pill height so the circular hover fill sits concentrically
   // in the action toast's trailing corner.
   exitButton: {
+    flexShrink: 0,
     width: CONTROL_HEIGHTS.sm,
     height: CONTROL_HEIGHTS.sm,
   },

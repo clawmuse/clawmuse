@@ -12,6 +12,8 @@ import {
   formatResetTime,
   formatRunsOutLabel,
   formatRunsOutTime,
+  formatShortAmount,
+  formatUsageSourceName,
 } from "./format";
 
 const NOW = Date.parse("2026-07-19T00:00:00.000Z");
@@ -63,6 +65,36 @@ describe("formatAmount", () => {
   it("formats dollars as the language writes currency", () => {
     expect(formatAmount(1234.5, "usd", "en")).toBe("$1,234.50");
     expect(formatAmount(1234.5, "usd", "fr").replace(/\s/g, " ")).toBe("1 234,50 $US");
+  });
+
+  it("keeps the cents of a spend under a dollar that rounding would erase", () => {
+    expect(formatAmount(0.0123, "usd", "en")).toBe("$0.0123");
+    expect(formatAmount(0.5, "usd", "en")).toBe("$0.50");
+    expect(formatAmount(0, "usd", "en")).toBe("$0.00");
+  });
+});
+
+describe("formatShortAmount", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it("drops cents from whole dollars and keeps them otherwise", () => {
+    expect(formatShortAmount(14, "usd", "en")).toBe("$14");
+    expect(formatShortAmount(12.5, "usd", "en")).toBe("$12.50");
+  });
+
+  it("abbreviates thousands so a balance stays a few characters", () => {
+    expect(formatShortAmount(1234.5, "usd", "en")).toBe("$1.2K");
+    expect(formatShortAmount(12_345, "credits", "en")).toBe("12.3K");
+    expect(formatShortAmount(420, "credits", "en")).toBe("420");
+    expect(formatShortAmount(1_234_567, "tokens", "en")).toBe("1.2M");
+  });
+
+  it("writes the amount in the app's language, not the device's", async () => {
+    await i18n.changeLanguage("fr");
+    expect(formatShortAmount(12.5, "usd").replace(/\s/g, " ")).toBe("12,50 $US");
+    expect(formatAmount(12345, "credits").replace(/\s/g, " ")).toBe("12 345");
   });
 
   it("localizes usage timing without patching the global clock", async () => {
@@ -315,5 +347,23 @@ describe("formatCompactCountdown", () => {
   it("keeps the compact units in every language", async () => {
     await i18n.changeLanguage("zh-CN");
     expect(formatCompactCountdown(new Date(NOW + 133 * 60_000).toISOString(), NOW)).toBe("2h 13m");
+  });
+});
+
+describe("usage source name", () => {
+  const entry = (...labels: string[]) => ({
+    sourceLabel: "Acme",
+    providerInstances: labels.map((label) => ({ id: label, label })),
+  });
+
+  it("is the source's name when no provider owns the login", () => {
+    expect(formatUsageSourceName({ sourceLabel: "Acme" })).toBe("Acme");
+    expect(formatUsageSourceName(entry())).toBe("Acme");
+  });
+
+  it("is the name of every provider that runs on the login", () => {
+    expect(formatUsageSourceName(entry("Acme"))).toBe("Acme");
+    expect(formatUsageSourceName(entry("Acme (Work)"))).toBe("Acme (Work)");
+    expect(formatUsageSourceName(entry("Acme", "Acme (Work)"))).toBe("Acme · Acme (Work)");
   });
 });

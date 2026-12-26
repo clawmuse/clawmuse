@@ -185,6 +185,7 @@ export function AppDiagnosticSheet({
       visible={visible}
       onClose={onClose}
       snapPoints={SNAP_POINTS}
+      desktopHeight="auto"
       scrollable={false}
       testID="app-diagnostic-sheet"
     >

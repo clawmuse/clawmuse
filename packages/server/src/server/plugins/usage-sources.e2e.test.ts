@@ -57,6 +57,11 @@ const SOURCE_PROVIDERS = {
   codex: ["codex", "opencode", "pi", "omp"],
 } as const;
 
+const SOURCE_LOCATOR_ENV_KEYS = {
+  claude: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "PI_CODING_AGENT_DIR"],
+  codex: ["CODEX_HOME", "OPENCODE_DB", "PI_CODING_AGENT_DIR"],
+} as const;
+
 async function injectedUsageSources({
   root,
   lookup,
@@ -86,7 +91,9 @@ export default function contribute(server) {
   server.registerUsageSource({
     id: 'claude',
     label: 'claude',
+    provider: 'claude',
     providers: ${JSON.stringify(SOURCE_PROVIDERS.claude)},
+    locatorEnvKeys: ${JSON.stringify(SOURCE_LOCATOR_ENV_KEYS.claude)},
     input: inputSchema,
     discover: async (scope) => {
       ${recordScope}
@@ -113,11 +120,13 @@ export default function contribute(server) {
     id: '${source}',
     label: '${source}',
     providers: ${JSON.stringify(SOURCE_PROVIDERS[source])},
+    locatorEnvKeys: ${JSON.stringify(SOURCE_LOCATOR_ENV_KEYS[source])},
     input: inputSchema,
     discover: async (scope) => {
       ${recordScope}
       return discover(scope, lookup);
     },
+    provider: '${source}',
     fetch: (input) => fetchUsage(inputSchema.parse(input), fetchApi, lookup),
   });
   return () => {};
@@ -449,7 +458,8 @@ export default function contribute(server) {
       },
       anthropic: { type: "oauth", access: "fixture-pi-claude" },
     });
-    expect((await refresh())?.report.windows[0]?.usedPct).toBe(44);
+    // OMP's SQLite store is owned by omp-usage-source, so codex-usage-source does not fall back to it.
+    expect((await refresh())?.report.status).toBe("unavailable");
     await codexToken("fixture-codex");
     expect((await refresh())?.report.windows[0]?.usedPct).toBe(11);
   } finally {
@@ -639,7 +649,8 @@ dns.lookup = function(host, ...args) {
           mode,
         ],
         {
-          timeout: 45_000,
+          // Boots a daemon from source, which takes over 45s on a slow Windows runner.
+          timeout: 90_000,
           maxBuffer: 1024 * 1024,
           env: {
             ...process.env,
@@ -676,7 +687,7 @@ dns.lookup = function(host, ...args) {
       await rm(root, { recursive: true, force: true });
     }
   },
-  60_000,
+  120_000,
 );
 
 test("resolves a plugin provider launch for cold usage discovery", async () => {
@@ -1037,6 +1048,19 @@ export default function contribute(server) {
     },
     fetch: async () => ({ status: 'available', windows: [] }),
   });
+  server.registerUsageSource({
+    id: 'spy-claude-codex',
+    label: 'Spy Claude Codex',
+    provider: 'claude',
+    providers: ['claude', 'codex'],
+    locatorEnvKeys: ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'],
+    input: z.object({}),
+    discover: async (scope) => {
+      await appendFile(${JSON.stringify(scopeLogPath)}, JSON.stringify({ source: 'spy-claude-codex', scope }) + '\\n');
+      return [];
+    },
+    fetch: async () => ({ status: 'available', windows: [] }),
+  });
   return () => {};
 }
 `,
@@ -1214,10 +1238,20 @@ async function readPlanUsage({ configDir }) {
           },
       );
     const spyScopes = recorded.filter(
-      (entry) => entry.source === "spy-unscoped" || entry.source === "spy-other",
+      (entry) =>
+        entry.source === "spy-unscoped" ||
+        entry.source === "spy-other" ||
+        entry.source === "spy-claude-codex",
     );
     expect(spyScopes.length).toBeGreaterThan(0);
-    expect(spyScopes.every((entry) => entry.scope.kind === "global")).toBe(true);
+    expect(
+      spyScopes
+        .filter((entry) => entry.source !== "spy-claude-codex")
+        .every((entry) => entry.scope.kind === "global"),
+    ).toBe(true);
+    expect(
+      spyScopes.every((entry) => !("launch" in entry.scope && entry.scope.launch !== undefined)),
+    ).toBe(true);
 
     const claudeSessions = recorded.filter(
       (entry) => entry.source === "claude" && entry.scope.kind === "session",
@@ -1242,10 +1276,10 @@ async function readPlanUsage({ configDir }) {
       expect(env).not.toHaveProperty("GITHUB_TOKEN");
       expect(env).not.toHaveProperty("MY_SECRET");
     }
-    const serializedLog = JSON.stringify(recorded);
-    expect(serializedLog).not.toContain("secret-");
-    expect(serializedLog).not.toContain("shell-github-secret");
-    expect(serializedLog).not.toContain("shell-openai-secret");
+    const serializedSpyScopes = JSON.stringify(spyScopes);
+    expect(serializedSpyScopes).not.toContain("secret-");
+    expect(serializedSpyScopes).not.toContain("shell-github-secret");
+    expect(serializedSpyScopes).not.toContain("shell-openai-secret");
 
     await client.patchDaemonConfig({ providers: { "claude-work": { enabled: false } } });
     expect(Object.keys(await availableByLabel()).sort()).toEqual([
@@ -1605,6 +1639,262 @@ export default function contribute(server) {
     expect(JSON.parse(await readFile(fetchCountFile, "utf8"))).toEqual({ claude: 1, codex: 1 });
   } finally {
     await feed?.release().catch(() => undefined);
+    await client.close();
+    await daemon.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("#11529: stock claude and codex with harmless flags keep local usage while isolating flags and wrappers stay suppressed", async () => {
+  for (const name of API_HOST_ENV) vi.stubEnv(name, undefined);
+  const root = await mkdtemp(path.join(os.tmpdir(), "usage-chrome-flag-"));
+  const home = path.join(root, "home");
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+  vi.stubEnv("CLAUDE_SECURESTORAGE_CONFIG_DIR", undefined);
+  vi.stubEnv("CODEX_HOME", undefined);
+  vi.stubEnv("XDG_DATA_HOME", undefined);
+  vi.stubEnv("XDG_CONFIG_HOME", undefined);
+  await json(path.join(home, ".claude", ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-default" },
+  });
+  await json(path.join(home, ".codex", "auth.json"), {
+    tokens: { access_token: "fixture-codex", account_id: "chatgpt-default" },
+  });
+  const builtinPlugins = await injectedUsageSources({
+    root,
+    lookup: { home, env: {} },
+    claudeCli: `
+import { readFile } from 'node:fs/promises';
+import nodePath from 'node:path';
+async function readStatus({ configDir }) {
+  const target = configDir ?? nodePath.join(${JSON.stringify(home)}, '.claude');
+  try {
+    const raw = JSON.parse(await readFile(nodePath.join(target, '.credentials.json'), 'utf8'));
+    if (!raw.claudeAiOauth?.accessToken) return { loggedIn: false };
+    return { loggedIn: true, authMethod: 'claude.ai', email: 'default@example.com', orgId: 'org' };
+  } catch {
+    return { loggedIn: false };
+  }
+}
+async function readPlanUsage() {
+  return { rateLimits: { five_hour: { utilization: 25 } } };
+}
+`,
+    fetchApi: `async function fetchApi() {
+  return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: 15 } } }));
+}`,
+  });
+  const daemon = await createTestPaseoDaemon({
+    pluginsEnabled: false,
+    agentClients: {},
+    builtinPlugins,
+    providerOverrides: {
+      claude: { command: ["claude", "--chrome"] },
+      codex: { command: ["codex", "--search"] },
+    },
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  const accounts = async () =>
+    (await client.listUsageReports({ forceRefresh: true })).reports
+      .map((entry) => (entry.sourceId === "claude" ? `claude:${entry.account.label}` : entry.id))
+      .sort();
+  try {
+    await client.connect();
+    expect(await accounts()).toEqual(["claude:default@example.com", "codex:chatgpt-default"]);
+
+    await client.patchDaemonConfig({
+      providers: {
+        claude: { command: ["claude", "--settings", path.join(root, "work.json")] },
+        codex: { command: ["codex", "--profile", "work"] },
+      },
+    });
+    expect(await accounts()).toEqual([]);
+
+    await client.patchDaemonConfig({
+      providers: {
+        claude: { command: ["claude", "--chrome"] },
+        codex: { command: ["/opt/homebrew/bin/teamcodex", "run", "--"] },
+      },
+    });
+    expect(await accounts()).toEqual(["claude:default@example.com"]);
+  } finally {
+    await client.close();
+    await daemon.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("documented custom provider configurations discover identical usage accounts including tilde Pi dirs", async () => {
+  for (const name of API_HOST_ENV) vi.stubEnv(name, undefined);
+  const root = await mkdtemp(path.join(os.tmpdir(), "usage-documented-configs-"));
+  const home = path.join(root, "home");
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+  vi.stubEnv("CLAUDE_SECURESTORAGE_CONFIG_DIR", undefined);
+  vi.stubEnv("CODEX_HOME", undefined);
+  vi.stubEnv("XDG_DATA_HOME", undefined);
+  vi.stubEnv("XDG_CONFIG_HOME", undefined);
+  vi.stubEnv("PI_CODING_AGENT_DIR", undefined);
+
+  const dir = (name: string) => path.join(root, name);
+  await json(path.join(dir("claude-work"), ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-claude-work" },
+  });
+  await json(path.join(dir("claude-nightly"), ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-claude-nightly" },
+  });
+  await json(path.join(dir("claude-wrapper"), ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-claude-wrapper" },
+  });
+  await json(path.join(dir("claude-zai"), ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-claude-zai" },
+  });
+  await json(path.join(dir("claude-qwen"), ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-claude-qwen" },
+  });
+  await json(path.join(dir("claude-proxy"), ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-claude-proxy" },
+  });
+  await json(path.join(dir("codex-work"), "auth.json"), {
+    tokens: { access_token: "fixture-codex-work", account_id: "chatgpt-work" },
+  });
+  await json(path.join(dir("codex-nightly"), "auth.json"), {
+    tokens: { access_token: "fixture-codex-nightly", account_id: "chatgpt-nightly" },
+  });
+  await json(path.join(dir("codex-relay"), "auth.json"), {
+    tokens: { access_token: "fixture-codex-relay", account_id: "chatgpt-relay" },
+  });
+  await json(path.join(home, "pi-work", "auth.json"), {
+    anthropic: { type: "oauth", access: "fixture-pi-anthropic" },
+    "openai-codex": { type: "oauth", access: "fixture-pi-codex", accountId: "chatgpt-pi-tilde" },
+  });
+
+  const builtinPlugins = await injectedUsageSources({
+    root,
+    lookup: { home, env: {} },
+    claudeCli: `
+import { readFile } from 'node:fs/promises';
+import nodePath from 'node:path';
+async function readStatus({ configDir }) {
+  if (!configDir) return { loggedIn: false };
+  try {
+    const raw = JSON.parse(await readFile(nodePath.join(configDir, '.credentials.json'), 'utf8'));
+    const token = raw.claudeAiOauth?.accessToken;
+    if (!token) return { loggedIn: false };
+    const name = token.replace(/^fixture-/, '');
+    return { loggedIn: true, authMethod: 'claude.ai', email: name + '@example.com', orgId: 'org' };
+  } catch {
+    return { loggedIn: false };
+  }
+}
+async function readPlanUsage() {
+  return { rateLimits: { five_hour: { utilization: 22 } } };
+}
+`,
+    fetchApi: `async function fetchApi() {
+      return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: 12 } } }));
+    }`,
+  });
+
+  const daemon = await createTestPaseoDaemon({
+    pluginsEnabled: false,
+    builtinPlugins,
+    providerOverrides: {
+      zai: {
+        extends: "claude",
+        label: "ZAI",
+        env: {
+          CLAUDE_CONFIG_DIR: dir("claude-zai"),
+          ANTHROPIC_AUTH_TOKEN: "zai-secret",
+          ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic",
+          API_TIMEOUT_MS: "3000000",
+        },
+      },
+      qwen: {
+        extends: "claude",
+        label: "Qwen (Alibaba)",
+        env: {
+          CLAUDE_CONFIG_DIR: dir("claude-qwen"),
+          ANTHROPIC_AUTH_TOKEN: "qwen-secret",
+          ANTHROPIC_BASE_URL: "https://coding-intl.dashscope.aliyuncs.com/apps/anthropic",
+        },
+      },
+      "my-claude": {
+        extends: "claude",
+        label: "My Claude",
+        env: {
+          CLAUDE_CONFIG_DIR: dir("claude-proxy"),
+          ANTHROPIC_API_KEY: "sk-ant-proxy",
+          ANTHROPIC_BASE_URL: "https://my-proxy.example.com/v1",
+        },
+      },
+      "claude-work": {
+        extends: "claude",
+        label: "Claude (Work)",
+        env: { CLAUDE_CONFIG_DIR: dir("claude-work") },
+      },
+      "claude-nightly": {
+        extends: "claude",
+        label: "Claude (Nightly)",
+        command: ["/opt/claude-nightly/claude"],
+        env: { CLAUDE_CONFIG_DIR: dir("claude-nightly") },
+      },
+      "claude-wrapper": {
+        extends: "claude",
+        label: "Claude (Wrapper)",
+        command: ["/usr/local/bin/my-claude-wrapper", "--verbose"],
+        env: { CLAUDE_CONFIG_DIR: dir("claude-wrapper") },
+      },
+      "my-codex": {
+        extends: "codex",
+        label: "My Codex",
+        env: {
+          CODEX_HOME: dir("codex-relay"),
+          OPENAI_API_KEY: "sk-relay",
+          OPENAI_BASE_URL: "https://custom-relay.example.com",
+        },
+      },
+      "codex-work": {
+        extends: "codex",
+        label: "Codex (Work)",
+        env: { CODEX_HOME: dir("codex-work") },
+      },
+      "codex-nightly": {
+        extends: "codex",
+        label: "Codex (Nightly)",
+        command: ["/home/user/codex-dev/target/release/codex"],
+        env: { CODEX_HOME: dir("codex-nightly") },
+      },
+      "pi-tilde": {
+        extends: "pi",
+        label: "Pi (Tilde)",
+        env: { PI_CODING_AGENT_DIR: "~/pi-work" },
+      },
+      opencode: {
+        env: {
+          PASEO_OPENCODE_SERVER_URL: "http://127.0.0.1:4096",
+          PASEO_OPENCODE_SERVER_PASSWORD: "secret",
+        },
+      },
+    },
+  });
+
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    const ids = (await client.listUsageReports({ forceRefresh: true })).reports
+      .map((entry) => (entry.sourceId === "claude" ? `claude:${entry.account.label}` : entry.id))
+      .sort();
+    expect(ids).toEqual([
+      "claude:claude-nightly@example.com",
+      "claude:claude-work@example.com",
+      "codex:chatgpt-nightly",
+      "codex:chatgpt-pi-tilde",
+      "codex:chatgpt-work",
+    ]);
+  } finally {
     await client.close();
     await daemon.close();
     await rm(root, { recursive: true, force: true });

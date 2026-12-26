@@ -1,6 +1,10 @@
 import React, { act } from "react";
+import { PortalProvider } from "@gorhom/portal";
+import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
+import { AppleSpeechLanguageField } from "./input-settings";
 import { page } from "vitest/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { VoiceProvider } from "@/contexts/voice-context";
 import { VoiceAssistantPanel } from "@/components/voice-assistant-panel";
 import { useAssistantPanel } from "./assistant-panel-store";
@@ -52,6 +56,14 @@ beforeEach(async () => {
     }),
     activateKeepAwake: async () => {},
     deactivateKeepAwake: async () => {},
+    loadThinkingCue: async () => ({
+      durationMs: 0,
+      source: {
+        size: 0,
+        type: "audio/pcm;rate=16000;bits=16",
+        arrayBuffer: async () => new ArrayBuffer(0),
+      },
+    }),
   });
   runtime.registerSession({
     serverId: "host",
@@ -87,7 +99,7 @@ it("shows listening, recognition, the full transcript, thinking and reading in t
   act(() => runtime.onTranscriptionResult("host", transcript));
   expect(container.textContent).toContain(`识别结果：${transcript}`);
   act(() => runtime.onTurnEvent("host", "agent", "turn_started"));
-  expect(container.textContent).toContain("已发给 agent，正在思考");
+  expect(container.textContent).toContain("已发给智能体，正在思考");
   act(() => runtime.onAssistantAudioStarted("host"));
   expect(container.textContent).toContain("正在回复（朗读中）");
   expect(container.getBoundingClientRect().height).toBeLessThan(220);
@@ -175,11 +187,13 @@ it("opens and closes the global assistant panel without a selected task", async 
   try {
     act(() =>
       root.render(
-        <QueryClientProvider client={queryClient}>
-          <VoiceProvider>
-            <VoiceAssistantPanel />
-          </VoiceProvider>
-        </QueryClientProvider>,
+        <CoreRegistriesProvider>
+          <QueryClientProvider client={queryClient}>
+            <VoiceProvider>
+              <VoiceAssistantPanel />
+            </VoiceProvider>
+          </QueryClientProvider>
+        </CoreRegistriesProvider>,
       ),
     );
     act(() => useAssistantPanel.getState().setOpen(true));
@@ -223,4 +237,49 @@ it("shows Apple preparation, partial text, timing and actionable native errors",
   };
   renderSnapshot(failed);
   expect(container.textContent).toContain("本地语言模型不可用");
+});
+
+it("selects Taiwan dictation, restores automatic language, and preserves older overrides", async () => {
+  await page.viewport(900, 844);
+  const onChange = vi.fn();
+  function renderField(language: "system" | "zh-CN" | "zh-TW", value: string) {
+    act(() =>
+      root.render(
+        <CoreRegistriesProvider>
+          <PortalProvider>
+            <AppleSpeechLanguageField
+              language={language}
+              value={value}
+              disabled={false}
+              onChange={onChange}
+            />
+            <FloatingPanelPortalHost />
+          </PortalProvider>
+        </CoreRegistriesProvider>,
+      ),
+    );
+  }
+  const trigger = page.getByTestId("apple-speech-locale");
+  renderField("zh-CN", "");
+  await expect.element(trigger).toHaveTextContent("跟随界面 · 简体中文（中国大陆）");
+  await trigger.click();
+  const taiwan = page.getByRole("menuitem", { name: "繁體中文（台灣）", exact: true });
+  await expect.element(taiwan).toBeVisible();
+  await page.screenshot({ path: "../../.vitest-screenshots/apple-speech-language.png" });
+  await taiwan.click();
+  await expect.poll(() => onChange.mock.lastCall?.[0]).toBe("zh-TW");
+  renderField("zh-CN", "zh-TW");
+  await expect.element(trigger).toHaveTextContent("繁體中文（台灣）");
+  await trigger.click();
+  await page
+    .getByRole("menuitem", { name: "跟随界面 · 简体中文（中国大陆）", exact: true })
+    .click();
+  await expect.poll(() => onChange.mock.lastCall?.[0]).toBe("");
+  renderField("zh-TW", "");
+  await expect.element(trigger).toHaveTextContent("跟随界面 · 繁體中文（台灣）");
+  renderField("system", "");
+  await expect.element(trigger).toHaveTextContent("跟随系统语言");
+  renderField("zh-TW", "fr-CA");
+  await expect.element(trigger).toHaveTextContent("fr-CA");
+  expect(onChange).toHaveBeenCalledTimes(2);
 });

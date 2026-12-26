@@ -11,7 +11,7 @@ import { DensityIcon } from "@/components/ui/density-icon";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useOpenNewWorkspace } from "@/hooks/use-open-new-workspace";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { useSidebarWorkspacesList } from "@/hooks/use-sidebar-workspaces-list";
 import { builtinSidebarNavShortcutAction } from "@/sidebar-nav/model";
 import { settingsStyles } from "@/styles/settings";
@@ -25,14 +25,8 @@ import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useImportSession } from "@/hooks/use-import-session";
 import { useHostChooser } from "@/hosts/host-chooser";
 import { usePanelStore } from "@/stores/panel-store";
-import {
-  useIsCompactFormFactor,
-  HEADER_INNER_HEIGHT,
-  HEADER_INNER_HEIGHT_MOBILE,
-  HEADER_TOP_PADDING_MOBILE,
-} from "@/constants/layout";
+import { useIsCompactFormFactor, HEADER_INNER_HEIGHT } from "@/constants/layout";
 import { buildClientHostSettingsRoute, buildSettingsHostSectionRoute } from "@/utils/host-routes";
-import { WINDOW_CONTENT_DATASET } from "@/components/desktop/titlebar-drag-region";
 import { MobileHomeScreen } from "./mobile-home-screen";
 import { Button } from "@/components/ui/button";
 
@@ -104,11 +98,7 @@ export function OpenProjectScreen() {
   return (
     <View style={styles.container}>
       <MenuHeader borderless />
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        dataSet={WINDOW_CONTENT_DATASET}
-      >
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         <View style={styles.content}>
           <View style={styles.column}>
             <View style={styles.hero}>
@@ -362,11 +352,10 @@ const styles = StyleSheet.create((theme) => ({
     position: "relative",
     flexGrow: 1,
     flexShrink: 0,
-    justifyContent: { xs: "flex-start", md: "center" },
+    justifyContent: "center",
     alignItems: "center",
     gap: 0,
     padding: theme.spacing[6],
-    paddingTop: { xs: theme.spacing[12], md: theme.spacing[6] },
   },
   mobileSupport: {
     padding: theme.spacing[4],
@@ -472,10 +461,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   communityRow: {
     flexShrink: 0,
-    paddingBottom: {
-      xs: HEADER_INNER_HEIGHT_MOBILE + HEADER_TOP_PADDING_MOBILE + theme.spacing[2],
-      md: HEADER_INNER_HEIGHT + theme.spacing[2],
-    },
+    paddingBottom: HEADER_INNER_HEIGHT + theme.spacing[2],
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",

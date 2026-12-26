@@ -60,6 +60,36 @@ const zhCN: ConnectionResilienceResources = {
   },
 };
 
+const zhTW: ConnectionResilienceResources = {
+  outbox: {
+    waiting: "等待網路…",
+    failedRetry: "傳送失敗，點選再試一次",
+    retry: "再試一次",
+    edit: "編輯",
+    deliveryTimedOut: "主機一直無法連線，這條訊息沒有發出。",
+  },
+  permission: {
+    waiting: "將在網路還原後提交",
+    failed: "提交失敗，請再試一次。",
+  },
+  banner: {
+    offline: "已離線，還原後自動傳送",
+    unstable: "網路不穩定",
+  },
+  list: {
+    offlineTitle: "目前無網路連線",
+    offlineDescription: "請檢查網路設定，網路還原後將自動重連。",
+    offlineBanner: "目前無網路連線",
+    hostsOfflineTitle: "主機已離線",
+    hostsOfflineDescription: "暫時無法連線到主機，請檢查網路或主機狀態後再試一次。",
+  },
+  telemetry: {
+    title: "連線質量診斷資料",
+    description:
+      "分享中轉線路、延遲和斷線次數等連線統計，幫助改進連線穩定性。不包含 IP 位址、主機名、提示詞或程式碼。",
+  },
+};
+
 const ja: ConnectionResilienceResources = {
   outbox: {
     waiting: "ネットワークを待機中…",
@@ -278,6 +308,7 @@ const ar: ConnectionResilienceResources = {
 export const connectionResilience = {
   en: english,
   "zh-CN": zhCN,
+  "zh-TW": zhTW,
   ja,
   ko,
   es,

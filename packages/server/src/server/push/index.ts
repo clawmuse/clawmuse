@@ -9,6 +9,7 @@ import {
 } from "@getpaseo/protocol/notification-preferences";
 
 import { PushService, type PushPayload } from "./push-service.js";
+import { redactPushPayload } from "./redact.js";
 import { PushTokenStore } from "./token-store.js";
 
 export type { PushPayload };
@@ -28,6 +29,7 @@ export interface SendAgentPushEventInput {
 // tokens registered without explicit preferences retain the pre-v0.18 push filter.
 const LEGACY_PUSH_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   enabled: true,
+  hidePreviews: false,
   events: {
     agentPermission: true,
     agentError: false,
@@ -64,11 +66,28 @@ function allowsReason(
   if (explicit !== undefined) return explicit;
   if (reason === "running") return false;
   const hasStructuredPreferences =
-    preferences?.enabled !== undefined || preferences?.events || preferences?.plugins;
+    preferences?.enabled !== undefined ||
+    preferences?.hidePreviews !== undefined ||
+    preferences?.events ||
+    preferences?.plugins;
   const normalized = hasStructuredPreferences
     ? normalizeNotificationPreferences(preferences)
     : LEGACY_PUSH_NOTIFICATION_PREFERENCES;
   return shouldDeliverNotification(normalized, { kind: "agent", reason });
+}
+
+function isSubscriptionEligible(
+  preferences: NotificationPreferences,
+  rawPreferences: PushNotificationPreferences | undefined,
+  kind: NotificationKind | undefined,
+): boolean {
+  if (kind?.kind === "agent") {
+    return allowsReason(kind.reason, rawPreferences);
+  }
+  if (kind) {
+    return shouldDeliverNotification(preferences, kind);
+  }
+  return preferences.enabled;
 }
 
 export function createPushNotifications(options: {
@@ -96,22 +115,39 @@ export function createPushNotifications(options: {
     },
     async send(payload, kind) {
       const subscriptions = store.getActiveSubscriptions();
-      const tokens = subscriptions
-        .filter((entry) => {
-          const preferences =
-            entry.preferences !== undefined
-              ? normalizeNotificationPreferences(entry.preferences)
-              : LEGACY_PUSH_NOTIFICATION_PREFERENCES;
-          if (kind?.kind === "agent") return allowsReason(kind.reason, entry.preferences);
-          return kind ? shouldDeliverNotification(preferences, kind) : preferences.enabled;
-        })
-        .map((entry) => entry.token);
+      const fullTokens: string[] = [];
+      const redactedTokens: string[] = [];
+      for (const entry of subscriptions) {
+        const preferences =
+          entry.preferences !== undefined
+            ? normalizeNotificationPreferences(entry.preferences)
+            : LEGACY_PUSH_NOTIFICATION_PREFERENCES;
+        const eligible = isSubscriptionEligible(preferences, entry.preferences, kind);
+        if (!eligible) continue;
+        if (preferences.hidePreviews || entry.preferences?.showPreview === false) {
+          redactedTokens.push(entry.token);
+        } else {
+          fullTokens.push(entry.token);
+        }
+      }
       options.logger.info(
-        { tokenCount: tokens.length, activeTokenCount: subscriptions.length, kind },
+        {
+          tokenCount: fullTokens.length + redactedTokens.length,
+          fullTokenCount: fullTokens.length,
+          redactedTokenCount: redactedTokens.length,
+          activeTokenCount: subscriptions.length,
+          kind,
+        },
         "Sending push notification",
       );
-      if (tokens.length === 0) return;
-      await deliver(tokens, payload);
+      const deliveries: Promise<void>[] = [];
+      if (fullTokens.length > 0) {
+        deliveries.push(deliver(fullTokens, payload));
+      }
+      if (redactedTokens.length > 0) {
+        deliveries.push(deliver(redactedTokens, redactPushPayload(payload, kind)));
+      }
+      await Promise.all(deliveries);
     },
     hasAlertSubscriber(input) {
       return store.getActiveSubscriptions().some((subscription) => {
@@ -139,7 +175,7 @@ export function createPushNotifications(options: {
         if (suppressWhenActive && (input.focusedOnTarget || input.hasPresentClient)) {
           continue;
         }
-        if (prefs?.showPreview === false) {
+        if (prefs?.showPreview === false || prefs?.hidePreviews === true) {
           withoutPreviewTokens.push(subscription.token);
         } else {
           withPreviewTokens.push(subscription.token);

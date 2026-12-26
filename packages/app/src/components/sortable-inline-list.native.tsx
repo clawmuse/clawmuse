@@ -7,7 +7,7 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { View, type LayoutChangeEvent } from "react-native";
+import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   runOnJS,
@@ -22,9 +22,13 @@ import {
   type InlineItemSlot,
 } from "./drag-reorder/inline-drop";
 import type { DraggableRenderItemInfo } from "./draggable-list.types";
-import type { SortableInlineListProps } from "./sortable-inline-list.types";
+import type {
+  SortableInlineItemBounds,
+  SortableInlineItemStyle,
+  SortableInlineListProps,
+} from "./sortable-inline-list.types";
 
-export type { SortableInlineListProps };
+export type { SortableInlineItemStyle, SortableInlineListProps };
 
 const DEFAULT_ACTIVATION_DISTANCE = 6;
 const VERTICAL_FAIL_THRESHOLD = 14;
@@ -117,7 +121,32 @@ function SortableInlineNativeItem<T>({
   );
 }
 
-export function SortableInlineList<T>({
+export function SortableInlineList<T>(props: SortableInlineListProps<T>): ReactElement {
+  if (props.onDragEnd && !props.externalDndContext) {
+    return <StandaloneNativeSortableInlineList {...props} />;
+  }
+  const { data, keyExtractor, renderItem, itemStyle, onItemLayout } = props;
+  return (
+    <>
+      {data.map((item, index) => {
+        const id = keyExtractor(item, index);
+        return (
+          <SortableInlineListItem
+            key={id}
+            id={id}
+            item={item}
+            index={index}
+            renderItem={renderItem}
+            itemStyle={itemStyle}
+            onItemLayout={onItemLayout}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+function StandaloneNativeSortableInlineList<T>({
   data,
   keyExtractor,
   renderItem,
@@ -528,3 +557,48 @@ export function SortableInlineList<T>({
     </GestureDetector>
   );
 }
+function SortableInlineListItem<T>({
+  id,
+  item,
+  index,
+  renderItem,
+  itemStyle,
+  onItemLayout,
+}: {
+  id: string;
+  item: T;
+  index: number;
+  renderItem: (info: DraggableRenderItemInfo<T>) => ReactElement;
+  itemStyle?: SortableInlineItemStyle;
+  onItemLayout?: (id: string, bounds: SortableInlineItemBounds) => void;
+}): ReactElement {
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const { x, width } = event.nativeEvent.layout;
+      onItemLayout?.(id, { x, width });
+    },
+    [id, onItemLayout],
+  );
+  const info: DraggableRenderItemInfo<T> = {
+    item,
+    index,
+    drag: () => {},
+    isActive: false,
+  };
+  const wrapperStyle = useMemo(
+    () => (itemStyle ? [styles.item, itemStyle] : styles.item),
+    [itemStyle],
+  );
+  return (
+    <View onLayout={onItemLayout ? handleLayout : undefined} style={wrapperStyle}>
+      {renderItem(info)}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  item: {
+    flexDirection: "row",
+    flexGrow: 0,
+  },
+});

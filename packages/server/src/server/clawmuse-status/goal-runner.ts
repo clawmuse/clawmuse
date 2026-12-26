@@ -668,7 +668,7 @@ export class ClawMuseGoalRunner {
       ...(modeId ? { mode: modeId } : {}),
       unattended: false,
       promptFailure: "return-error",
-      notifyOnFinish: false,
+      subscribe: false,
     });
     if (created.initialPromptError) {
       throw created.initialPromptError;

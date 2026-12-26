@@ -30,6 +30,7 @@ import {
   DaemonPasswordError,
   type DaemonPasswordStatus,
 } from "../../auth/daemon-password-store.js";
+import { PermissionCeilingError, type DaemonPermission } from "../../authorization/index.js";
 
 export interface DaemonRuntimeConfig {
   listen: string | null;
@@ -73,8 +74,11 @@ export interface DaemonSessionOptions {
   daemonRuntimeConfig: DaemonRuntimeConfig | undefined;
   listAgents: () => ManagedAgent[];
   listProjects: () => Promise<PersistedProjectRecord[]>;
-  listWorkspaces: () => Promise<PersistedWorkspaceRecord[]>;
-  listProviderAvailability: () => Promise<ProviderAvailability[]>;
+  countWorkspaces: () => Promise<number>;
+  listActiveWorkspaces: () => Promise<PersistedWorkspaceRecord[]>;
+  listProviderAvailability: (options?: {
+    forceRefresh?: boolean;
+  }) => Promise<ProviderAvailability[]>;
   /** Why this host's terminals cannot be served (held by a newer Paseo's worker), if so. */
   getTerminalsUnavailable?: () => string | null;
   getWebSocketRuntimeMetrics?: () => DaemonWebSocketRuntimeDiagnosticSnapshot | null;
@@ -87,6 +91,7 @@ export interface DaemonSessionOptions {
     currentPassword?: string;
   }) => Promise<{ passwordConfigured: boolean; disconnectedSessionCount: number }>;
   logger: pino.Logger;
+  getPermissions: () => readonly DaemonPermission[];
   hubRelationships?: HubRelationshipManagement;
   reloadConfig: () => Promise<DaemonConfigReloadResult>;
   probeRelayEndpoints?: () => Promise<RegionalRelaySelection>;
@@ -108,8 +113,11 @@ export class DaemonSession {
   private readonly daemonRuntimeConfig: DaemonRuntimeConfig | undefined;
   private readonly listAgents: () => ManagedAgent[];
   private readonly listProjects: () => Promise<PersistedProjectRecord[]>;
-  private readonly listWorkspaces: () => Promise<PersistedWorkspaceRecord[]>;
-  private readonly listProviderAvailability: () => Promise<ProviderAvailability[]>;
+  private readonly countWorkspaces: () => Promise<number>;
+  private readonly listActiveWorkspaces: () => Promise<PersistedWorkspaceRecord[]>;
+  private readonly listProviderAvailability: (options?: {
+    forceRefresh?: boolean;
+  }) => Promise<ProviderAvailability[]>;
   private readonly getTerminalsUnavailable: () => string | null;
   private readonly getWebSocketRuntimeMetrics: () => DaemonWebSocketRuntimeDiagnosticSnapshot | null;
   private readonly getObservationMetrics: DaemonSessionOptions["getObservationMetrics"];
@@ -118,6 +126,7 @@ export class DaemonSession {
   private readonly getPasswordStatus: DaemonSessionOptions["getPasswordStatus"];
   private readonly setDaemonPassword: DaemonSessionOptions["setDaemonPassword"];
   private readonly logger: pino.Logger;
+  private readonly getPermissions: () => readonly DaemonPermission[];
   private readonly selfUpdate: DaemonSelfUpdateSessionController;
   private readonly hubRelationships: HubRelationshipManagement | null;
   private readonly reloadConfig: () => Promise<DaemonConfigReloadResult>;
@@ -132,7 +141,8 @@ export class DaemonSession {
     this.daemonRuntimeConfig = options.daemonRuntimeConfig;
     this.listAgents = options.listAgents;
     this.listProjects = options.listProjects;
-    this.listWorkspaces = options.listWorkspaces;
+    this.countWorkspaces = options.countWorkspaces;
+    this.listActiveWorkspaces = options.listActiveWorkspaces;
     this.listProviderAvailability = options.listProviderAvailability;
     this.getTerminalsUnavailable = options.getTerminalsUnavailable ?? (() => null);
     this.getWebSocketRuntimeMetrics = options.getWebSocketRuntimeMetrics ?? (() => null);
@@ -142,6 +152,7 @@ export class DaemonSession {
     this.getPasswordStatus = options.getPasswordStatus;
     this.setDaemonPassword = options.setDaemonPassword;
     this.logger = options.logger;
+    this.getPermissions = options.getPermissions;
     this.hubRelationships = options.hubRelationships ?? null;
     this.reloadConfig = options.reloadConfig;
     this.probeRelayEndpoints =
@@ -176,6 +187,7 @@ export class DaemonSession {
           hubUrl: msg.hubUrl,
           token: msg.token,
           permissions: msg.permissions,
+          callerPermissions: this.getPermissions,
         });
         this.host.emit({
           type: "hub.management.daemon.connect.response",
@@ -187,6 +199,7 @@ export class DaemonSession {
         const status = await this.hubRelationships.updatePermissions({
           grant: msg.grant,
           revoke: msg.revoke,
+          callerPermissions: this.getPermissions,
         });
         this.host.emit({
           type: "hub.management.daemon.permissions.update.response",
@@ -214,7 +227,7 @@ export class DaemonSession {
           requestId: msg.requestId,
           requestType: msg.type,
           error: error instanceof Error ? error.message : String(error),
-          code: "handler_error",
+          code: error instanceof PermissionCeilingError ? "access_denied" : "handler_error",
         },
       });
     }
@@ -301,7 +314,11 @@ export class DaemonSession {
     try {
       const pidInfo = await getPidLockInfo(this.paseoHome);
       const availability =
-        msg.includeProviders === false ? [] : await this.listProviderAvailability();
+        msg.includeProviders === false
+          ? []
+          : await this.listProviderAvailability(
+              msg.forceRefresh ? { forceRefresh: true } : undefined,
+            );
       const providers = availability.map((p) => ({
         provider: p.provider,
         available: p.available,
@@ -500,7 +517,8 @@ export class DaemonSession {
         daemonRuntimeConfig: this.daemonRuntimeConfig,
         listAgents: this.listAgents,
         listProjects: this.listProjects,
-        listWorkspaces: this.listWorkspaces,
+        countWorkspaces: this.countWorkspaces,
+        listActiveWorkspaces: this.listActiveWorkspaces,
         listProviderAvailability: this.listProviderAvailability,
         getWebSocketRuntimeMetrics: this.getWebSocketRuntimeMetrics,
         getObservationMetrics: this.getObservationMetrics,

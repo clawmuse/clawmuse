@@ -49,8 +49,8 @@ export function useOpenNewWorkspace(onBeforeNavigate?: () => void) {
       router.push(
         buildNewWorkspaceRoute({
           serverId,
-          sourceDirectory: workspace.projectRootPath,
-          projectId: workspace.projectId,
+          sourceDirectory: workspace.projectRootPath ?? undefined,
+          projectId: workspace.projectId ?? undefined,
         }),
       );
       return;

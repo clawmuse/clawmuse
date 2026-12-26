@@ -1,8 +1,8 @@
 import { pathToFileURL } from "node:url";
+import { getDesktopLaunchArgs } from "../../desktop-launch-args.js";
 import { resolvePassthroughCliEntrypoint } from "./entrypoints.js";
 
 const DESKTOP_CLI_ENV = "PASEO_DESKTOP_CLI";
-const IGNORED_ARG_PREFIXES = ["-psn_", "--class=", "--no-sandbox", "--remote-debugging-port="];
 
 export type PassthroughCliRunner = (argv: string[]) => Promise<number>;
 
@@ -11,19 +11,18 @@ export function parsePassthroughCliArgs(input: {
   isDefaultApp: boolean;
   forceCli: boolean;
 }): string[] | null {
-  const startIndex = input.isDefaultApp ? 2 : 1;
-  const effective: string[] = [];
-
-  for (const arg of input.argv.slice(startIndex)) {
-    // NSIS passes this marker when reopening the GUI after an update.
-    if (!input.forceCli && arg === "--updated") {
-      continue;
-    }
-    if (IGNORED_ARG_PREFIXES.some((prefix) => arg.startsWith(prefix))) {
-      continue;
-    }
-    effective.push(arg);
-  }
+  const launchArgs = getDesktopLaunchArgs(input);
+  // NSIS passes this marker when reopening the GUI after an update.
+  const effective = input.forceCli
+    ? launchArgs
+    : (() => {
+        const terminator = launchArgs.indexOf("--");
+        const end = terminator === -1 ? launchArgs.length : terminator;
+        return [
+          ...launchArgs.slice(0, end).filter((arg) => arg !== "--updated"),
+          ...launchArgs.slice(end),
+        ];
+      })();
 
   if (input.forceCli) {
     return effective;

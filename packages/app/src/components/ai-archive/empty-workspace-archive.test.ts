@@ -63,8 +63,10 @@ function createHarness(options?: {
         requestId: "req-1",
         isGit: true as const,
         repoRoot: workspace.workspaceDirectory,
-        mainRepoRoot: workspace.projectRootPath,
-        isPaseoOwnedWorktree: workspace.workspaceKind === "worktree",
+        mainRepoRoot: workspace.projectRootPath ?? workspace.workspaceDirectory,
+        isPaseoOwnedWorktree: true as const,
+        comparisonBaseRef: null,
+        baseRefExact: null,
         currentBranch: "main",
         baseRef: "main",
         aheadBehind: { ahead: 0, behind: 0 },
@@ -95,7 +97,10 @@ function createHarness(options?: {
   const redirectIfActive = vi.fn(() => false);
   const archiveWorkspaceDep = vi.fn(async () => {
     if (options?.archiveError) throw options.archiveError;
-    return options?.archiveOutcome ?? "archived";
+    const outcome = options?.archiveOutcome ?? "archived";
+    return outcome === "canceled"
+      ? ({ status: "canceled" } as const)
+      : ({ status: "archived", directoryLeftBehind: null } as const);
   });
   const purgeWorkspaceLayout = vi.fn();
 

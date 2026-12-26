@@ -19,6 +19,7 @@ import { SchedulesTable, type ScheduleRowView } from "@/components/schedules/sch
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { useProjects } from "@/hooks/use-projects";
 import {
@@ -131,17 +132,15 @@ function SchedulesScreenContent(): ReactElement {
     const now = Date.now();
     return schedules.map((schedule) => ({
       schedule,
-      resolved: resolveSchedule(
-        {
-          schedule,
-          serverId: schedule.serverId,
-          now,
-          agentsByKey,
-          projectNameByCwd,
-          agentDataLoaded: agentDirReadyHosts.has(schedule.serverId),
-        },
+      resolved: resolveSchedule({
+        schedule,
+        serverId: schedule.serverId,
+        now,
+        agentsByKey,
+        projectNameByCwd,
+        agentDataLoaded: agentDirReadyHosts.has(schedule.serverId),
         t,
-      ),
+      }),
     }));
   }, [schedules, agentsByKey, projectNameByCwd, agentDirReadyHosts, t]);
 
@@ -250,18 +249,18 @@ function SchedulesScreenBody({
   onEdit: (schedule: AggregatedSchedule) => void;
 }): ReactElement {
   const { t } = useTranslation();
-  const statusFilterOptions = [
-    {
-      value: "runnable" as const,
-      label: t("schedules.filters.active"),
-      testID: "schedules-filter-active",
-    },
-    {
-      value: "ended" as const,
-      label: t("schedules.filters.ended"),
-      testID: "schedules-filter-ended",
-    },
-  ];
+  const isCompact = useIsCompactFormFactor();
+  const statusOptions = useMemo<{ value: ScheduleBucket; label: string; testID: string }[]>(
+    () => [
+      {
+        value: "runnable",
+        label: t("schedules.filters.active"),
+        testID: "schedules-filter-active",
+      },
+      { value: "ended", label: t("schedules.filters.ended"), testID: "schedules-filter-ended" },
+    ],
+    [t],
+  );
   const bodyState = resolveSchedulesScreenBodyState({
     loadState,
     showLoadError,
@@ -330,7 +329,12 @@ function SchedulesScreenBody({
     schedulesContent = <SchedulesEndedEmptyState />;
   } else {
     schedulesContent = (
-      <View style={styles.filterEmpty}>
+      <View
+        style={[
+          styles.filterEmpty,
+          isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide,
+        ]}
+      >
         <SchedulesEmptyState onCreate={onCreate} testID="schedules-empty" />
       </View>
     );
@@ -338,7 +342,12 @@ function SchedulesScreenBody({
 
   return (
     <View style={styles.body}>
-      <View style={styles.filterRow}>
+      <View
+        style={[
+          styles.filterRow,
+          isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide,
+        ]}
+      >
         <View style={styles.filterRowControls}>
           {showHostFilter ? (
             <HostFilter
@@ -351,7 +360,7 @@ function SchedulesScreenBody({
           <SegmentedControl
             value={statusFilter}
             onValueChange={onStatusFilterChange}
-            options={statusFilterOptions}
+            options={statusOptions}
             testID="schedules-status-filter"
           />
         </View>
@@ -397,8 +406,14 @@ function SchedulesEmptyState({
 
 function SchedulesEndedEmptyState(): ReactElement {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   return (
-    <View style={styles.filterEmpty}>
+    <View
+      style={[
+        styles.filterEmpty,
+        isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide,
+      ]}
+    >
       <View style={styles.endedEmptyState}>
         <CalendarClock size={styles.emptyIcon.width} color={styles.emptyIcon.color} />
         <Text style={styles.emptyTitle}>{t("schedules.endedEmptyTitle")}</Text>
@@ -413,8 +428,9 @@ function ScheduleHostWarningsBanner({
   warnings: ScheduleHostWarning[];
 }): ReactElement {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   return (
-    <View style={styles.errorsBannerWrap}>
+    <View style={isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide}>
       <View style={styles.errorsBanner} testID="schedules-host-errors">
         {warnings.map((warning) => (
           <Text key={warning.serverId} style={styles.errorsBannerText}>
@@ -447,12 +463,18 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[6],
     padding: theme.spacing[6],
   },
+  horizontalGutterCompact: {
+    paddingHorizontal: theme.spacing[3],
+  },
+  horizontalGutterWide: {
+    paddingHorizontal: theme.spacing[6],
+  },
   filterRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    flexWrap: "wrap",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
   },
   filterRowControls: {
@@ -472,9 +494,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },
-  errorsBannerWrap: {
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
-  },
   errorsBanner: {
     borderWidth: 1,
     borderColor: theme.colors.border,
@@ -488,7 +507,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   filterEmpty: {
     flexGrow: 1,
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingVertical: theme.spacing[6],
     alignItems: "center",
     justifyContent: "center",

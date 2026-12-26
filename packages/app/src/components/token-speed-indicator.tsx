@@ -92,7 +92,7 @@ export function TokenSpeedIndicator({
           {label}
         </PressHighlight>
         <DetailsSheet open={isSheetOpen} onClose={closeSheet} title={t("tokenSpeed.title")}>
-          <TokenSpeedDetails speed={speed} showTitle={false} />
+          <TokenSpeedDetails speed={speed} showTitle={false} isRunning={isRunning} />
         </DetailsSheet>
       </>
     );
@@ -113,7 +113,7 @@ export function TokenSpeedIndicator({
           </PressHighlight>
         </TooltipTrigger>
         <TooltipContent side="top" align="center" offset={8} style={styles.popover}>
-          <TokenSpeedDetails speed={speed} showTitle />
+          <TokenSpeedDetails speed={speed} showTitle isRunning={isRunning} />
         </TooltipContent>
       </Tooltip>
     );
@@ -134,7 +134,7 @@ export function TokenSpeedIndicator({
         testID="token-speed-popover"
         style={styles.popover}
       >
-        <TokenSpeedDetails speed={speed} showTitle />
+        <TokenSpeedDetails speed={speed} showTitle isRunning={isRunning} />
       </HoverCardContent>
     </HoverCard>
   );

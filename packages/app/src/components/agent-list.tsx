@@ -168,6 +168,13 @@ function SessionRowTrailingAttention({
   );
 }
 
+function resolveSessionRowLayoutStyles(isMobile: boolean) {
+  return {
+    row: isMobile ? styles.rowCompact : styles.rowWide,
+    workspaceTitle: isMobile ? styles.workspaceTitleTextCompact : styles.workspaceTitleTextWide,
+  };
+}
+
 function SessionRow({
   agent,
   search,
@@ -207,14 +214,17 @@ function SessionRow({
     [search, workspaceName, agent.title, branch, projectName],
   );
 
+  const layoutStyles = resolveSessionRowLayoutStyles(isMobile);
+
   const pressableStyle = useCallback(
     ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.row,
+      layoutStyles.row,
       isSelected && styles.rowSelected,
       Boolean(hovered) && styles.rowHovered,
       pressed && styles.rowPressed,
     ],
-    [isSelected],
+    [isSelected, layoutStyles.row],
   );
 
   const handlePress = useCallback(() => onPress(agent), [onPress, agent]);
@@ -251,7 +261,7 @@ function SessionRow({
           <HighlightedText
             text={workspaceName || projectName}
             ranges={workspaceName ? ranges.workspace : ranges.project}
-            style={styles.workspaceTitleText}
+            style={[styles.workspaceTitleText, layoutStyles.workspaceTitle]}
             numberOfLines={1}
             testID={`agent-row-workspace-${agent.serverId}-${agent.id}`}
           />
@@ -444,7 +454,9 @@ export function AgentList({
       if (item.type === "header") {
         return (
           <View style={styles.sectionHeading}>
-            <Text style={styles.sectionTitle}>{formatDateSectionLabel(t, item.section)}</Text>
+            <Text style={[styles.sectionTitle, isMobile ? styles.sectionTitleCompact : null]}>
+              {formatDateSectionLabel(t, item.section)}
+            </Text>
           </View>
         );
       }
@@ -506,7 +518,10 @@ export function AgentList({
       <FlatList
         data={flatItems}
         style={styles.list}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          isMobile ? styles.listContentCompact : styles.listContentWide,
+        ]}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
         showsVerticalScrollIndicator={false}
@@ -560,13 +575,15 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
   },
   listContent: {
-    paddingHorizontal: {
-      xs: theme.spacing[3],
-      md: theme.spacing[6],
-    },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
     gap: theme.spacing[1],
+  },
+  listContentCompact: {
+    paddingHorizontal: theme.spacing[3],
+  },
+  listContentWide: {
+    paddingHorizontal: theme.spacing[6],
   },
   sectionHeading: {
     marginTop: theme.spacing[2],
@@ -578,22 +595,25 @@ const styles = StyleSheet.create((theme) => ({
   },
   sectionTitle: {
     ...densityText(theme, "footnote"),
-    fontWeight: { xs: theme.fontWeight.semibold, md: theme.fontWeight.medium },
+    fontWeight: theme.fontWeight.medium,
     color: theme.colors.foregroundMuted,
+  },
+  sectionTitleCompact: {
+    fontWeight: theme.fontWeight.semibold,
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: theme.spacing[2],
     paddingHorizontal: theme.spacing[3],
-    borderRadius: {
-      xs: theme.borderRadius.lg,
-      md: 0,
-    },
-    marginBottom: {
-      xs: theme.spacing[1],
-      md: 0,
-    },
+  },
+  rowCompact: {
+    borderRadius: theme.borderRadius.lg,
+    marginBottom: theme.spacing[1],
+  },
+  rowWide: {
+    borderRadius: 0,
+    marginBottom: 0,
   },
   rowContent: {
     flex: 1,
@@ -618,10 +638,16 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   workspaceTitleText: {
-    flexShrink: { xs: 1, md: 0 },
-    maxWidth: { xs: "100%", md: 320 },
     ...densityText(theme, "listTitle"),
     color: theme.colors.foreground,
+  },
+  workspaceTitleTextCompact: {
+    flexShrink: 1,
+    maxWidth: "100%",
+  },
+  workspaceTitleTextWide: {
+    flexShrink: 0,
+    maxWidth: 320,
   },
   rowMetaRow: {
     flexDirection: "row",

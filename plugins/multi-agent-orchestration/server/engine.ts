@@ -1,5 +1,6 @@
 import type {
   AgentToolDefinition,
+  PluginHookChecks,
   PluginHookContext,
   PluginHookEvents,
   PluginHookRequests,
@@ -90,7 +91,7 @@ export interface OrchestrationEngine {
     paseo: PaseoApi,
   ): Promise<{ agentId: string; text: string; clientMessageId?: string } | undefined>;
   handleAgentPermissionBefore(
-    event: PluginHookEvents["agent.permission.before"],
+    event: PluginHookChecks["agent.permission.before"]["payload"],
     paseo: PaseoApi,
   ): Promise<void>;
   handleAgentPermissionAfter(

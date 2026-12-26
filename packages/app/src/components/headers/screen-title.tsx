@@ -1,7 +1,8 @@
 import { useMemo, type ReactNode } from "react";
 import { Text, type StyleProp, type TextStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { densityText } from "@/styles/density";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { MOBILE_TYPOGRAPHY, MOBILE_UI_FONT_SIZE } from "@/styles/theme";
 
 interface ScreenTitleProps {
   children: ReactNode;
@@ -16,7 +17,11 @@ interface ScreenTitleProps {
  * HeaderIconBadge) — never nested inside this component.
  */
 export function ScreenTitle({ children, numberOfLines = 1, testID, style }: ScreenTitleProps) {
-  const combinedStyle = useMemo(() => [styles.text, style], [style]);
+  const isCompact = useIsCompactFormFactor();
+  const combinedStyle = useMemo(
+    () => [styles.text, isCompact ? styles.textCompact : styles.textWide, style],
+    [isCompact, style],
+  );
   return (
     <Text style={combinedStyle} numberOfLines={numberOfLines} testID={testID}>
       {children}
@@ -24,15 +29,24 @@ export function ScreenTitle({ children, numberOfLines = 1, testID, style }: Scre
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  text: {
-    flexShrink: 1,
-    minWidth: 0,
-    ...densityText(theme, "title"),
-    fontWeight: {
-      xs: theme.fontWeight.semibold,
-      md: theme.fontWeight.medium,
+const styles = StyleSheet.create((theme) => {
+  const compactScale = theme.fontSize.base / MOBILE_UI_FONT_SIZE;
+  return {
+    text: {
+      flexShrink: 1,
+      minWidth: 0,
+      fontFamily: theme.fontFamily.ui,
+      color: theme.colors.foreground,
     },
-    color: theme.colors.foreground,
-  },
-}));
+    textCompact: {
+      fontSize: Math.round(MOBILE_TYPOGRAPHY.title.fontSize * compactScale),
+      lineHeight: Math.round(MOBILE_TYPOGRAPHY.title.lineHeight * compactScale),
+      fontWeight: theme.fontWeight.semibold,
+    },
+    textWide: {
+      fontSize: theme.fontSize.base,
+      lineHeight: Math.round(theme.fontSize.base * 1.4),
+      fontWeight: theme.fontWeight.medium,
+    },
+  };
+});

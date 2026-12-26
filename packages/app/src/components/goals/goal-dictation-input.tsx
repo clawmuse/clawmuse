@@ -59,7 +59,12 @@ export function GoalDictationInput({
     },
     [onChangeText],
   );
-  const dictation = useDictation({ client, onTranscript, enableDuration: true });
+  const dictation = useDictation({
+    client,
+    targetKey: `goal:${source?.serverId ?? "none"}`,
+    onTranscript,
+    enableDuration: true,
+  });
   const start = useCallback(() => {
     void dictation.startDictation();
   }, [dictation]);
@@ -111,7 +116,7 @@ export function GoalDictationInput({
             {t("clawmuseStatus.goals.dictate")}
           </Button>
         )}
-        {dictation.status === "failed" ? (
+        {dictation.status.kind === "failed" ? (
           <Button size="sm" variant="outline" onPress={retry}>
             {t("message.dictation.retry")}
           </Button>

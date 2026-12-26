@@ -61,7 +61,10 @@ test("starts over on the first text after a turn without a turn start", () => {
   vi.setSystemTime(1_000);
   estimator.observe({ type: "turn_completed", provider: PROVIDER });
   vi.setSystemTime(5_000);
-  estimator.observe(text("x y"));
+  estimator.observe(text("x"));
+  // Past the 300ms backlog window, streamed tokens become visible and the prior turn's 5 tokens are gone.
+  vi.setSystemTime(5_500);
+  estimator.observe(text("y z"));
 
   expect(estimator.snapshot()).toMatchObject({ tokens: 2, streaming: true });
 });

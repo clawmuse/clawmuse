@@ -76,10 +76,10 @@ module.exports = async function () {
     config.mac.bundleVersion = String(Number(dateBuild[2]));
     config.mac.extendInfo = { ClawMuseReleaseVersion: version };
   }
+  const signMacApp = require("./scripts/mac-sign.js");
   config.mac.sign = async (options) => {
-    const { signAsync } = require("@electron/osx-sign");
     const originalIgnore = options.ignore;
-    return signAsync({
+    return signMacApp({
       ...options,
       ignore: (file) => Boolean(originalIgnore?.(file)) || !isMacCodePath(file),
     });

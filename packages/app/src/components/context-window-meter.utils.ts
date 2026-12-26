@@ -64,18 +64,22 @@ export interface TokenSpeedFigures {
 }
 
 /**
- * Everything the speed popover shows, formatted. The session totals cover completed turns, so a
- * streaming turn is added on top to keep the session average current.
+ * Everything the speed popover shows, formatted. The session totals cover completed turns, so an
+ * in-flight turn (whether actively streaming or paused on a tool call) is added on top to keep the
+ * session average current.
  */
-export function buildTokenSpeedFigures(speed: AgentTokenSpeed): TokenSpeedFigures {
-  const pendingTokens = speed.streaming ? speed.tokens : 0;
-  const pendingElapsedMs = speed.streaming ? speed.elapsedMs : 0;
+export function buildTokenSpeedFigures(
+  speed: AgentTokenSpeed,
+  isTurnActive = speed.streaming,
+): TokenSpeedFigures {
+  const pendingTokens = isTurnActive ? speed.tokens : 0;
+  const pendingElapsedMs = isTurnActive ? speed.elapsedMs : 0;
   const hasSession = speed.sessionTokens !== undefined && speed.sessionElapsedMs !== undefined;
   const sessionTokens = (speed.sessionTokens ?? 0) + pendingTokens;
   const sessionElapsedMs = (speed.sessionElapsedMs ?? 0) + pendingElapsedMs;
   const hasSessionFigures = hasSession && sessionTokens > 0 && sessionElapsedMs > 0;
   return {
-    current: formatLiveTokenRate(speed),
+    current: isTurnActive ? formatLiveTokenRate(speed) : null,
     turnAverage: speed.average > 0 ? formatTokenRate(speed.average) : null,
     peak: speed.peak !== undefined ? formatTokenRate(speed.peak) : null,
     low: speed.low !== undefined ? formatTokenRate(speed.low) : null,

@@ -22,7 +22,7 @@ enum ClawMuseAgentActivityPalette {
 
 // Why: `en.lproj` is the development language, so the in-code fallbacks are the
 // English strings. They only surface if Localizable.strings failed to copy into
-// the bundle; zh-Hans.lproj carries the Chinese.
+// the bundle.
 enum ClawMuseAgentActivityCopy {
   static let title = localized("CLAWMUSE_LIVE_ACTIVITY_TITLE", fallback: "ClawMuse remote tasks")
   static let running = localized("CLAWMUSE_LIVE_ACTIVITY_RUNNING", fallback: "Running")

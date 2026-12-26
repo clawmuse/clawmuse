@@ -32,8 +32,84 @@ const resolvePackageEntry = (packageName: string) => {
     : path.resolve(rootNodeModules, packageName);
 };
 
+const LUCIDE_CATALOG_ID = "\0lucide-catalog";
+const LUCIDE_ICON_ID_PREFIX = "\0lucide-icon:";
+// Draws a span named after the icon file, `arrow-down-0-1` as `ArrowDown01`.
+const LUCIDE_STUB_SOURCE = `import { createElement, forwardRef } from "react";
+function pascalIconName(file) {
+  return file.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join("");
+}
+function lucideIconStub(file) {
+  const name = pascalIconName(file);
+  return function LucideIconStub({ color, size }) {
+    return createElement("span", { "data-icon": name, color, size });
+  };
+}
+export function createLucideIcon(iconName) {
+  const name = pascalIconName(iconName);
+  const Icon = forwardRef(function AppLucideStub({ color, size }, _ref) {
+    return createElement("span", { "data-icon": name, color, size });
+  });
+  Icon.displayName = name;
+  return Icon;
+}
+export function useLucideContext() {
+  return { strokeWidth: 2 };
+}
+export function LucideProvider({ children }) {
+  return children ?? null;
+}`;
+
 export default defineConfig({
+  ...(process.env.PASEO_VITEST_CACHE_DIR ? { cacheDir: process.env.PASEO_VITEST_CACHE_DIR } : {}),
   plugins: [
+    {
+      name: "lucide-icon-stubs",
+      enforce: "pre",
+      // The real icons draw through react-native-svg. A test draws a span that names its icon, so
+      // it can assert which icon a surface chose. The catalog exports the real barrel's names over
+      // those spans, so name lookups see every Lucide icon.
+      resolveId(source) {
+        if (source === "lucide-react-native") return LUCIDE_CATALOG_ID;
+        const icon = /^lucide-react-native\/icons\/([\w-]+)$/.exec(source);
+        if (!icon) return;
+        // A misspelled icon file fails here as it does in Metro.
+        const file = path.resolve(
+          resolvePackageEntry("lucide-react-native"),
+          `dist/esm/icons/${icon[1]}.mjs`,
+        );
+        if (!fs.existsSync(file)) throw new Error(`lucide-react-native has no icon "${icon[1]}"`);
+        return `${LUCIDE_ICON_ID_PREFIX}${icon[1]}`;
+      },
+      load(id) {
+        if (id.startsWith(LUCIDE_ICON_ID_PREFIX)) {
+          const file = id.slice(LUCIDE_ICON_ID_PREFIX.length);
+          return `${LUCIDE_STUB_SOURCE}\nexport default lucideIconStub(${JSON.stringify(file)});`;
+        }
+        if (id !== LUCIDE_CATALOG_ID) return;
+        const barrel = fs.readFileSync(
+          path.resolve(
+            resolvePackageEntry("lucide-react-native"),
+            "dist/esm/lucide-react-native.mjs",
+          ),
+          "utf8",
+        );
+        const exports = [
+          ...barrel.matchAll(/^export \{([^}]*)\} from '\.\/icons\/([\w-]+)\.mjs';$/gm),
+        ];
+        return [
+          LUCIDE_STUB_SOURCE,
+          ...exports.map(
+            ([, names, file], index) =>
+              `const icon${index} = lucideIconStub(${JSON.stringify(file)});\nexport { ${[
+                ...names.matchAll(/default as (\w+)/g),
+              ]
+                .map(([, name]) => `icon${index} as ${name}`)
+                .join(", ")} };`,
+          ),
+        ].join("\n");
+      },
+    },
     {
       name: "bundle-expo-runtime",
       // Expo initializes import.meta through a literal require of TypeScript.
@@ -142,9 +218,12 @@ export default defineConfig({
             "plugins/**/*.{test,spec}.ts",
             "scripts/**/*.{test,spec}.ts",
             "modules/**/*.{test,spec}.{ts,tsx}",
+            "bundler/**/*.{test,spec}.{ts,tsx}",
+            "plugins/**/*.{test,spec}.{ts,tsx}",
             "native-release-version.test.ts",
             "app.config.test.ts",
             "vitest-environment.test.ts",
+            "android-markdown-keep-rules.test.ts",
           ],
           setupFiles: [path.resolve(__dirname, "vitest.setup.ts")],
           exclude: [...configDefaults.exclude, "e2e/**", "src/**/*.browser.{test,spec}.{ts,tsx}"],
@@ -161,19 +240,34 @@ export default defineConfig({
               find: /^@legendapp\/list\/react-native$/,
               replacement: path.resolve(rootNodeModules, "@legendapp/list/react-native.mjs"),
             },
+            // The same for the draggable list: its patch changes the source Metro loads, not the
+            // built `lib/module` copy.
+            {
+              find: /^react-native-draggable-flatlist$/,
+              replacement: path.resolve(
+                rootNodeModules,
+                "react-native-draggable-flatlist/src/index.tsx",
+              ),
+            },
           ],
         },
         test: {
           name: "browser",
           fileParallelism: false,
           include: ["src/**/*.browser.{test,spec}.{ts,tsx}"],
+          setupFiles: [path.resolve(__dirname, "vitest.browser.setup.ts")],
           browser: {
             enabled: true,
             provider: playwright({
-              // Exercise real WebGL glyph rendering on GPU-less CI runners.
-              launchOptions: { args: ["--enable-unsafe-swiftshader"] },
+              launchOptions: {
+                args: [
+                  // Exercise real WebGL glyph rendering on GPU-less CI runners.
+                  "--enable-unsafe-swiftshader",
+                ],
+              },
             }),
             headless: true,
+            viewport: { width: 1280, height: 800 },
             connectTimeout: 180_000,
             instances: [{ browser: "chromium" }],
             screenshotDirectory: ".vitest-screenshots",
@@ -189,7 +283,9 @@ export default defineConfig({
      * keeps `process.send` intact so the app tests can boot before hitting the intentional failures.
      */
     pool: "forks",
-    maxWorkers: 2,
+    // On 4-CPU CI runners, capping unit tests at 2 workers leaves half the machine idle.
+    // Browser shards set fileParallelism: false and manage their own concurrency in run-tests.mjs.
+    maxWorkers: process.env.CI ? "100%" : 2,
     server: {
       deps: {
         fallbackCJS: true,
@@ -235,10 +331,16 @@ export default defineConfig({
       // Loaded by the reanimated-web-style-helpers plugin, which the dependency scan does not see.
       "react-native-web/dist/exports/StyleSheet/compiler/createReactDOMStyle",
       "react-native-web/dist/exports/StyleSheet/preprocess",
+      // Dynamically imported by the excluded react-native-enriched-markdown package;
+      // pre-optimizing avoids mid-suite Vite re-optimization invalidating browser imports.
+      "katex",
     ],
     exclude: [
       // Plugin UI exports are host-supplied declarations. Surface tests bind the real host UI.
       "@getpaseo/plugin/client/ui",
+      // Native only, and faked by the one test that loads the native text input. Bundling it fails
+      // on its imports of React Native internals.
+      "@mattermost/react-native-paste-input",
       "react-native-enriched-markdown",
       "expo",
       "expo-blur",
@@ -248,6 +350,7 @@ export default defineConfig({
       "react-native-reanimated",
       "react-native-gesture-handler",
       "react-native-keyboard-controller",
+      "react-native-draggable-flatlist",
     ],
   },
   // babel-preset-expo compiles JSX with the automatic runtime, so app modules don't import React.
@@ -370,10 +473,6 @@ export default defineConfig({
       {
         find: /^@react-native-async-storage\/async-storage$/,
         replacement: path.resolve(__dirname, "test-stubs/async-storage.ts"),
-      },
-      {
-        find: /^lucide-react-native$/,
-        replacement: path.resolve(__dirname, "test-stubs/lucide-react-native.ts"),
       },
     ],
   },

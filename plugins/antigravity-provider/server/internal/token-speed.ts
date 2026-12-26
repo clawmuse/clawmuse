@@ -1,199 +1,98 @@
+import {
+  AcpGenerationTiming,
+  estimateWordTokens,
+  type AcpRawTurnUsage,
+  type AcpRequestUsage,
+  type AcpToolCallStatus,
+} from "@getpaseo/plugin/server/acp";
 import type { ProviderTokenSpeed } from "@getpaseo/plugin/server/provider";
-import { unrefTimer } from "./data-dir.js";
 
-const WINDOW_MS = 1_000;
-const MIN_SPAN_MS = 100;
-const MIN_WINDOW_TOKENS = 5;
-const COMPACTION_THRESHOLD = 5_000;
-const PUBLISH_INTERVAL_MS = 1_000;
-const HEARTBEAT_MS = 5_000;
-const SUSPEND_GAP_MS = 30_000;
-const TOKEN_REGEX = /\w+|[^\s\w]/g;
-
-export function estimateDeltaTokens(text: string): number {
-  return text ? (text.match(TOKEN_REGEX)?.length ?? 0) : 0;
-}
-
-class GenerationSuspendWatch {
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private lastTickAt: number | null = null;
-
-  constructor(private readonly onSuspend: () => void) {}
-
-  start(now = Date.now()): void {
-    if (this.timer !== null) return;
-    this.lastTickAt = now;
-    const timer = setInterval(() => this.sample(), HEARTBEAT_MS);
-    unrefTimer(timer);
-    this.timer = timer;
-  }
-
-  stop(now = Date.now()): void {
-    if (this.timer === null) return;
-    this.sample(now);
-    clearInterval(this.timer);
-    this.timer = null;
-    this.lastTickAt = null;
-  }
-
-  private sample(now = Date.now()): void {
-    const previous = this.lastTickAt;
-    if (previous !== null && now - previous > HEARTBEAT_MS + SUSPEND_GAP_MS) {
-      this.onSuspend();
-    }
-    this.lastTickAt = now;
-  }
-}
+export const estimateDeltaTokens = estimateWordTokens;
 
 /**
- * Tracks live and completed-turn output token speed for an Antigravity ACP turn:
+ * Tracks live and completed-turn output token speed for an Antigravity ACP turn using Cindy's
+ * `AcpGenerationTiming` + `CalibratedTokenSpeedMeter` strategy:
  *
- * - Streamed `agent_message_chunk` and `agent_thought_chunk` deltas feed a 1s sliding window
- *   (`estimateDeltaTokens`), throttled to 1s live refresh intervals once >= 5 tokens arrive;
- * - Tool calls and interactive permission prompts pause the generation clock so tool execution
- *   and human approval waits never dilute tok/s;
- * - At turn end (`stop()`), `streaming` transitions to `false`, `tokens` optionally snaps to
- *   Antigravity's reported `outputTokens`, and `rate` settles to `average`.
+ * - Generation clock starts at the first streamed byte of each model request (TTFT waits, tool
+ *   executions, and approval prompts never enter elapsed generation time);
+ * - Streamed `agent_message_chunk` (visible) and `agent_thought_chunk` (thinking, treated as
+ *   summarized thinking for Gemini / Claude / GPT-5+) feed calibrated 5s/30s sliding windows
+ *   with backlog (300ms) and flush-burst (>=200 tok / 100ms, >10k tok/s) filtering;
+ * - Intermediate tool-calling `PLANNER_RESPONSE` steps from `transcript.jsonl` settle each LLM
+ *   request with real `output_tokens` and learn visible/thinking scale factors;
+ * - At turn end, `PromptResponse.usage` settles the final step (including `thoughtTokens` when
+ *   excluded from `outputTokens`), failing closed if unstreamed intermediate steps had no usage.
  */
 export class AntigravityTokenSpeedObserver {
-  private streaming = true;
-  private invalid = false;
-  private completedTokens = 0;
-  private completedElapsedMs = 0;
-  private maxPublishedElapsedMs = 0;
-  private segmentStartedAt: number | null = null;
-  private activeSegmentTokens = 0;
-  private tps = 0;
-  private events: { time: number; tokens: number }[] = [];
-  private windowStartIndex = 0;
-  private lastPublishAt = -Infinity;
-  private readonly suspendWatch = new GenerationSuspendWatch(() => this.invalidate());
+  private readonly timing: AcpGenerationTiming;
 
-  invalidate(): void {
-    this.invalid = true;
+  constructor(
+    options: {
+      model?: string | null;
+      now?: () => number;
+      onInvalidated?: () => void;
+    } = {},
+  ) {
+    this.timing = new AcpGenerationTiming(options);
   }
 
-  /** Called when a turn starts so live refreshes publish on 1s intervals during streaming. */
-  start(now = Date.now()): void {
-    if (!this.streaming || this.invalid) return;
-    if (this.lastPublishAt === -Infinity) {
-      this.lastPublishAt = now;
-    }
-    this.startSegmentClock(now);
+  get settledOutputTokens(): number {
+    return this.timing.settledOutputTokens;
+  }
+
+  setModel(model: string | null | undefined): void {
+    this.timing.setModel(model);
+  }
+
+  beginTurn(now?: number): void {
+    this.timing.beginTurn(now);
+  }
+
+  invalidate(): void {
+    this.timing.invalidate();
   }
 
   /** Returns true when a live `session.usage` refresh should be emitted immediately. */
-  observeDelta(text: string, now = Date.now()): boolean {
-    if (!this.streaming || this.invalid) return false;
-    const tokens = estimateDeltaTokens(text);
-    if (tokens <= 0) return false;
-    this.startSegmentClock(now);
-    this.activeSegmentTokens += tokens;
-    this.events.push({ time: now, tokens });
-    if (this.windowStartIndex >= COMPACTION_THRESHOLD) {
-      this.events.splice(0, this.windowStartIndex - 1);
-      this.windowStartIndex = 1;
-    }
-    const windowRate = this.windowTps(now);
-    if (windowRate !== undefined) {
-      this.tps = windowRate;
-    }
-    if (this.tps <= 0 || now - this.lastPublishAt < PUBLISH_INTERVAL_MS) return false;
-    this.lastPublishAt = now;
-    return true;
+  observeChunk(kind: "visible" | "thinking", text: string, now?: number): boolean {
+    return this.timing.observeChunk(kind, text, now);
   }
 
-  /** Pauses generation timing across tool calls and permission prompts. */
-  pause(now = Date.now()): void {
-    if (!this.streaming) return;
-    this.flushActiveSegment(now);
-    this.suspendWatch.stop(now);
+  /** Returns true when pausing generation should publish a `streaming: false` status update. */
+  observeToolCall(
+    toolCallId: string,
+    status: AcpToolCallStatus | undefined,
+    now?: number,
+  ): boolean {
+    return this.timing.observeToolCall(toolCallId, status, now);
   }
 
-  stop(reportedOutputTokens?: number | null, now = Date.now()): void {
-    this.suspendWatch.stop(now);
-    if (!this.streaming) return;
-    this.flushActiveSegment(now);
-    if (
-      reportedOutputTokens !== null &&
-      reportedOutputTokens !== undefined &&
-      reportedOutputTokens > 0 &&
-      (this.completedTokens > 0 || this.completedElapsedMs > 0)
-    ) {
-      this.completedTokens = reportedOutputTokens;
-    }
-    this.streaming = false;
+  /** Returns true when pausing for an interactive prompt should publish a status update. */
+  pauseInteraction(id: string, now?: number): boolean {
+    return this.timing.pauseInteraction(id, now);
   }
 
-  snapshot(now = Date.now()): ProviderTokenSpeed | undefined {
-    if (this.invalid) return undefined;
-    const tokens = this.completedTokens + this.activeSegmentTokens;
-    if (tokens <= 0) return undefined;
-    const activeElapsedMs =
-      this.streaming && this.activeSegmentTokens > 0 && this.segmentStartedAt !== null
-        ? Math.max(0, now - this.segmentStartedAt)
-        : 0;
-    const elapsedMs = Math.max(
-      1,
-      this.maxPublishedElapsedMs,
-      this.completedElapsedMs + activeElapsedMs,
-    );
-    if (this.streaming) {
-      this.maxPublishedElapsedMs = elapsedMs;
-    }
-    const average = elapsedMs > 0 ? (tokens * 1_000) / elapsedMs : 0;
-    const liveRate = this.tps > 0 ? this.tps : average;
-    const rate = this.streaming ? liveRate : average;
-    return {
-      rate,
-      average,
-      tokens: Math.round(tokens),
-      elapsedMs,
-      streaming: this.streaming,
-    };
+  resumeInteraction(id: string, now?: number): void {
+    this.timing.resumeInteraction(id, now);
   }
 
-  private startSegmentClock(now: number): void {
-    if (this.segmentStartedAt === null) {
-      this.segmentStartedAt = now;
-    }
-    this.suspendWatch.start(now);
+  resumeAllInteractions(now?: number): void {
+    this.timing.resumeAllInteractions(now);
   }
 
-  private flushActiveSegment(now: number): void {
-    if (this.activeSegmentTokens > 0) {
-      const wallElapsedMs =
-        this.segmentStartedAt !== null ? Math.max(1, now - this.segmentStartedAt) : 1;
-      this.completedTokens += this.activeSegmentTokens;
-      this.completedElapsedMs = Math.max(
-        this.maxPublishedElapsedMs,
-        this.completedElapsedMs + wallElapsedMs,
-      );
-    }
-    this.segmentStartedAt = null;
-    this.activeSegmentTokens = 0;
-    this.events = [];
-    this.windowStartIndex = 0;
+  /** Settles one completed intermediate LLM request using real `output_tokens` from transcript. */
+  observeRequestUsage(requestUsage: AcpRequestUsage, now?: number): boolean {
+    return this.timing.observeRequestUsage(requestUsage, now);
   }
 
-  private windowTps(now: number): number | undefined {
-    const windowStart = now - WINDOW_MS;
-    while (
-      this.windowStartIndex < this.events.length &&
-      this.events[this.windowStartIndex].time < windowStart
-    ) {
-      this.windowStartIndex += 1;
-    }
-    if (this.windowStartIndex >= this.events.length) return undefined;
-    let windowTokens = 0;
-    for (let i = this.windowStartIndex; i < this.events.length; i += 1) {
-      windowTokens += this.events[i].tokens;
-    }
-    if (windowTokens < MIN_WINDOW_TOKENS) return undefined;
-    const startTime = this.segmentStartedAt ?? now;
-    const previous =
-      this.windowStartIndex > 0 ? this.events[this.windowStartIndex - 1].time : startTime;
-    const spanStart = Math.max(previous, startTime);
-    return (1_000 * windowTokens) / Math.max(now - spanStart, MIN_SPAN_MS);
+  finishTurn(rawUsage?: AcpRawTurnUsage | null, now?: number): ProviderTokenSpeed | undefined {
+    return this.timing.finishTurn(rawUsage, now);
+  }
+
+  snapshot(now?: number): ProviderTokenSpeed | undefined {
+    return this.timing.snapshot(now);
+  }
+
+  dispose(): void {
+    this.timing.dispose();
   }
 }

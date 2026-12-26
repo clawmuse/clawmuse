@@ -10,7 +10,7 @@ import {
   extractSubagentControlAction,
   extractSubagentLaunchInfo,
   extractSubagentListSnapshot,
-  mapAcpToolCall,
+  mapAcpToolCallTimeline,
   type SubagentControlAction,
   type SubagentLaunchInfo,
   type SubagentListEntry,
@@ -28,6 +28,7 @@ import {
 import type { AcpToolCallPayload } from "./wire.js";
 
 const POLL_INTERVAL_MS = 180;
+export const MAX_SUBAGENT_DEPTH = 8;
 
 interface PendingChildToolCall {
   payload: AcpToolCallPayload;
@@ -36,6 +37,7 @@ interface PendingChildToolCall {
 interface ChildSubagentState {
   id: string;
   parentSessionId: string;
+  depth: number;
   toolCallId?: string;
   title?: string;
   description?: string;
@@ -43,6 +45,7 @@ interface ChildSubagentState {
   brainDir: string;
   reader: JsonlTranscriptReader;
   opened: boolean;
+  closed: boolean;
   status: "running" | "completed" | "failed" | "canceled";
   activeTurnId: string | null;
   turnSeq: number;
@@ -88,37 +91,60 @@ export class SubagentManager {
     return this.children.has(sessionId);
   }
 
+  private resolveLaunchDepth(parentSessionId: string): number | null {
+    if (parentSessionId === this.rootSessionId) return 1;
+    const parent = this.children.get(parentSessionId);
+    if (!parent || parent.closed) return null;
+    if (!this.deferOpens && parent.forcedTerminalState === "canceled") return null;
+    if (parent.depth >= MAX_SUBAGENT_DEPTH) return null;
+    return parent.depth + 1;
+  }
+
+  private createChildState(
+    parentSessionId: string,
+    depth: number,
+    info: SubagentLaunchInfo,
+  ): ChildSubagentState {
+    const transcriptPath =
+      info.logPath && info.logPath.endsWith(".jsonl")
+        ? info.logPath
+        : resolveConversationTranscriptPath(this.dataDir, info.childSessionId);
+    return {
+      id: info.childSessionId,
+      parentSessionId,
+      depth,
+      ...(info.toolCallId ? { toolCallId: info.toolCallId } : {}),
+      ...(info.title ? { title: info.title } : {}),
+      ...(info.description ? { description: info.description } : {}),
+      cwd: info.cwd || this.defaultCwd,
+      brainDir: path.join(this.dataDir, "brain", info.childSessionId),
+      reader: new JsonlTranscriptReader(transcriptPath),
+      opened: false,
+      closed: false,
+      status: "running",
+      activeTurnId: null,
+      turnSeq: 0,
+      seenSteps: new Set(),
+      pendingToolCalls: [],
+      activeTasks: new Map(),
+      forcedTerminalState: null,
+      settledByListSnapshot: false,
+      sawAnyTranscriptStep: false,
+      pollPromise: null,
+    };
+  }
+
   registerLaunch(parentSessionId: string, info: SubagentLaunchInfo): void {
     if (this.closed) return;
+    if (info.childSessionId === this.rootSessionId) return;
+    const depth = this.resolveLaunchDepth(parentSessionId);
+    if (depth === null) return;
     let child = this.children.get(info.childSessionId);
     if (!child) {
-      const transcriptPath =
-        info.logPath && info.logPath.endsWith(".jsonl")
-          ? info.logPath
-          : resolveConversationTranscriptPath(this.dataDir, info.childSessionId);
-      child = {
-        id: info.childSessionId,
-        parentSessionId,
-        ...(info.toolCallId ? { toolCallId: info.toolCallId } : {}),
-        ...(info.title ? { title: info.title } : {}),
-        ...(info.description ? { description: info.description } : {}),
-        cwd: info.cwd || this.defaultCwd,
-        brainDir: path.join(this.dataDir, "brain", info.childSessionId),
-        reader: new JsonlTranscriptReader(transcriptPath),
-        opened: false,
-        status: "running",
-        activeTurnId: null,
-        turnSeq: 0,
-        seenSteps: new Set(),
-        pendingToolCalls: [],
-        activeTasks: new Map(),
-        forcedTerminalState: null,
-        settledByListSnapshot: false,
-        sawAnyTranscriptStep: false,
-        pollPromise: null,
-      };
+      child = this.createChildState(parentSessionId, depth, info);
       this.children.set(info.childSessionId, child);
     } else {
+      if (child.closed) return;
       child.forcedTerminalState = null;
       child.settledByListSnapshot = false;
       if (!child.title && info.title) child.title = info.title;
@@ -127,7 +153,7 @@ export class SubagentManager {
     }
 
     if (!this.deferOpens) {
-      this.ensureOpenedAndRunning(child);
+      if (!this.ensureOpenedAndRunning(child)) return;
       this.ensurePollLoop();
       void this.pollChild(child, false);
     }
@@ -137,11 +163,11 @@ export class SubagentManager {
     if (this.closed) return;
     if (action.kind === "send_message") {
       const child = this.children.get(action.recipientId);
-      if (!child) return;
+      if (!child || child.closed || this.hasClosedAncestor(child)) return;
       child.forcedTerminalState = null;
       child.settledByListSnapshot = false;
       if (!this.deferOpens) {
-        this.ensureOpenedAndRunning(child);
+        if (!this.ensureOpenedAndRunning(child)) return;
         this.ensurePollLoop();
         void this.pollChild(child, false);
       }
@@ -215,7 +241,7 @@ export class SubagentManager {
         if (parent?.forcedTerminalState === "canceled") {
           child.forcedTerminalState = "canceled";
         }
-        this.ensureOpened(child);
+        if (!this.ensureOpened(child)) continue;
         await this.pollChild(child, replayAtRest);
         this.finalizeReplayedChild(child, replayAtRest);
       }
@@ -235,6 +261,57 @@ export class SubagentManager {
     });
     this.discoverSubagentsInSteps(this.rootSessionId, steps);
     await this.flushDeferredOpens(true);
+  }
+
+  async seedBaselineFromRootTranscript(rootTranscriptPath: string): Promise<void> {
+    const prevDefer = this.deferOpens;
+    this.deferOpens = true;
+    try {
+      const rootReader = new JsonlTranscriptReader(rootTranscriptPath);
+      const rootSteps = await rootReader.readNewSteps({
+        allowTrailingWithoutNewline: true,
+        advancePastUnfinished: true,
+      });
+      await this.walkBaselineTranscripts(rootSteps);
+      this.finalizeBaselineChildren();
+    } finally {
+      this.deferOpens = prevDefer;
+    }
+  }
+
+  private async walkBaselineTranscripts(rootSteps: TranscriptStep[]): Promise<void> {
+    const queue: Array<{ ownerId: string; steps: TranscriptStep[] }> = [
+      { ownerId: this.rootSessionId, steps: rootSteps },
+    ];
+    const visited = new Set<string>([this.rootSessionId]);
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      this.discoverSubagentsInSteps(current.ownerId, current.steps, { markKilledClosed: true });
+      for (const child of this.children.values()) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        const childSteps = await child.reader.readNewSteps({
+          allowTrailingWithoutNewline: true,
+          advancePastUnfinished: true,
+        });
+        for (const step of childSteps) child.seenSteps.add(step.stepIndex);
+        if (childSteps.length > 0) {
+          child.sawAnyTranscriptStep = true;
+          queue.push({ ownerId: child.id, steps: childSteps });
+        }
+      }
+    }
+  }
+
+  private finalizeBaselineChildren(): void {
+    for (const child of this.children.values()) {
+      if (this.hasClosedAncestor(child) || child.forcedTerminalState === "canceled") {
+        child.closed = true;
+        child.status = "canceled";
+      } else if (child.status === "running") {
+        child.status = "completed";
+      }
+    }
   }
 
   async handleParentWakeupSender(sender: string | undefined): Promise<void> {
@@ -281,7 +358,10 @@ export class SubagentManager {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
-    for (const child of this.children.values()) {
+    const closingOrder = [...this.children.values()].sort((a, b) => b.depth - a.depth);
+    for (const child of closingOrder) {
+      if (child.closed) continue;
+      child.closed = true;
       if (child.opened) {
         this.emit({
           type: "session.closed",
@@ -295,18 +375,35 @@ export class SubagentManager {
     this.children.clear();
   }
 
-  private markSubtreeCanceled(target: ChildSubagentState): void {
-    target.forcedTerminalState = "canceled";
-    if (!this.deferOpens) {
-      this.settlePendingChildTools(target, "failed");
-      target.activeTasks.clear();
-      this.settleChild(target, "canceled");
-    }
+  private markSubtreeCanceled(
+    target: ChildSubagentState,
+    options?: { markKilledClosed?: boolean },
+  ): void {
     for (const descendant of this.children.values()) {
       if (descendant.parentSessionId === target.id && descendant !== target) {
-        this.markSubtreeCanceled(descendant);
+        this.markSubtreeCanceled(descendant, options);
       }
     }
+    target.forcedTerminalState = "canceled";
+    if (this.deferOpens) {
+      if (options?.markKilledClosed) {
+        target.closed = true;
+        target.status = "canceled";
+      }
+      return;
+    }
+    if (target.closed) return;
+    target.activeTasks.clear();
+    if (target.opened) {
+      this.settlePendingChildTools(target, "failed");
+      this.settleChild(target, "canceled");
+      target.closed = true;
+      this.emit({ type: "session.closed", sessionId: target.id });
+    } else {
+      target.closed = true;
+      target.status = "canceled";
+    }
+    this.stopPollLoopIfIdle();
   }
 
   private finalizeReplayedChild(child: ChildSubagentState, replayAtRest: boolean): void {
@@ -331,6 +428,22 @@ export class SubagentManager {
     }
   }
 
+  private emitChildToolTimeline(
+    child: ChildSubagentState,
+    payload: AcpToolCallPayload,
+    timestamp?: string,
+  ): void {
+    if (!child.opened || child.closed || this.closed) return;
+    for (const item of mapAcpToolCallTimeline(payload)) {
+      this.emit({
+        type: "timeline.item",
+        sessionId: child.id,
+        item,
+        ...(timestamp ? { timestamp } : {}),
+      });
+    }
+  }
+
   private settlePendingChildTools(
     child: ChildSubagentState,
     terminalStatus: "completed" | "failed",
@@ -340,38 +453,53 @@ export class SubagentManager {
         ...pending.payload,
         status: terminalStatus,
       };
-      if (child.opened && !this.closed) {
-        this.emit({
-          type: "timeline.item",
-          sessionId: child.id,
-          item: mapAcpToolCall(settledPayload),
-        });
-      }
+      this.emitChildToolTimeline(child, settledPayload);
     }
   }
 
-  private ensureOpened(child: ChildSubagentState): void {
-    if (child.opened || this.closed) return;
+  private hasClosedAncestor(child: ChildSubagentState): boolean {
+    let parentId = child.parentSessionId;
+    while (parentId !== this.rootSessionId) {
+      const parent = this.children.get(parentId);
+      if (!parent || parent.closed) return true;
+      parentId = parent.parentSessionId;
+    }
+    return false;
+  }
+
+  private ensureOpened(child: ChildSubagentState): boolean {
+    if (this.closed || child.closed) return false;
+    if (child.opened) return true;
+    if (child.parentSessionId !== this.rootSessionId) {
+      const parent = this.children.get(child.parentSessionId);
+      if (!parent || parent.closed || parent.depth >= MAX_SUBAGENT_DEPTH) return false;
+      if (!parent.opened) {
+        if (!this.deferOpens && parent.forcedTerminalState === "canceled") return false;
+        if (!this.ensureOpened(parent)) return false;
+      }
+    }
     child.opened = true;
     this.emit({
       type: "session.opened",
       sessionId: child.id,
       parentSessionId: child.parentSessionId,
       ...(child.toolCallId ? { toolCallId: child.toolCallId } : {}),
-      capabilities: [],
+      // Advertise subsession support below the nesting limit so the daemon accepts nested children.
+      capabilities: child.depth < MAX_SUBAGENT_DEPTH ? ["session.subsession"] : [],
       restoration: "parent",
       ...(child.title ? { title: child.title } : {}),
       ...(child.description ? { description: child.description } : {}),
       cwd: child.cwd,
     });
+    return true;
   }
 
-  private ensureOpenedAndRunning(child: ChildSubagentState): void {
-    this.ensureOpened(child);
+  private ensureOpenedAndRunning(child: ChildSubagentState): boolean {
+    if (!this.ensureOpened(child)) return false;
     if (!this.deferOpens && child.forcedTerminalState !== null) {
-      return;
+      return false;
     }
-    if (child.activeTurnId === null && !this.closed) {
+    if (child.activeTurnId === null && !this.closed && !child.closed) {
       const turnId = `subturn-${++child.turnSeq}`;
       child.activeTurnId = turnId;
       child.status = "running";
@@ -382,11 +510,12 @@ export class SubagentManager {
         state: "started",
       });
     }
+    return true;
   }
 
   private settleChild(child: ChildSubagentState, state: "completed" | "failed" | "canceled"): void {
-    if (this.closed) return;
-    this.ensureOpened(child);
+    if (this.closed || child.closed) return;
+    if (!this.ensureOpened(child)) return;
     if (child.status === state && child.activeTurnId === null) return;
     const turnId = child.activeTurnId ?? `subturn-${++child.turnSeq}`;
     if (child.activeTurnId === null) {
@@ -412,14 +541,16 @@ export class SubagentManager {
     child: ChildSubagentState,
     allowTrailingWithoutNewline: boolean,
   ): Promise<void> {
-    if (this.closed || !child.opened) return;
+    if (this.closed || child.closed || !child.opened) return;
     if (child.pollPromise) {
       await child.pollPromise;
-      if (!allowTrailingWithoutNewline || this.closed || !child.opened) return;
+      if (!allowTrailingWithoutNewline || this.closed || child.closed || !child.opened) return;
     }
     const run = (async () => {
       const steps = await child.reader.readNewSteps({ allowTrailingWithoutNewline });
       for (const step of steps) {
+        if (this.closed || child.closed || !child.opened) break;
+        if (!this.deferOpens && child.forcedTerminalState === "canceled") break;
         if (child.seenSteps.has(step.stepIndex)) continue;
         child.sawAnyTranscriptStep = true;
         if (shouldDeferChildTranscriptStep(step)) continue;
@@ -652,12 +783,7 @@ export class SubagentManager {
         rawInput: call.args,
       };
       child.pendingToolCalls.push({ payload });
-      this.emit({
-        type: "timeline.item",
-        sessionId: child.id,
-        item: mapAcpToolCall(payload),
-        ...(step.createdAt ? { timestamp: step.createdAt } : {}),
-      });
+      this.emitChildToolTimeline(child, payload, step.createdAt);
       const action = extractSubagentControlAction(payload);
       if (action) this.applyControlAction(action);
     });
@@ -672,12 +798,7 @@ export class SubagentManager {
       status: isFailed ? "failed" : "completed",
       ...(output !== undefined ? { rawOutput: isFailed ? { error: output } : { output } } : {}),
     };
-    this.emit({
-      type: "timeline.item",
-      sessionId: child.id,
-      item: mapAcpToolCall(updatedPayload),
-      ...(step.createdAt ? { timestamp: step.createdAt } : {}),
-    });
+    this.emitChildToolTimeline(child, updatedPayload, step.createdAt);
 
     const nestedLaunch = extractSubagentLaunchInfo(updatedPayload, child.cwd);
     if (nestedLaunch) {
@@ -721,39 +842,78 @@ export class SubagentManager {
     }
   }
 
-  private discoverSubagentsInSteps(parentSessionId: string, steps: TranscriptStep[]): void {
+  private discoverSubagentsInSteps(
+    parentSessionId: string,
+    steps: TranscriptStep[],
+    options?: { markKilledClosed?: boolean },
+  ): void {
     const pending: AcpToolCallPayload[] = [];
     for (const step of steps) {
       if (shouldDeferChildTranscriptStep(step)) continue;
       if (step.type === "PLANNER_RESPONSE" && step.toolCalls.length > 0) {
-        step.toolCalls.forEach((call, index) => {
-          const payload: AcpToolCallPayload = {
-            toolCallId: call.id ?? `replay-tool-${step.stepIndex}-${index}`,
-            title: call.name,
-            status: "in_progress",
-            rawInput: call.args,
-          };
-          pending.push(payload);
-          const control = extractSubagentControlAction(payload);
-          if (control) this.applyControlAction(control);
-        });
+        this.enqueueDiscoveryToolCalls(step, pending, options);
       } else if (step.type === "GENERIC" && pending.length > 0) {
-        const prev = pending.shift()!;
-        const output = extractTranscriptToolResultOutput(step);
-        const completed: AcpToolCallPayload = {
-          ...prev,
-          status: step.status === "ERROR" ? "failed" : "completed",
-          ...(output !== undefined ? { rawOutput: { output } } : {}),
-        };
-        const launch = extractSubagentLaunchInfo(completed, this.defaultCwd);
-        if (launch) {
-          this.registerLaunch(parentSessionId, launch);
-        }
-        const listSnapshot = extractSubagentListSnapshot(completed);
-        if (listSnapshot) {
-          void this.reconcileActiveList(listSnapshot);
-        }
+        this.applyDiscoveryToolResult(parentSessionId, pending.shift()!, step);
       }
+    }
+  }
+
+  private enqueueDiscoveryToolCalls(
+    step: TranscriptStep,
+    pending: AcpToolCallPayload[],
+    options?: { markKilledClosed?: boolean },
+  ): void {
+    step.toolCalls.forEach((call, index) => {
+      const payload: AcpToolCallPayload = {
+        toolCallId: call.id ?? `replay-tool-${step.stepIndex}-${index}`,
+        title: call.name,
+        status: "in_progress",
+        rawInput: call.args,
+      };
+      pending.push(payload);
+      const control = extractSubagentControlAction(payload);
+      if (control) this.applyDiscoveryControlAction(control, options);
+    });
+  }
+
+  private applyDiscoveryControlAction(
+    action: SubagentControlAction,
+    options?: { markKilledClosed?: boolean },
+  ): void {
+    if (action.kind === "kill_all") {
+      for (const child of this.children.values()) {
+        this.markSubtreeCanceled(child, options);
+      }
+      return;
+    }
+    if (action.kind === "kill") {
+      for (const id of action.conversationIds) {
+        const child = this.children.get(id);
+        if (child) this.markSubtreeCanceled(child, options);
+      }
+      return;
+    }
+    this.applyControlAction(action);
+  }
+
+  private applyDiscoveryToolResult(
+    parentSessionId: string,
+    prev: AcpToolCallPayload,
+    step: TranscriptStep,
+  ): void {
+    const output = extractTranscriptToolResultOutput(step);
+    const completed: AcpToolCallPayload = {
+      ...prev,
+      status: step.status === "ERROR" ? "failed" : "completed",
+      ...(output !== undefined ? { rawOutput: { output } } : {}),
+    };
+    const launch = extractSubagentLaunchInfo(completed, this.defaultCwd);
+    if (launch) {
+      this.registerLaunch(parentSessionId, launch);
+    }
+    const listSnapshot = extractSubagentListSnapshot(completed);
+    if (listSnapshot) {
+      void this.reconcileActiveList(listSnapshot);
     }
   }
 

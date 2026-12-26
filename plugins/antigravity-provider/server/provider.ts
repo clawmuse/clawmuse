@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import {
   negotiateProviderCapabilities,
   requireProviderCapabilities,
@@ -5,6 +6,7 @@ import {
   type ProviderConnection,
   type ProviderEvent,
   type ProviderInput,
+  type ProviderInstallationLaunch,
   type ProviderLaunch,
   type ProviderRegistration,
   type ProviderSessionSummary,
@@ -12,6 +14,7 @@ import {
 import { execCommand } from "@getpaseo/plugin/server";
 import { runAcpProvider } from "@getpaseo/plugin/server/acp";
 import {
+  antigravityLoadReplayEndsAtResponse,
   createStatusProbe,
   getCatalog,
   launchCacheKey,
@@ -31,10 +34,13 @@ import {
   isMethodNotFoundError,
 } from "./internal/wire.js";
 
+export { antigravityLoadReplayEndsAtResponse };
+
 const capabilities = [
   "prompt.message",
   "prompt.command",
   "prompt.image",
+  "prompt.steer",
   "session.can_stop_runtime",
   "session.activity",
   "session.configure",
@@ -49,22 +55,71 @@ export interface AntigravityProviderOptions {
   statusCacheTtlMs?: number;
 }
 
+const VERSION_CACHE_LIMIT = 32;
+const agyVersionCache = new Map<string, string>();
+const agyVersionInFlight = new Map<string, Promise<string | undefined>>();
+
+async function statSignature(filePath: string): Promise<string | null> {
+  try {
+    const info = await stat(filePath);
+    return `${info.mtimeMs}:${info.size}`;
+  } catch {
+    return null;
+  }
+}
+
+async function agyVersionCacheKey(
+  launch: Pick<ProviderInstallationLaunch, "command" | "args" | "env">,
+  prefix: readonly string[],
+): Promise<string | null> {
+  const binarySignature = await statSignature(launch.command);
+  if (!binarySignature) return null;
+  // Wrappers or test harnesses may invoke `[node, script.cjs, "acp"]`; include the script stat
+  // when the first prefix arg points to an existing file so edits invalidate the cache.
+  const scriptSignature = prefix[0] ? await statSignature(prefix[0]) : null;
+  const env = Object.entries(launch.env).sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify([launch.command, binarySignature, prefix, scriptSignature, env]);
+}
+
 /** The release `agy --version` reports, or its first line when it names no release. */
 async function readAgyVersion(
-  launch: ProviderLaunch,
+  launch: Pick<ProviderInstallationLaunch, "command" | "args" | "env">,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   // The launch ends with the `acp` subcommand and its flags; the version comes from the CLI itself.
   const acp = launch.args.indexOf("acp");
   const prefix = acp === -1 ? launch.args : launch.args.slice(0, acp);
-  const { stdout } = await execCommand(launch.command, [...prefix, "--version"], {
+  const cacheKey = await agyVersionCacheKey(launch, prefix);
+  if (cacheKey !== null) {
+    const cached = agyVersionCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const existing = agyVersionInFlight.get(cacheKey);
+    if (existing) return existing;
+  }
+  const run = execCommand(launch.command, [...prefix, "--version"], {
     env: launch.env,
     timeout: 5000,
     maxBuffer: 8192,
     signal,
+  }).then(({ stdout }) => {
+    const firstLine = stdout.trim().split("\n")[0]?.trim();
+    const version = /\b\d+\.\d+\.\d+\S*/.exec(stdout)?.[0] ?? (firstLine || undefined);
+    // An empty answer is a failed probe, not a property of the binary, so the next check asks again.
+    if (cacheKey !== null && version !== undefined) {
+      if (agyVersionCache.size >= VERSION_CACHE_LIMIT) agyVersionCache.clear();
+      agyVersionCache.set(cacheKey, version);
+    }
+    return version;
   });
-  const firstLine = stdout.trim().split("\n")[0]?.trim();
-  return /\b\d+\.\d+\.\d+\S*/.exec(stdout)?.[0] ?? (firstLine || undefined);
+  if (cacheKey !== null) {
+    agyVersionInFlight.set(cacheKey, run);
+    try {
+      return await run;
+    } finally {
+      if (agyVersionInFlight.get(cacheKey) === run) agyVersionInFlight.delete(cacheKey);
+    }
+  }
+  return run;
 }
 
 // agy 1.5.14 reads its sign-in from a token file when any of these is set, and from the OS keyring
@@ -258,7 +313,10 @@ function createConnection(
     if (sessions.has(input.sessionId) || activityReaders.has(input.sessionId))
       throw new AntigravityError(`Session already exists: ${input.sessionId}`, "DUPLICATE_SESSION");
     if (input.activity) {
-      const dataDir = resolveAntigravityDataDir({ ...launch.env, ...input.config.env });
+      const dataDir = resolveAntigravityDataDir(
+        { ...launch.env, ...input.config.env },
+        launch.args,
+      );
       const messages = await readReviewActivity(
         dataDir,
         input.persistence,

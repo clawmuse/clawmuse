@@ -36,9 +36,13 @@ vi.mock("@/clawmuse/account-provider", () => ({
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
 const mockAccountPanelStyle = vi.hoisted(() => ({ height: 420 }));
 
-vi.mock("expo-router", () => ({
-  useRouter: () => router,
-}));
+vi.mock("expo-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("expo-router")>();
+  return {
+    ...actual,
+    useRouter: () => ({ ...actual.useRouter(), ...router }),
+  };
+});
 
 vi.mock("@/clawmuse/account-panel", () => ({
   ClawMuseAccountPanel: () => <div data-testid="clawmuse-account" style={mockAccountPanelStyle} />,
@@ -151,7 +155,7 @@ it("enters the workspace once the saved host is online", () => {
   });
   act(() => root.render(<WelcomeScreen />));
   expect(container.querySelector('[data-testid="welcome-host-failure-srv_office"]')).toBeNull();
-  expect(router.replace).toHaveBeenCalledWith("/open-project");
+  expect(router.replace).toHaveBeenCalledWith("/new");
 });
 
 it("aligns overflowed content to the top on short screens so the failure notice stays reachable", async () => {

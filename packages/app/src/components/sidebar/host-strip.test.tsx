@@ -2,11 +2,16 @@
  * @vitest-environment jsdom
  */
 import React, { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { createRegistriesRoot } from "@/core-actions/testing";
+import {
+  PointerCapabilitiesProvider,
+  type PointerCapabilitiesSource,
+} from "@/hooks/pointer-capabilities";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { useHostOrderStore } from "@/hosts/host-order";
 import { i18n as testI18n } from "@/i18n/i18next";
@@ -49,6 +54,12 @@ vi.mock("react-native-reanimated", async () => {
     runOnJS: (fn: unknown) => fn,
     FadeIn: { duration: () => undefined },
     FadeOut: { duration: () => undefined },
+    ReduceMotion: {
+      System: "system",
+      Always: "always",
+      Never: "never",
+    },
+    cancelAnimation: () => {},
   };
 });
 
@@ -127,6 +138,13 @@ function seedHostWorkspaces(serverId: string, workspaces: WorkspaceDescriptor[])
   useSessionStore.getState().setHasHydratedWorkspaces(serverId, true);
 }
 
+const DESKTOP_POINTER_SNAPSHOT = { finePointer: true, touchScreen: false };
+const DESKTOP_POINTER: PointerCapabilitiesSource = {
+  getSnapshot: () => DESKTOP_POINTER_SNAPSHOT,
+  subscribe: () => () => {},
+  hasTouchPrimaryPointer: () => false,
+};
+
 describe("SidebarHostStrip", () => {
   let root: Root | null = null;
   let container: HTMLDivElement | null = null;
@@ -135,6 +153,23 @@ describe("SidebarHostStrip", () => {
   beforeEach(async () => {
     vi.stubGlobal("React", React);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private readonly callback: IntersectionObserverCallback;
+        constructor(callback: IntersectionObserverCallback) {
+          this.callback = callback;
+        }
+        observe(target: Element) {
+          this.callback(
+            [{ isIntersecting: true, target } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     await testI18n.changeLanguage("en");
 
     useCreateFlowStore.setState({ pendingByDraftId: {} });
@@ -156,14 +191,16 @@ describe("SidebarHostStrip", () => {
 
     container = document.createElement("div");
     document.body.appendChild(container);
-    root = createRoot(container);
+    root = createRegistriesRoot(container);
     queryClient = new QueryClient();
 
     act(() => {
       root?.render(
-        <QueryClientProvider client={queryClient!}>
-          <SidebarHostStrip onOpenHostSettings={vi.fn()} />
-        </QueryClientProvider>,
+        <PointerCapabilitiesProvider value={DESKTOP_POINTER}>
+          <QueryClientProvider client={queryClient!}>
+            <SidebarHostStrip onOpenHostSettings={vi.fn()} />
+          </QueryClientProvider>
+        </PointerCapabilitiesProvider>,
       );
     });
   });

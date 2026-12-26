@@ -168,8 +168,8 @@ export default function contribute(client: PluginClientContext) {
       context: "workspace",
       async onSelect({ workspace, rpc, openScreen }) {
         await rpc(triggerDogfoodRpc, {
-          projectKey: workspace.projectRootPath,
-          projectName: workspace.projectDisplayName,
+          projectKey: workspace.projectRootPath ?? workspace.directory,
+          projectName: workspace.projectDisplayName ?? undefined,
         });
         openScreen({ screenId: "inbox" });
       },
@@ -206,8 +206,8 @@ export default function contribute(client: PluginClientContext) {
       context: "agent",
       async onSubmit({ args, agent, workspace, rpc, openScreen }) {
         await rpc(compoundRuleRpc, {
-          projectKey: workspace.projectRootPath,
-          projectName: workspace.projectDisplayName,
+          projectKey: workspace.projectRootPath ?? undefined,
+          projectName: workspace.projectDisplayName ?? undefined,
           agentId: agent.id,
           text: args.trim() || undefined,
           scope: "project",
@@ -238,8 +238,8 @@ export default function contribute(client: PluginClientContext) {
       context: "workspace",
       async onSubmit({ args, workspace, rpc, openScreen }) {
         await rpc(triggerDogfoodRpc, {
-          projectKey: workspace.projectRootPath,
-          projectName: workspace.projectDisplayName,
+          projectKey: workspace.projectRootPath ?? workspace.directory,
+          projectName: workspace.projectDisplayName ?? undefined,
           focus: args.trim() || undefined,
         });
         openScreen({ screenId: "inbox" });

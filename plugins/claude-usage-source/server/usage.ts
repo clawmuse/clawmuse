@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import {
   hashAccountKey,
+  isWrapperLaunch,
   toneFromUsedPct,
   unavailable,
   windowFromUsedPct,
@@ -82,6 +83,8 @@ const SCOPED_WEEKLY_KIND = "weekly_scoped";
 const SESSION_KIND = "session";
 const WEEKLY_ALL_KIND = "weekly_all";
 const RATE_LIMIT_MULTIPLIER = /^\d+x$/i;
+
+export const CLAUDE_ISOLATING_FLAGS = ["--settings", "--setting-sources", "--bare"] as const;
 
 export interface ClaudeCliLookup {
   home?: string;
@@ -314,6 +317,7 @@ function extraUsageBalances(extraUsage: ClaudeUsageResponse["extra_usage"]): Usa
     {
       id: "extra_usage_monthly",
       label: "Extra usage",
+      shortLabel: "extra",
       used,
       remaining: used != null && limit != null ? Math.max(0, limit - used) : undefined,
       limit,
@@ -407,10 +411,22 @@ function enabled(value: string | undefined): boolean {
   return value === "1" || value?.toLowerCase() === "true" || value?.toLowerCase() === "yes";
 }
 
-function usesExternalProviderEnv(env: NodeJS.ProcessEnv): boolean {
+function shouldSuppressLocalClaudeAuth(
+  env: NodeJS.ProcessEnv,
+  launch: UsageScope["launch"] | undefined,
+): boolean {
+  if (
+    isWrapperLaunch({
+      launch,
+      expectedBinary: "claude",
+      isolatingFlags: CLAUDE_ISOLATING_FLAGS,
+    })
+  ) {
+    return true;
+  }
   const baseUrl = env.ANTHROPIC_BASE_URL?.trim();
   const foreignBaseUrl =
-    Boolean(baseUrl) && baseUrl!.replace(/\/+$/, "") !== "https://api.anthropic.com";
+    Boolean(baseUrl) && baseUrl!.replace(/\/+$/, "").toLowerCase() !== "https://api.anthropic.com";
   return (
     foreignBaseUrl ||
     enabled(env.CLAUDE_CODE_USE_BEDROCK) ||
@@ -432,14 +448,18 @@ function deriveAccountKey(status: ClaudeCliLoginStatus, route: Route): string {
 }
 
 function effectiveEnv(scope: UsageScope | undefined, lookup: ClaudeCliLookup): NodeJS.ProcessEnv {
+  const base = lookup.env ?? process.env;
   if (scope?.kind === "session") {
-    return { ...process.env, ...lookup.env, ...scope.env };
+    return { ...base, ...scope.env, ...scope.launch?.env };
   }
-  return lookup.env ?? process.env;
+  if (scope?.launch) {
+    return { ...base, ...scope.launch.env };
+  }
+  return base;
 }
 
 function effectiveHome(env: NodeJS.ProcessEnv, lookup: ClaudeCliLookup): string {
-  return lookup.home ?? env.HOME ?? env.USERPROFILE ?? homedir();
+  return env.HOME || env.USERPROFILE || lookup.home || homedir();
 }
 
 function effectiveConfigDir(env: NodeJS.ProcessEnv, home: string, platform: NodeJS.Platform) {
@@ -480,7 +500,7 @@ export async function discover(
   if (scope.kind === "session" && scope.provider !== "claude") return [];
 
   const env = effectiveEnv(scope, lookup);
-  if (usesExternalProviderEnv(env)) return [];
+  if (shouldSuppressLocalClaudeAuth(env, scope.launch)) return [];
 
   const platform = lookup.platform ?? process.platform;
   const home = effectiveHome(env, lookup);
@@ -640,9 +660,9 @@ export async function fetchUsage(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const kind = isRateLimitMessage(message) ? "rate_limit" : "error";
+    console.warn(`Claude CLI usage fetch failed (${kind}): ${message}`);
     const { until } = backoff.recordFailure(slotKey, now(), { kind });
-    if (kind === "rate_limit") return backoffReport(until, "rate_limit");
-    throw error;
+    return backoffReport(until, kind);
   }
 
   const report = planUsage

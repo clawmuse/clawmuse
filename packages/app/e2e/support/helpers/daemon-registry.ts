@@ -28,7 +28,13 @@ export function buildSeededHost(input: {
   label?: string;
   nowIso: string;
 }) {
-  const connection = buildDirectTcpConnection(input.endpoint);
+  const connection = input.endpoint.startsWith("unix://")
+    ? {
+        id: `socket:${input.endpoint.slice("unix://".length)}`,
+        type: "directSocket" as const,
+        path: input.endpoint.slice("unix://".length),
+      }
+    : buildDirectTcpConnection(input.endpoint);
   return {
     serverId: input.serverId,
     label: input.label ?? TEST_HOST_LABEL,

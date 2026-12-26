@@ -2,9 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { z } from "zod";
-
-import type { AppReleaseChannel } from "../features/auto-updater.js";
+import type { AppReleaseChannel } from "../features/app-update-types.js";
 
 export type DesktopUpdateMode = "automatic" | "notify" | "off";
 
@@ -73,87 +71,134 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
 
 const DESKTOP_SETTINGS_FILENAME = "desktop-settings.json";
 
-const ReleaseChannelSchema = z.enum(["stable", "beta"]);
-const UpdateModeSchema = z.enum(["automatic", "notify", "off"]);
+// Beta was retired for Nightly. A stored "beta" falls back to Stable, so former
+// Beta users stay on Stable until they choose Nightly.
+interface StoredDesktopSettings extends DesktopSettings {
+  [key: string]: unknown;
+}
 
-const UpdatesSchema = z
-  .looseObject({
-    mode: UpdateModeSchema.catch(DEFAULT_DESKTOP_SETTINGS.updates.mode),
-    autoRestartWhenIdle: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.updates.autoRestartWhenIdle),
-    rendererOtaEnabled: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.updates.rendererOtaEnabled),
-    rendererOtaAutoApply: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.updates.rendererOtaAutoApply),
-  })
-  .catch(() => ({ ...DEFAULT_DESKTOP_SETTINGS.updates }));
+interface PersistedDesktopSettingsDocument {
+  version: 1;
+  settings: StoredDesktopSettings;
+  migrations: {
+    legacyRendererSettingsImported: boolean;
+    daemonStopOnQuitDefaultApplied: boolean;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
 
-const NotificationsSchema = z
-  .looseObject({
-    enabled: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.notifications.enabled),
-    playSound: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.notifications.playSound),
-    permission: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.notifications.permission),
-    finished: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.notifications.finished),
-    error: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.notifications.error),
-    running: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.notifications.running),
-    goalsReview: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.notifications.goalsReview),
-    showPreview: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.notifications.showPreview),
-    suppressWhenFocused: z
-      .boolean()
-      .catch(DEFAULT_DESKTOP_SETTINGS.notifications.suppressWhenFocused),
-  })
-  .catch(() => ({ ...DEFAULT_DESKTOP_SETTINGS.notifications }));
-
-const DaemonSchema = z
-  .looseObject({
-    manageBuiltInDaemon: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.daemon.manageBuiltInDaemon),
-    keepRunningAfterQuit: z.boolean().catch(DEFAULT_DESKTOP_SETTINGS.daemon.keepRunningAfterQuit),
-  })
-  .catch(() => ({ ...DEFAULT_DESKTOP_SETTINGS.daemon }));
-
-const DesktopSettingsSchema = z
-  .looseObject({
-    releaseChannel: ReleaseChannelSchema.catch(DEFAULT_DESKTOP_SETTINGS.releaseChannel),
-    updates: UpdatesSchema,
-    notifications: NotificationsSchema,
-    daemon: DaemonSchema,
-  })
-  .catch(() => buildDefaultSettings());
-
-const MigrationsSchema = z
-  .looseObject({
-    legacyRendererSettingsImported: z.boolean().catch(false),
-    daemonStopOnQuitDefaultApplied: z.boolean().catch(false),
-  })
-  .catch(() => ({
-    legacyRendererSettingsImported: false,
-    daemonStopOnQuitDefaultApplied: false,
-  }));
-
-const PersistedDocumentSchema = z
-  .looseObject({
-    version: z.literal(1).catch(1),
-    settings: DesktopSettingsSchema,
-    migrations: MigrationsSchema,
-  })
-  .catch(() => buildDefaultDocument());
-
-type StoredDesktopSettings = z.output<typeof DesktopSettingsSchema>;
-type PersistedDesktopSettingsDocument = z.output<typeof PersistedDocumentSchema>;
+const NOTIFICATION_BOOLEAN_KEYS = [
+  "enabled",
+  "playSound",
+  "permission",
+  "finished",
+  "error",
+  "running",
+  "goalsReview",
+  "showPreview",
+  "suppressWhenFocused",
+] as const satisfies ReadonlyArray<keyof DesktopSettings["notifications"]>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function coerceReleaseChannel(value: unknown): AppReleaseChannel | null {
-  const result = ReleaseChannelSchema.safeParse(value);
-  return result.success ? result.data : null;
+  return value === "stable" || value === "beta" || value === "nightly" ? value : null;
 }
 
 function coerceUpdateMode(value: unknown): DesktopUpdateMode | null {
-  const result = UpdateModeSchema.safeParse(value);
-  return result.success ? result.data : null;
+  return value === "automatic" || value === "notify" || value === "off" ? value : null;
 }
 
 function coerceBoolean(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
+}
+
+function parseStoredUpdates(raw: unknown): StoredDesktopSettings["updates"] {
+  const rawUpdates = isRecord(raw) ? raw : undefined;
+  return {
+    ...rawUpdates,
+    mode:
+      (rawUpdates ? coerceUpdateMode(rawUpdates.mode) : null) ??
+      DEFAULT_DESKTOP_SETTINGS.updates.mode,
+    autoRestartWhenIdle:
+      (rawUpdates ? coerceBoolean(rawUpdates.autoRestartWhenIdle) : null) ??
+      DEFAULT_DESKTOP_SETTINGS.updates.autoRestartWhenIdle,
+    rendererOtaEnabled:
+      (rawUpdates ? coerceBoolean(rawUpdates.rendererOtaEnabled) : null) ??
+      DEFAULT_DESKTOP_SETTINGS.updates.rendererOtaEnabled,
+    rendererOtaAutoApply:
+      (rawUpdates ? coerceBoolean(rawUpdates.rendererOtaAutoApply) : null) ??
+      DEFAULT_DESKTOP_SETTINGS.updates.rendererOtaAutoApply,
+  };
+}
+
+function parseStoredNotifications(raw: unknown): StoredDesktopSettings["notifications"] {
+  const rawNotifications = isRecord(raw) ? raw : undefined;
+  const parsedNotifications: DesktopSettings["notifications"] = {
+    ...DEFAULT_DESKTOP_SETTINGS.notifications,
+  };
+  for (const key of NOTIFICATION_BOOLEAN_KEYS) {
+    const coerced = rawNotifications ? coerceBoolean(rawNotifications[key]) : null;
+    if (coerced !== null) {
+      parsedNotifications[key] = coerced;
+    }
+  }
+  return {
+    ...rawNotifications,
+    ...parsedNotifications,
+  };
+}
+
+function parseStoredDaemon(raw: unknown): StoredDesktopSettings["daemon"] {
+  const rawDaemon = isRecord(raw) ? raw : undefined;
+  return {
+    ...rawDaemon,
+    manageBuiltInDaemon:
+      (rawDaemon ? coerceBoolean(rawDaemon.manageBuiltInDaemon) : null) ??
+      DEFAULT_DESKTOP_SETTINGS.daemon.manageBuiltInDaemon,
+    keepRunningAfterQuit:
+      (rawDaemon ? coerceBoolean(rawDaemon.keepRunningAfterQuit) : null) ??
+      DEFAULT_DESKTOP_SETTINGS.daemon.keepRunningAfterQuit,
+  };
+}
+
+function parseStoredSettings(raw: unknown): StoredDesktopSettings {
+  if (!isRecord(raw)) return buildDefaultSettings();
+  return {
+    ...raw,
+    releaseChannel:
+      coerceReleaseChannel(raw.releaseChannel) ?? DEFAULT_DESKTOP_SETTINGS.releaseChannel,
+    updates: parseStoredUpdates(raw.updates),
+    notifications: parseStoredNotifications(raw.notifications),
+    daemon: parseStoredDaemon(raw.daemon),
+  };
+}
+
+function parseMigrations(raw: unknown): PersistedDesktopSettingsDocument["migrations"] {
+  if (!isRecord(raw)) {
+    return {
+      legacyRendererSettingsImported: false,
+      daemonStopOnQuitDefaultApplied: false,
+    };
+  }
+  return {
+    ...raw,
+    legacyRendererSettingsImported: coerceBoolean(raw.legacyRendererSettingsImported) ?? false,
+    daemonStopOnQuitDefaultApplied: coerceBoolean(raw.daemonStopOnQuitDefaultApplied) ?? false,
+  };
+}
+
+function parsePersistedDocument(raw: unknown): PersistedDesktopSettingsDocument {
+  if (!isRecord(raw)) return buildDefaultDocument();
+  return {
+    ...raw,
+    version: 1,
+    settings: parseStoredSettings(raw.settings),
+    migrations: parseMigrations(raw.migrations),
+  };
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
@@ -206,18 +251,6 @@ function toDesktopSettings(stored: StoredDesktopSettings): DesktopSettings {
     },
   };
 }
-
-const NOTIFICATION_BOOLEAN_KEYS = [
-  "enabled",
-  "playSound",
-  "permission",
-  "finished",
-  "error",
-  "running",
-  "goalsReview",
-  "showPreview",
-  "suppressWhenFocused",
-] as const satisfies ReadonlyArray<keyof DesktopSettings["notifications"]>;
 
 function coerceDesktopSettingsPatch(input: unknown): DesktopSettingsPatch {
   if (!isRecord(input)) {
@@ -322,12 +355,9 @@ function hasLegacyRendererOwnedPatch(patch: DesktopSettingsPatch): boolean {
   return patch.releaseChannel !== undefined || patch.daemon?.manageBuiltInDaemon !== undefined;
 }
 
-function coerceDocument(input: unknown): PersistedDesktopSettingsDocument {
-  const document = PersistedDocumentSchema.parse(input);
-  if (document.migrations.daemonStopOnQuitDefaultApplied) {
-    return document;
-  }
-
+function applyDaemonStopOnQuitDefault(
+  document: PersistedDesktopSettingsDocument,
+): PersistedDesktopSettingsDocument {
   return {
     ...document,
     settings: {
@@ -367,45 +397,39 @@ export function createDesktopSettingsStore({
     cachedDocument = document;
   }
 
-  async function loadDocumentUnlocked(): Promise<PersistedDesktopSettingsDocument> {
+  async function loadDocumentUnlocked({
+    recoverUnreadable = false,
+  } = {}): Promise<PersistedDesktopSettingsDocument> {
     if (cachedDocument) {
       return cachedDocument;
     }
 
-    let raw: string;
+    let document: PersistedDesktopSettingsDocument;
     try {
-      raw = await readFile(filePath, "utf8");
+      const raw = await readFile(filePath, "utf8");
+      document = parsePersistedDocument(JSON.parse(raw));
     } catch (error) {
-      if (!isNodeError(error) || error.code !== "ENOENT") {
+      if (!recoverUnreadable && (!isNodeError(error) || error.code !== "ENOENT")) {
         throw error;
       }
-      const document = buildDefaultDocument();
-      await writeDocument(document);
-      return document;
+      const defaults = buildDefaultDocument();
+      await writeDocument(defaults);
+      return defaults;
     }
-    const document = coerceDocument(JSON.parse(raw));
+
+    if (!document.migrations.daemonStopOnQuitDefaultApplied) {
+      const migrated = applyDaemonStopOnQuitDefault(document);
+      await writeDocument(migrated);
+      return migrated;
+    }
+
     cachedDocument = document;
     return document;
   }
 
-  async function initializeLegacyRendererMigrationUnlocked(): Promise<PersistedDesktopSettingsDocument> {
-    try {
-      return await loadDocumentUnlocked();
-    } catch {
-      const document = buildDefaultDocument();
-      await writeDocument(document);
-      return document;
-    }
-  }
-
   return {
     async get(): Promise<DesktopSettings> {
-      const document = await enqueueOperation(async () => {
-        if (cachedDocument) {
-          return cachedDocument;
-        }
-        return loadDocumentUnlocked();
-      });
+      const document = await enqueueOperation(() => loadDocumentUnlocked());
       return toDesktopSettings(document.settings);
     },
 
@@ -430,7 +454,7 @@ export function createDesktopSettingsStore({
 
     async migrateLegacyRendererSettings(legacySettings: unknown): Promise<DesktopSettings> {
       return enqueueOperation(async () => {
-        const current = await initializeLegacyRendererMigrationUnlocked();
+        const current = await loadDocumentUnlocked({ recoverUnreadable: true });
         if (current.migrations.legacyRendererSettingsImported) {
           return toDesktopSettings(current.settings);
         }

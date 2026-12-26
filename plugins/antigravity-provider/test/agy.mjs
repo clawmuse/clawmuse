@@ -95,6 +95,8 @@ const splitConfig =
 let nextServerRpcId = 1000;
 let multiTurnCount = 0;
 let activePromptId = null;
+let pendingSteerPrompts = [];
+let steerCancelReturnsEndTurn = false;
 let cancelFalloutPending = false;
 const pendingClientRequests = new Map();
 const stepCounters = new Map();
@@ -274,6 +276,11 @@ const PROMPT_ROUTES = [
   ["TWO_IDENTICAL_TIMERS", (id) => handleTwoIdenticalTimers(id)],
   ["SUBAGENT_STREAMING_AND_QUESTION", (id) => handleSubagentStreamingAndQuestion(id)],
   ["SUBAGENT_HANGING_CHILD", (id) => handleSubagentHangingChild(id)],
+  ["STEER_ACTIVE_TOOL", (id, text) => handleSteerActiveTool(id, text)],
+  ["STEER_FOLLOWUP_COMPLETE", (id, text) => handleSteerFollowupComplete(id, text)],
+  ["STEER_QUEUE_STEP", (id, text) => handleSteerQueueStep(id, text)],
+  ["STEER_RPC_ERROR", (id) => handleSteerRpcError(id)],
+  ["STEER_EXECUTOR_ERROR", (id) => handleSteerExecutorError(id)],
   ["TOOL_HANG", (id, text) => handleHangPrompt(id, text)],
   ["HANG", (id, text) => handleHangPrompt(id, text)],
   ["Attached image: ", (id, text) => handleImagePrompt(id, text)],
@@ -347,6 +354,87 @@ async function handlePrompt(id, params) {
     content: { type: "text", text: "\n" },
   });
   respond(id, { stopReason: "end_turn" });
+}
+
+function handleSteerActiveTool(id, text) {
+  steerCancelReturnsEndTurn = text.includes("CANCEL_END_TURN");
+  pendingSteerPrompts.push({ id, text });
+  activePromptId = id;
+  notifyUpdate({
+    sessionUpdate: "tool_call",
+    toolCallId: "steer-tool-1",
+    title: "long build",
+    kind: "execute",
+    status: "in_progress",
+    rawInput: { CommandLine: "npm run build" },
+  });
+}
+
+function handleSteerFollowupComplete(id, text) {
+  const previous = pendingSteerPrompts.shift();
+  if (previous) {
+    respond(previous.id, { stopReason: "end_turn" });
+  }
+  if (activePromptId === previous?.id) activePromptId = id;
+  notifyUpdate({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "steer-tool-1",
+    status: "completed",
+    rawOutput: { output: "build succeeded" },
+  });
+  notifyUpdate({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: `STEERED_REPLY:${text}` },
+  });
+  respond(id, { stopReason: "end_turn" });
+  if (activePromptId === id) activePromptId = null;
+}
+
+function handleSteerQueueStep(id, text) {
+  pendingSteerPrompts.push({ id, text });
+  activePromptId = id;
+  if (pendingSteerPrompts.length >= 2) {
+    const older = pendingSteerPrompts.shift();
+    setTimeout(() => {
+      respond(older.id, { stopReason: "end_turn" });
+    }, 25);
+  }
+  if (text.includes("FINAL")) {
+    setTimeout(() => {
+      const idx = pendingSteerPrompts.findIndex((entry) => entry.id === id);
+      if (idx >= 0) pendingSteerPrompts.splice(idx, 1);
+      notifyUpdate({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "STEER_QUEUE_DONE" },
+      });
+      respond(id, { stopReason: "end_turn" });
+      if (activePromptId === id) activePromptId = null;
+    }, 60);
+  }
+}
+
+function handleSteerRpcError(id) {
+  send({
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32603, message: "steer rpc rejected" },
+  });
+}
+
+function handleSteerExecutorError(id) {
+  pendingSteerPrompts.push({ id, text: "STEER_EXECUTOR_ERROR" });
+  activePromptId = id;
+  setTimeout(() => {
+    const previous = pendingSteerPrompts.shift();
+    const current = pendingSteerPrompts.shift();
+    notifyUpdate({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "⚠️ UNAVAILABLE (code 503): model overloaded\n" },
+    });
+    if (current) respond(current.id, { stopReason: "end_turn" });
+    if (previous) respond(previous.id, { stopReason: "end_turn" });
+    activePromptId = null;
+  }, 35);
 }
 
 function handleHangPrompt(id, text) {
@@ -2806,6 +2894,47 @@ const rpcHandlers = {
   "session/prompt": (id, params) => handlePrompt(id, params),
 };
 
+function handleSessionCancel() {
+  if (process.env.AGY_TEST_IGNORE_CANCEL === "yes") return;
+  const stopReason = steerCancelReturnsEndTurn ? "end_turn" : "cancelled";
+  if (pendingSteerPrompts.length > 0) {
+    for (const entry of pendingSteerPrompts.splice(0)) {
+      respond(entry.id, { stopReason });
+    }
+    activePromptId = null;
+  } else if (activePromptId !== null) {
+    const cancelledId = activePromptId;
+    activePromptId = null;
+    respond(cancelledId, { stopReason: "cancelled" });
+  }
+  if (cancelFalloutPending) {
+    cancelFalloutPending = false;
+    setTimeout(() => {
+      notifyUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "cancel-tool-1",
+        status: "failed",
+        rawOutput: { error: "Tool execution was canceled" },
+      });
+      notifyUpdate({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "STRAY_POST_CANCEL_CHUNK" },
+      });
+      appendTranscriptStep(sessionId, {
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        content:
+          "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-23T03:56:53Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to user force cancellation.\n</SYSTEM_MESSAGE>",
+      });
+      appendTranscriptStep(sessionId, {
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-23T03:56:53Z sender=${sessionId}/task-cancel-2 priority=MESSAGE_PRIORITY_LOW content=Task id "${sessionId}/task-cancel-2" was canceled with result:\nTool execution was canceled\n</SYSTEM_MESSAGE>`,
+      });
+    }, 30);
+  }
+}
+
 lines.on("line", async (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
@@ -2877,38 +3006,7 @@ lines.on("line", async (line) => {
   }
 
   if (method === "session/cancel") {
-    if (process.env.AGY_TEST_IGNORE_CANCEL === "yes") return;
-    if (activePromptId !== null) {
-      const cancelledId = activePromptId;
-      activePromptId = null;
-      respond(cancelledId, { stopReason: "cancelled" });
-    }
-    if (cancelFalloutPending) {
-      cancelFalloutPending = false;
-      setTimeout(() => {
-        notifyUpdate({
-          sessionUpdate: "tool_call_update",
-          toolCallId: "cancel-tool-1",
-          status: "failed",
-          rawOutput: { error: "Tool execution was canceled" },
-        });
-        notifyUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "STRAY_POST_CANCEL_CHUNK" },
-        });
-        appendTranscriptStep(sessionId, {
-          source: "SYSTEM",
-          type: "SYSTEM_MESSAGE",
-          content:
-            "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-23T03:56:53Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to user force cancellation.\n</SYSTEM_MESSAGE>",
-        });
-        appendTranscriptStep(sessionId, {
-          source: "SYSTEM",
-          type: "SYSTEM_MESSAGE",
-          content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-23T03:56:53Z sender=${sessionId}/task-cancel-2 priority=MESSAGE_PRIORITY_LOW content=Task id "${sessionId}/task-cancel-2" was canceled with result:\nTool execution was canceled\n</SYSTEM_MESSAGE>`,
-        });
-      }, 30);
-    }
+    handleSessionCancel();
     return;
   }
 

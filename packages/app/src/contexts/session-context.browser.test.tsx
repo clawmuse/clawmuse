@@ -20,6 +20,7 @@ const { mockCreateViewedTimelineOwner } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
+  isHostRuntimeConnected: () => runtimeState.connected,
   useHostRuntimeClient: () => null,
   useHostRuntimeConnectionStatus: () => (runtimeState.connected ? "online" : "offline"),
   useHostRuntimeIsConnected: () => runtimeState.connected,

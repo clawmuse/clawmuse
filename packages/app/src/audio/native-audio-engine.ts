@@ -23,8 +23,10 @@ interface MicrophonePermission {
 export interface TwoWayAudioModule {
   initialize(): Promise<boolean>;
   tearDown(): void;
-  toggleRecording(value: boolean): boolean;
-  startDictation(): boolean;
+  /** May return a promise: `true` settles once the device is open, `false` once it has closed. */
+  toggleRecording(value: boolean): boolean | Promise<boolean>;
+  /** Rejects when the device cannot be opened; a rejection that is an `AudioCaptureStartError` keeps its reason. */
+  startDictation(): boolean | Promise<boolean>;
   releaseAudioSession(): void;
   isRecording?(): boolean;
   playPCMData(data: Uint8Array): void;
@@ -254,10 +256,10 @@ export function createNativeAudioEngine(
     });
   }
 
-  function releaseCapture(): void {
+  async function releaseCapture(): Promise<void> {
     refs.captureActive = false;
     if (captureUsers.delete(nativeOwner) && captureUsers.size === 0) {
-      native.toggleRecording(false);
+      await native.toggleRecording(false);
     }
   }
 
@@ -274,7 +276,7 @@ export function createNativeAudioEngine(
       try {
         stopStream();
         playback.destroy();
-        releaseCapture();
+        await releaseCapture();
         refs.muted = false;
         callbacks.onVolumeLevel(0);
       } finally {
@@ -301,10 +303,14 @@ export function createNativeAudioEngine(
       if (refs.captureActive) {
         return;
       }
-      const isRecording =
-        options?.captureMode === "dictation"
-          ? native.startDictation()
-          : native.toggleRecording(true);
+      const isRecording = await (options?.captureMode === "dictation"
+        ? native.startDictation()
+        : native.toggleRecording(true));
+      if (refs.destroyed) {
+        // The device opened for an engine that no longer exists; give its capture back.
+        await native.toggleRecording(false);
+        throw new Error("Audio engine destroyed");
+      }
       if (!isRecording) {
         releaseSessionIfIdle();
         throw new AudioCaptureStartError(
@@ -317,10 +323,14 @@ export function createNativeAudioEngine(
     },
 
     async stopCapture() {
-      releaseCapture();
+      refs.captureActive = false;
+      const shouldStopNative = captureUsers.delete(nativeOwner) && captureUsers.size === 0;
       refs.muted = false;
       callbacks.onVolumeLevel(0);
       callbacks.onCaptureAvailabilityChange?.(true);
+      if (shouldStopNative) {
+        await native.toggleRecording(false);
+      }
       releaseSessionIfIdle();
     },
 

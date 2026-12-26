@@ -39,7 +39,7 @@ const DEFAULT_LOCAL_MODELS_SUBDIR = path.join("models", "local-speech");
 const DEFAULT_STT_LANGUAGE = "en";
 
 export interface LocalSpeechSttLanguageConfig {
-  dictation: string;
+  dictation: string | undefined;
   voice: string;
 }
 
@@ -60,7 +60,7 @@ const LocalSpeechResolutionSchema = z.object({
   dictationLocalSttModel: LocalSttModelIdSchema.default(DEFAULT_LOCAL_STT_MODEL),
   voiceLocalSttModel: LocalSttModelIdSchema.default(DEFAULT_LOCAL_STT_MODEL),
   voiceLocalTtsModel: LocalTtsModelIdSchema.default(DEFAULT_LOCAL_TTS_MODEL),
-  dictationLanguage: LanguageSchema,
+  dictationLanguage: z.string().trim().min(1).optional(),
   voiceLanguage: LanguageSchema,
   voiceLocalTtsSpeakerId: OptionalIntegerSchema,
   voiceLocalTtsSpeed: OptionalFiniteNumberSchema,
@@ -131,7 +131,7 @@ function buildLocalSpeechLanguageResolutionInput(params: {
   const { env, persisted } = params;
   const dictationStt = persisted.features?.dictation?.stt;
   const voiceStt = persisted.features?.voiceMode?.stt;
-  const dictationDefaultLanguage = defaultSttLanguageForProvider(dictationStt?.provider);
+  const dictationDefaultLanguage = dictationStt?.provider === "stepfun" ? "zh" : undefined;
   const voiceDefaultLanguage = defaultSttLanguageForProvider(
     voiceStt?.provider ?? dictationStt?.provider,
   );

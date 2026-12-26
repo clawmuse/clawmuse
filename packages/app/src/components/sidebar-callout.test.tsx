@@ -51,7 +51,6 @@ vi.mock("@/components/icons/app-icons", () => {
     AlertTriangle: createIcon("AlertTriangle"),
   };
 });
-
 vi.stubGlobal("React", React);
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 

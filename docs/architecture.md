@@ -53,7 +53,7 @@ The heart of Paseo. A Node.js process that:
 - Streams agent output in real time via a timeline model
 - Provides agent-to-agent tools through a transport-neutral tool catalog, with MCP as one adapter
 - Optionally connects outbound to a relay for remote access
-- Optionally serves the browser web client from the same HTTP server (self-hosting guide: [public-docs/web-ui.md](../public-docs/web-ui.md))
+- Optionally serves the browser web client from the same HTTP server (self-hosting guide: [public-docs/server/web-ui.md](../public-docs/server/web-ui.md))
 
 All paths are under `packages/server/src/`.
 
@@ -86,22 +86,23 @@ workspace for a directory clears it. The store lives in memory and resets on dae
 
 **Key modules:**
 
-| Module                          | Responsibility                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------ |
-| `server/bootstrap.ts`           | Daemon initialization: HTTP server, WS server, agent manager, storage, relay   |
-| `server/websocket-server.ts`    | WebSocket connection management, hello handshake, binary frame routing         |
-| `server/session.ts`             | Per-client session state, timeline subscriptions, terminal operations          |
-| `server/directory-sync/`        | Daemon-global latest-state sequences for projects, workspaces, and agents      |
-| `server/workspace-labels/`      | Host-local label catalog, assignment mutations, and explicit subscriptions     |
-| `server/agent/agent-manager.ts` | Agent lifecycle state machine, timeline tracking, subscriber management        |
-| `server/agent/timeline/`        | Owned agent history, provider children, rewind retirements, behind a backend   |
-| `server/agent/agent-storage.ts` | File-backed JSON persistence at `$PASEO_HOME/agents/`                          |
-| `server/agent/tools/`           | Transport-neutral catalog for workspaces, agents, permissions, and automation  |
-| `server/agent/mcp-server.ts`    | Thin MCP adapter that registers the Paseo tool catalog with the MCP SDK        |
-| `server/agent/providers/`       | Provider adapters (see "Agent providers" below)                                |
-| `server/orchestration-skills/`  | Bundled catalog, host selection, convergence, and skill-directory transactions |
-| `server/relay-transport.ts`     | Outbound relay connection with E2E encryption                                  |
-| `server/schedule/`              | Cron-based scheduled agents                                                    |
+| Module                          | Responsibility                                                                                     |
+| ------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `server/bootstrap.ts`           | Daemon initialization: HTTP server, WS server, agent manager, storage, relay                       |
+| `server/websocket-server.ts`    | WebSocket connection management, hello handshake, binary frame routing                             |
+| `server/session.ts`             | Per-client session state, timeline subscriptions, terminal operations                              |
+| `server/directory-sync/`        | Daemon-global latest-state sequences for projects, workspaces, and agents                          |
+| `server/workspace-labels/`      | Host-local label catalog, assignment mutations, and explicit subscriptions                         |
+| `server/agent/agent-manager.ts` | Agent lifecycle state machine, timeline tracking, subscriber management                            |
+| `server/agent/timeline/`        | Owned agent history, provider children, rewind retirements, behind a backend                       |
+| `server/agent/agent-storage.ts` | Agent records in the daemon database                                                               |
+| `server/agent/tools/`           | Transport-neutral catalog for workspaces, agents, permissions, and automation                      |
+| `server/agent/mcp-server.ts`    | Thin MCP adapter that registers the Paseo tool catalog with the MCP SDK                            |
+| `server/mcp-server/`            | MCP Server for outside clients: `/mcp`, ephemeral tunnel isolation, tokens ([docs](mcp-server.md)) |
+| `server/agent/providers/`       | Provider adapters (see "Agent providers" below)                                                    |
+| `server/orchestration-skills/`  | Bundled catalog, host selection, convergence, and skill-directory transactions                     |
+| `server/relay-transport.ts`     | Outbound relay connection with E2E encryption                                                      |
+| `server/schedule/`              | Cron-based scheduled agents                                                                        |
 
 ### `packages/protocol` — Wire schemas and shared protocol types
 
@@ -128,7 +129,7 @@ Cross-platform React Native app that connects to one or more daemons.
 
 - Expo Router navigation (`/h/[serverId]/workspace/[workspaceId]`, `/h/[serverId]/agent/[agentId]`, etc.). The `workspaceId` URL segment is an opaque workspace id, not a directly meaningful filesystem path.
 - `HostRuntimeController` manages saved host connections, reconnection, and per-host runtime state. Direct TCP and relay connections use the ordinary client transport; desktop socket, pipe, and SSH connections cross one Electron-owned transport boundary. SSH only tunnels to an already-running daemon.
-- `runtime/replica-cache` is typed storage behind the directory and timeline owners. It never observes or mutates `SessionStore`.
+- `runtime/replica-cache` is typed storage behind the directory, timeline, and accounts owners. It never observes or mutates `SessionStore`.
 - `runtime/directory-sync` owns directory cache selection and network reconciliation. On demand it paints accepted rows for one host, then passes the persisted per-entity cursor through `project.list`, `fetch_workspaces`, and `fetch_agents`; the daemon returns each entity's latest projection when its sequence is newer, plus tombstones.
 - `workspace-labels` owns one sequenced catalog replica per connected host, the deterministic cross-host projection that surfaces spanning hosts use (the filter page, the manager), and the per-host resolution a workspace row's chips use. Two hosts may give one name different colors, so a row resolves against its own host's catalog and a merged answer would be wrong there. Catalogs never synchronize between hosts; assignment creates a missing definition only on the target host. On the daemon, catalog and assignment rewrites share a journaled commit boundary. Startup recovery completes that commit before workspace or catalog publication.
 - `SessionContext` wraps the daemon client for the active session
@@ -138,7 +139,9 @@ Cross-platform React Native app that connects to one or more daemons.
 - Voice features: dictation (STT), voice agent, and the independent [realtime voice assistant](voice-assistant.md)
 
 Device voice input selection and language belong to the device, apply to every connected host,
-and live in Settings → Voice independently of the host's dictation configuration. Selecting Apple
+and live in Settings → Voice independently of the host's dictation configuration. Apple input follows the app language by
+default. With System selected, iOS supplies its regional locale. Keep the stored override empty
+in automatic mode so changing the interface language also changes the next recording. Selecting Apple
 local transcribes composer and goal dictation on device without sending audio over the network,
 and sends completed utterance text to the daemon during realtime conversation; agent execution
 and spoken replies still use the host. Selecting host recognition uses the host's configured
@@ -435,7 +438,7 @@ initializing → idle ⇄ running
   client-side dedup; the default fetch page is 200 items.
 - Timeline row `timestamp` values are canonical daemon-owned timestamps. Providers may supply original replay timestamps, but clients must not guess timestamp trust or hide time UI based on local clock heuristics.
 - Events stream to connected clients in real time; correctness is backed by authoritative timeline fetches and paged-to-completion catch-up.
-- Agent state persists to `$PASEO_HOME/agents/{cwd-with-dashes}/{agent-id}.json`. That storage path is derived from `cwd`, not from workspace id. Timeline rows persist in the daemon database, `$PASEO_HOME/paseo.db`. They are the transcript authority after the first import of provider history. See [owned history](timeline-sync.md#owned-history).
+- Agent records and timeline rows persist in the daemon database, `$PASEO_HOME/paseo.db`. The rows are the transcript authority after the first import of provider history. See [owned history](timeline-sync.md#owned-history).
 
 ## Right-sidebar boundary: directory-backed vs workspace-owned
 
@@ -492,7 +495,7 @@ All providers:
 - Map tool calls to a normalized `ToolCallDetail` type
 - Expose provider-specific modes (plan, default, full-access)
 
-Providers that can accept native tool definitions should set `supportsNativePaseoTools` and read `launchContext.paseoTools`. The daemon then passes the shared Paseo tool catalog directly and removes the internal Paseo MCP server from that provider launch config. Providers that only support MCP continue to receive the same tools through the MCP fallback at `/mcp/agents`.
+Providers that can accept native tool definitions should set `supportsNativePaseoTools` and read `launchContext.paseoTools`. The daemon then passes the shared Paseo tool catalog directly and removes the internal Paseo MCP server from that provider launch config. Providers that only support MCP continue to receive the same tools through the MCP fallback at `/_internal/mcp/agents`.
 
 ## Data flow: running an agent
 
@@ -510,10 +513,8 @@ Providers that can accept native tool definitions should set `supportsNativePase
 
 ```
 $PASEO_HOME/
-├── agents/{cwd-with-dashes}/{agent-id}.json   # Agent record
-├── paseo.db                                    # Daemon database (SQLite): agent timelines
+├── paseo.db                                    # Daemon database (SQLite): agents, workspaces, agent timelines, message queues, MCP Server tokens
 ├── projects/projects.json                      # Project registry
-├── projects/workspaces.json                    # Workspace registry
 ├── projects/icons/                             # Custom project icon images
 ├── schedules/                                  # Scheduled-agent definitions and runs
 ├── config.json                                 # Daemon config (mutable)
@@ -525,7 +526,7 @@ $PASEO_HOME/
 
 The supervisor alone publishes its ready worker's endpoint in `paseo.pid`, clears it before respawn, and fails if any worker exits before first readiness. CLI home selection trusts only that live record; config expresses desired state, never an endpoint fallback. POSIX home stop signals the captured supervisor without TCP. Windows graceful stop and ordinary RPCs trust the published endpoint. This metadata is not cryptographic listener ownership: edited endpoints, copied identities, PID reuse, and address takeover races remain outside that guarantee. A stale heartbeat never permits reclaiming a live lock.
 
-Worker restart retains supervisor arguments/environment and rereads the configuration file. Updating a package and observing its new worker version do not refresh the running supervisor code; the launcher owns full-process replacement. See [CLI lifecycle contracts](../public-docs/cli.md#daemon-management).
+Worker restart retains supervisor arguments/environment and rereads the configuration file. Updating a package and observing its new worker version do not refresh the running supervisor code; the launcher owns full-process replacement. See [CLI lifecycle contracts](../public-docs/reference/cli.md#paseo-daemon).
 
 ## Outbound networking
 
@@ -534,8 +535,11 @@ The daemon and its plugin processes honor `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_P
 share this policy. Loopback (`localhost`, `127.0.0.1`, `::1`) always goes direct.
 A proxy without a scheme uses HTTP. Invalid values and unsupported proxy schemes
 are treated as unset, with one warning naming the variable in `daemon.log`.
-Agent and terminal environments are unchanged. System proxy settings and SOCKS-only
-`ALL_PROXY` configurations are not supported.
+Agent and terminal environments are unchanged. Codex quota requests also use the macOS
+HTTPS proxy when it points to loopback and no environment proxy is configured. This
+keeps the ChatGPT login on the official HTTPS endpoint even when model traffic uses a
+custom gateway. The plugin checks the system settings on each poll and respects proxy
+exceptions. PAC scripts and SOCKS-only `ALL_PROXY` configurations are unsupported.
 
 ## Deployment models
 

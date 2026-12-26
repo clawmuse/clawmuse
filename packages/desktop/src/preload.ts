@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { BrowserKeyboardPolicy } from "./features/browser-keyboard/index.js";
 import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
+import type { PaseoInternalLinkTarget } from "@getpaseo/protocol/internal-link";
 import type { BrowserProxyStatusSnapshot } from "./features/browser-proxy/index.js";
 import type { DesktopWindowChromeMode } from "./window/chrome.js";
 
@@ -69,6 +70,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     input: { op: "get" | "delete"; key: string } | { op: "set"; key: string; value: string },
   ) => invoke("clawmuse:status-vault", input) as Promise<string | null>,
   platform: process.platform,
+  deviceName: readArgValue("--paseo-device-name="),
+  osVersion: readArgValue("--paseo-os-version="),
   windowChromeMode: readWindowChromeMode(),
   buildVariant: readBuildVariant(),
   appName: readArgValue("--paseo-app-name="),
@@ -78,11 +81,7 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     invoke("paseo:invoke", command, args),
   getPendingOpenProject: () => invoke("paseo:get-pending-open-project") as Promise<string | null>,
   agentNavigation: {
-    ready: () =>
-      invoke("paseo:agent-navigation:ready") as Promise<{
-        serverId: string;
-        agentId: string;
-      } | null>,
+    ready: () => invoke("paseo:agent-navigation:ready") as Promise<PaseoInternalLinkTarget | null>,
   },
   events: {
     on: (event: string, handler: EventHandler): Promise<() => void> => {
@@ -133,6 +132,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
   },
   opener: {
     openUrl: (url: string) => invoke("paseo:opener:openUrl", url),
+    listAllowedProtocols: () => invoke("paseo:opener:listAllowedProtocols") as Promise<string[]>,
+    resetAllowedProtocols: () => invoke("paseo:opener:resetAllowedProtocols") as Promise<void>,
   },
   editor: {
     listTargets: (input?: { workspacePath?: string }) => invoke("paseo:editor:listTargets", input),
@@ -153,6 +154,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
       invoke("paseo:menu:showContextMenu", input),
     setCapturingShortcut: (capturing: boolean) =>
       invoke("paseo:menu:set-capturing-shortcut", capturing),
+    reportEditCommand: (requestId: string, handled: boolean) =>
+      invoke("paseo:menu:edit-command-handled", { requestId, handled }),
   },
   browser: {
     setShortcutPolicy: (input: BrowserKeyboardPolicy) =>

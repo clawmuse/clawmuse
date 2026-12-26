@@ -316,6 +316,7 @@ describe("useDictation local vs host switching", () => {
       });
       latestDictation = useDictation({
         client,
+        targetKey: "test:apple-dictation",
         appleDictation: appleSession,
         onTranscript: (text) => transcripts.push(text),
         onPartialTranscript: (text) => partials.push(text),
@@ -360,8 +361,11 @@ describe("useDictation local vs host switching", () => {
       rejectStart(new Error("RecogRejected"));
       await starting;
     });
-    expect(latestDictation!.status).toBe("idle");
+    expect(latestDictation!.status).toEqual({ kind: "empty", reason: "no-audio" });
     expect(latestDictation!.error).toBeNull();
+    act(() => {
+      latestDictation!.discardFailedDictation();
+    });
 
     // End before the first PCM chunk, and then just as the recognizer rejects a silent chunk.
     for (const captured of [false, true]) {
@@ -382,9 +386,15 @@ describe("useDictation local vs host switching", () => {
         ]);
       });
       expect(bridge.stopAppleSpeech).toHaveBeenCalledWith(activeAppleId);
-      expect(latestDictation!.status).toBe("idle");
+      expect(latestDictation!.status).toEqual({
+        kind: "empty",
+        reason: captured ? "no-transcript" : "no-audio",
+      });
       expect(latestDictation!.error).toBeNull();
       expect(transcripts).toEqual([]);
+      act(() => {
+        latestDictation!.discardFailedDictation();
+      });
     }
 
     await act(async () => {
@@ -422,6 +432,37 @@ describe("useDictation local vs host switching", () => {
     expect(mocked.accountRequest).not.toHaveBeenCalled();
     expect(daemonClient.startDictationStream).not.toHaveBeenCalled();
     expect(daemonClient.sendDictationStreamChunk).not.toHaveBeenCalled();
+
+    // Clear the override: the next recording follows the UI without remounting the input.
+    for (const [language, appleSpeechLocale, expected] of [
+      ["zh-TW", "", "zh-TW"],
+      ["zh-CN", "", "zh-CN"],
+      ["en", "", "en-US"],
+      ["system", "", ""],
+      ["zh-CN", "zh-TW", "zh-TW"],
+      ["zh-TW", "en-AU", "en-AU"],
+    ] as const) {
+      act(() => {
+        queryClient.setQueryData(APP_SETTINGS_QUERY_KEY, {
+          ...DEFAULT_CLIENT_SETTINGS,
+          voiceInputSource: "apple",
+          language,
+          appleSpeechLocale,
+        });
+        root?.render(
+          <QueryClientProvider client={queryClient}>
+            <Harness client={null} />
+          </QueryClientProvider>,
+        );
+      });
+      await act(async () => {
+        await latestDictation!.startDictation();
+      });
+      expect(bridge.startAppleSpeech).toHaveBeenLastCalledWith(expect.any(String), expected);
+      await act(async () => {
+        await latestDictation!.cancelDictation();
+      });
+    }
 
     // 2. Switch setting to "server": same mounted input now uses host / StepFun recognition!
     act(() => {

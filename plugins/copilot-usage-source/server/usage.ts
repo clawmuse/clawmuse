@@ -27,12 +27,12 @@ const QuotaSchema = z.object({
   unlimited: z.boolean().nullish(),
   has_quota: z.boolean().nullish(),
 });
-const PremiumQuotaSchema = z.object({
+const SnapshotSchema = z.object({
+  has_quota: z.boolean().nullish(),
   entitlement: z.number().nonnegative().nullish(),
   remaining: z.number().finite().nullish(),
   percent_remaining: z.number().finite().nullish(),
   unlimited: z.boolean().optional(),
-  has_quota: z.boolean().nullish(),
 });
 const CopilotUsageResponseSchema = z.object({
   copilot_plan: ApiOptionalStringSchema,
@@ -126,6 +126,12 @@ const quotas = [
   ["premium_interactions", "Premium requests"],
 ] as const;
 
+const windowQuotas = [
+  ["premium_interactions", "Premium requests"],
+  ["chat", "Chat credits"],
+  ["completions", "Inline completions"],
+] as const;
+
 export async function fetchUsage(
   input: UsageInput,
   fetchApi: typeof fetch = fetch,
@@ -159,28 +165,7 @@ export async function fetchUsage(
     },
   ];
   const balances = quotaBalances(resp.quota_snapshots, resetsAt, details);
-  const windows: UsageWindow[] = [];
-  const premiumParsed = PremiumQuotaSchema.safeParse(resp.quota_snapshots?.premium_interactions);
-  const premium = premiumParsed.success ? premiumParsed.data : undefined;
-  if (premium && !premium.unlimited && premium.has_quota !== false) {
-    if (premium.percent_remaining != null) {
-      windows.push(
-        windowFromUsedPct({
-          id: "premium_interactions",
-          label: "Premium requests",
-          utilizationPct: Math.max(0, Math.min(100, 100 - premium.percent_remaining)),
-          resetsAt: resp.quota_reset_date_utc || resp.quota_reset_date,
-        }),
-      );
-    }
-    if (premium.remaining != null && premium.entitlement != null) {
-      details.push({
-        id: "premium_remaining",
-        label: "Premium requests remaining",
-        value: `${Math.max(0, premium.remaining)} / ${premium.entitlement}`,
-      });
-    }
-  }
+  const windows = quotaWindows(resp, details);
   if (resp.quota_reset_date)
     details.push({ id: "reset", label: "Quota reset", value: resp.quota_reset_date });
   return {
@@ -190,6 +175,46 @@ export async function fetchUsage(
     balances,
     details,
   };
+}
+
+function quotaWindows(
+  resp: z.infer<typeof CopilotUsageResponseSchema>,
+  details: UsageDetail[],
+): UsageWindow[] {
+  const windows: UsageWindow[] = [];
+  for (const [id, label] of windowQuotas) {
+    const parsed = SnapshotSchema.safeParse(resp.quota_snapshots?.[id]);
+    const snapshot = parsed.success ? parsed.data : undefined;
+    if (
+      !snapshot ||
+      snapshot.unlimited ||
+      snapshot.has_quota === false ||
+      snapshot.entitlement === 0
+    )
+      continue;
+    if (snapshot.percent_remaining != null) {
+      windows.push(
+        windowFromUsedPct({
+          id,
+          label,
+          utilizationPct: Math.max(0, Math.min(100, 100 - snapshot.percent_remaining)),
+          resetsAt: resp.quota_reset_date_utc || resp.quota_reset_date,
+        }),
+      );
+    }
+    if (
+      id === "premium_interactions" &&
+      snapshot.remaining != null &&
+      snapshot.entitlement != null
+    ) {
+      details.push({
+        id: "premium_remaining",
+        label: "Premium requests remaining",
+        value: `${Math.max(0, snapshot.remaining)} / ${snapshot.entitlement}`,
+      });
+    }
+  }
+  return windows;
 }
 
 function quotaBalances(

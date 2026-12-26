@@ -1,5 +1,6 @@
 import React from "react";
-import { Redirect, usePathname } from "expo-router";
+import { Redirect } from "expo-router";
+import { useRouteLocationSelector } from "@/navigation/route-location";
 import { StartupSplashScreen } from "@/screens/startup-splash-screen";
 import { useClawMuseAccount } from "@/clawmuse/account-provider";
 import { isPublicWebApp } from "@/constants/public-web-app";
@@ -23,7 +24,7 @@ import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 const isDesktop = shouldUseDesktopDaemon();
 
 export default function Index() {
-  const pathname = usePathname();
+  const pathname = useRouteLocationSelector((location) => location.pathname);
   const { state: accountState } = useClawMuseAccount();
   const bootstrapState = useHostRuntimeBootstrapState();
   const anyOnlineHostServerId = useEarliestOnlineHostServerId();

@@ -25,6 +25,7 @@ import { Alert } from "@/components/ui/alert";
 import { useHosts } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE } from "@/styles/theme";
+import { formatUsageSourceName } from "./format";
 import { useUsageSetting } from "./setting";
 import { useUsageDisplay, type UsageDisplay } from "./display";
 import { useUsageInSidebar } from "./in-sidebar";
@@ -276,7 +277,7 @@ function UsageSourceMenuItem({
       onToggle={handleSelect}
       testID={`usage-source-toggle-${entry.id}`}
     >
-      {entry.sourceLabel}
+      {formatUsageSourceName(entry)}
     </DropdownMenuCheckboxItem>
   );
 }

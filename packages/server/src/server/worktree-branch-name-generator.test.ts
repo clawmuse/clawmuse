@@ -13,6 +13,7 @@ import {
   type AttemptFirstAgentBranchAutoNameResult,
 } from "./paseo-worktree-service.js";
 import { createNoopWorkspaceGitService } from "./test-utils/workspace-git-service-stub.js";
+import { createTestProjectConfigStore } from "../test-utils/project-config-store.js";
 import { generateBranchNameFromFirstAgentContext } from "./worktree-branch-name-generator.js";
 import {
   writePaseoWorktreeFirstAgentBranchAutoNameMetadata,
@@ -95,6 +96,7 @@ describe("generateBranchNameFromFirstAgentContext", () => {
     const result = await generateBranchNameFromFirstAgentContext({
       agentManager: {} as AgentManager,
       cwd: "/tmp/repo",
+      projectConfigStore: createTestProjectConfigStore(),
       firstAgentContext: { prompt: "Add a payments flow with Stripe checkout" },
       logger: createLogger(),
       deps: { generateStructuredAgentResponseWithFallback: structured.generateStructured },
@@ -117,6 +119,7 @@ describe("generateBranchNameFromFirstAgentContext", () => {
     const result = await generateBranchNameFromFirstAgentContext({
       agentManager: {} as AgentManager,
       cwd: "/tmp/repo",
+      projectConfigStore: createTestProjectConfigStore(),
       firstAgentContext: { prompt: "Fix the login flow" },
       logger: createLogger(),
       deps: { generateStructuredAgentResponseWithFallback: structured.generateStructured },
@@ -151,6 +154,7 @@ describe("generateBranchNameFromFirstAgentContext", () => {
     await generateBranchNameFromFirstAgentContext({
       agentManager: {} as AgentManager,
       cwd: "/tmp/repo",
+      projectConfigStore: createTestProjectConfigStore(),
       firstAgentContext: { prompt: "/refactor-one-thing" },
       logger: createLogger(),
       deps: { generateStructuredAgentResponseWithFallback: structured.generateStructured },
@@ -169,6 +173,27 @@ describe("generateBranchNameFromFirstAgentContext", () => {
     );
   });
 
+  test.each([1, 2])(
+    "names a workspace started with %i inline images and no text",
+    async (imageCount) => {
+      const name = { title: "Review screenshot", branch: "review-screenshot" };
+      const structured = createStructuredGenerator(name);
+      const result = await generateBranchNameFromFirstAgentContext({
+        agentManager: {} as AgentManager,
+        cwd: "/tmp/repo",
+        projectConfigStore: createTestProjectConfigStore(),
+        firstAgentContext: { prompt: " ", imageCount },
+        logger: createLogger(),
+        deps: { generateStructuredAgentResponseWithFallback: structured.generateStructured },
+      });
+      expect(result).toEqual(name);
+      const description = imageCount === 1 ? "1 image attachment" : "2 image attachments";
+      expect(structured.calls[0]?.prompt).toContain(
+        ["<attachments>", description, "</attachments>"].join("\n"),
+      );
+    },
+  );
+
   test("uses attachment-only context", async () => {
     const structured = createStructuredGenerator({
       title: "Review flaky checkout",
@@ -178,6 +203,7 @@ describe("generateBranchNameFromFirstAgentContext", () => {
     const result = await generateBranchNameFromFirstAgentContext({
       agentManager: {} as AgentManager,
       cwd: "/tmp/repo",
+      projectConfigStore: createTestProjectConfigStore(),
       firstAgentContext: {
         attachments: [
           {
@@ -210,6 +236,7 @@ describe("generateBranchNameFromFirstAgentContext", () => {
     const result = await generateBranchNameFromFirstAgentContext({
       agentManager: {} as AgentManager,
       cwd: "/tmp/repo",
+      projectConfigStore: createTestProjectConfigStore(),
       providerSnapshotManager: {
         listProviders: vi.fn(async () => [
           {
@@ -257,6 +284,7 @@ describe("generateBranchNameFromFirstAgentContext", () => {
     const result = await generateBranchNameFromFirstAgentContext({
       agentManager: {} as AgentManager,
       cwd: "/tmp/repo",
+      projectConfigStore: createTestProjectConfigStore(),
       providerSnapshotManager: {
         listProviders: vi.fn(async () => [
           {
@@ -430,6 +458,7 @@ describe("generateBranchNameFromFirstAgentContext", () => {
           workspaceGitService: createNoopWorkspaceGitService({
             resolveRepoRoot: async () => repoRoot,
           }),
+          projectConfigStore: createTestProjectConfigStore(),
           firstAgentContext,
           logger: createLogger(),
           deps: { generateStructuredAgentResponseWithFallback: structured.generateStructured },
@@ -471,6 +500,7 @@ async function generateBranchPromptWithConfig(
     workspaceGitService: createNoopWorkspaceGitService({
       resolveRepoRoot: async () => repoRoot,
     }),
+    projectConfigStore: createTestProjectConfigStore(),
     daemonConfig,
     firstAgentContext: { prompt: "Fix the login flow", locale },
     logger: createLogger(),

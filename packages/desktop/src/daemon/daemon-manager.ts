@@ -6,49 +6,26 @@ import log from "electron-log/main";
 import {
   resolvePaseoHome,
   ensurePrivateDirectory,
-  startDaemonInstance,
   waitForDaemonReady,
-  stopDaemonInstance,
   readDaemonInstance,
   isSameDaemonInstance,
-  readLocalCredentialForTarget,
   type DaemonInstance,
-} from "@getpaseo/server/daemon-control";
-import { editPersistedConfig, readPersistedConfig } from "@getpaseo/server/configuration";
+} from "@getpaseo/server/daemon-files";
 import { getDesktopBuildIdentity, isLocalDesktopBuild } from "../build-variant.js";
 import {
-  copyAttachmentFileToManagedStorage,
-  deleteManagedAttachmentFile,
-  garbageCollectManagedAttachmentFiles,
-  readManagedFileBase64,
-  writeAttachmentBase64,
-  writeAttachmentBytes,
+  createDesktopAttachmentManager,
+  type DesktopAttachmentManager,
 } from "../features/attachments.js";
-import {
-  checkForAppUpdate,
-  downloadAndInstallUpdate,
-  type AppUpdateCheckIntent,
-  type AppUpdateInstallResult,
-  type AppReleaseChannel,
-} from "../features/auto-updater.js";
-import {
-  applyRendererOtaUpdate,
-  checkForRendererOtaUpdate,
-  confirmRendererOtaBoot,
-  getRendererOtaStatus,
-  rollbackRendererOtaUpdate,
-} from "../features/renderer-ota/index.js";
+import type { stopDaemonInstance } from "@getpaseo/server/daemon-control";
+import type { AppUpdateCheckIntent, AppReleaseChannel } from "../features/app-update-types.js";
+import type { AppUpdateInstallResult } from "../features/app-update-service.js";
 import {
   getBundledCliShimPath,
   getCliInstallStatus,
   installCli,
   uninstallCli,
 } from "../integrations/cli-install/index.js";
-import {
-  openLocalTransportSession,
-  sendLocalTransportMessage,
-  closeLocalTransportSession,
-} from "./local-transport.js";
+import { windowTransport } from "./local-transport.js";
 import { createNodeEntrypointInvocation, resolveDaemonRunnerEntrypoint } from "./runtime-paths.js";
 import {
   ExternalCliCommandError,
@@ -70,6 +47,22 @@ import {
   readLegacySkillSelection,
 } from "../integrations/legacy-skill-selection.js";
 import { tailFile } from "../diagnostics/tail-file.js";
+
+function loadDaemonControl() {
+  return import("@getpaseo/server/daemon-control");
+}
+
+function loadServerConfiguration() {
+  return import("@getpaseo/server/configuration");
+}
+
+function loadAutoUpdater() {
+  return import("../features/auto-updater.js");
+}
+
+function loadRendererOta() {
+  return import("../features/renderer-ota/index.js");
+}
 
 const DAEMON_LOG_FILENAME = "daemon.log";
 // The address @getpaseo/server writes into a home that has no configuration yet.
@@ -96,6 +89,7 @@ export interface DesktopDaemonStatus {
   serverId: string;
   status: DesktopDaemonState;
   listen: string | null;
+  ownerEndpoint?: string;
   hostname: string | null;
   pid: number | null;
   home: string;
@@ -114,8 +108,8 @@ interface DesktopDaemonLogs {
 function parseReleaseChannel(
   args: Record<string, unknown> | undefined,
 ): AppReleaseChannel | undefined {
-  if (args?.releaseChannel === "beta") {
-    return "beta";
+  if (args?.releaseChannel === "nightly") {
+    return "nightly";
   }
   if (args?.releaseChannel === "stable") {
     return "stable";
@@ -145,13 +139,6 @@ function parseDesktopDaemonStopReason(
 
 function getPaseoHome(): string {
   return resolvePaseoHome(process.env);
-}
-
-/** The local credential, only when `listen` is the daemon this desktop app manages. */
-export async function readDesktopManagedLocalCredential(listen: string): Promise<string | null> {
-  const instance = await readDaemonInstance(getPaseoHome());
-  if (!instance?.desktopManaged) return null;
-  return readLocalCredentialForTarget(getPaseoHome(), listen);
 }
 
 function logFilePath(): string {
@@ -208,6 +195,7 @@ function statusFromDaemonProbe(
     serverId: typeof payload.serverId === "string" ? payload.serverId : stoppedServerId(home),
     status,
     listen: typeof payload.listen === "string" ? payload.listen : null,
+    ownerEndpoint: typeof payload.ownerEndpoint === "string" ? payload.ownerEndpoint : undefined,
     hostname:
       status === "running" && typeof payload.hostname === "string" ? payload.hostname : null,
     pid: processAlive && typeof payload.pid === "number" ? payload.pid : null,
@@ -323,7 +311,8 @@ function assertBuiltInDaemonManagementEnabled(settings: DesktopSettings): void {
  * the CLI both write the release address into a home that has no configuration yet, so that
  * address is replaced; any other one was chosen on purpose and stays.
  */
-export function pinLocalDaemonListen(home: string, listen: string): void {
+export async function pinLocalDaemonListen(home: string, listen: string): Promise<void> {
+  const { editPersistedConfig, readPersistedConfig } = await loadServerConfiguration();
   const current = readPersistedConfig(home, { defaultsIfMissing: true }).daemon?.listen;
   if (current !== listen && (current == null || current === RELEASE_DAEMON_LISTEN)) {
     editPersistedConfig(home, "daemon.listen", { value: listen });
@@ -354,13 +343,14 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
     }
   }
 
+  const { startDaemonInstance } = await loadDaemonControl();
   const home = getPaseoHome();
   // Packaged daemons outlive their launcher and its cwd (sudo, temporary extraction,
   // or a removed project). Source-mode --import tsx still resolves from the checkout.
   const cwd = app.isPackaged ? home : undefined;
   if (cwd) ensurePrivateDirectory(cwd);
   const { daemonListen } = getDesktopBuildIdentity();
-  if (daemonListen) pinLocalDaemonListen(home, daemonListen);
+  if (daemonListen) await pinLocalDaemonListen(home, daemonListen);
   const invocation = createNodeEntrypointInvocation({
     entrypoint: resolveDaemonRunnerEntrypoint(),
     argvMode: "node-script",
@@ -444,6 +434,7 @@ async function installAppUpdate(
   let restoreDaemon = false;
   let result: AppUpdateInstallResult;
   try {
+    const { downloadAndInstallUpdate } = await loadAutoUpdater();
     result = await downloadAndInstallUpdate(
       {
         currentVersion: resolveDesktopAppVersion(),
@@ -499,7 +490,7 @@ export interface StopCapturedDaemonInput {
 
 /** Stops the supervisor desktop captured, keeping its terminals when asked and supported. */
 export async function stopCapturedDaemon(input: StopCapturedDaemonInput): Promise<void> {
-  const stopInstance = input.stopInstance ?? stopDaemonInstance;
+  const stopInstance = input.stopInstance ?? (await loadDaemonControl()).stopDaemonInstance;
   const runCliJson = input.runCliJson ?? runExternalCliJsonCommand;
   const logLifecycle = input.log ?? logDesktopDaemonLifecycle;
   const stop = (keep: boolean) =>
@@ -512,7 +503,7 @@ export async function stopCapturedDaemon(input: StopCapturedDaemonInput): Promis
           "daemon",
           "stop",
           "--host",
-          ready.listen,
+          ready.ownerEndpoint ?? ready.listen,
           ...(keep ? ["--keep-terminals"] : []),
           ...(input.reason === "app_update" ? ["--app-update"] : []),
           "--json",
@@ -612,7 +603,10 @@ function guardLocalBuildCliInstall(install: () => Promise<unknown>): Promise<unk
   );
 }
 
-export function createDaemonCommandHandlers(): Record<string, DesktopCommandHandler> {
+export function createDaemonCommandHandlers(options?: {
+  attachments?: DesktopAttachmentManager;
+}): Record<string, DesktopCommandHandler> {
+  const attachments = options?.attachments ?? createDesktopAttachmentManager();
   return {
     ...createDesktopSettingsCommandHandlers({ settingsStore: getDesktopSettingsStore() }),
     desktop_get_runtime_info: () => ({
@@ -624,10 +618,6 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
         return { controlledOnly: readControlledOnlyPolicy(getPaseoHome()) };
       return resolveDesktopDaemonStatus();
     },
-    desktop_local_credential: async (args) =>
-      typeof args?.listen === "string"
-        ? await readDesktopManagedLocalCredential(args.listen)
-        : null,
     start_desktop_daemon: () => startDaemon(),
     stop_desktop_daemon: (args) =>
       stopDesktopDaemon(
@@ -647,29 +637,39 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     desktop_update_diagnostics: () => getDesktopUpdaterDiagnostics(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,
     cli_daemon_status: () => getCliDaemonStatus(),
-    write_attachment_base64: (args) => writeAttachmentBase64(args ?? {}),
-    write_attachment_bytes: (args) => writeAttachmentBytes(args ?? {}),
-    copy_attachment_file: (args) => copyAttachmentFileToManagedStorage(args ?? {}),
-    read_file_base64: (args) => readManagedFileBase64(args ?? {}),
-    delete_attachment_file: (args) => deleteManagedAttachmentFile(args ?? {}),
-    garbage_collect_attachment_files: (args) => garbageCollectManagedAttachmentFiles(args ?? {}),
-    open_local_daemon_transport: async (args) => await openLocalTransportSession(args),
-    send_local_daemon_transport_message: async (args) => {
-      await sendLocalTransportMessage(
+    write_attachment_base64: (args, context) =>
+      attachments.writeAttachmentBase64(args ?? {}, context?.senderWebContentsId),
+    write_attachment_bytes: (args, context) =>
+      attachments.writeAttachmentBytes(args ?? {}, context?.senderWebContentsId),
+    copy_attachment_file: (args, context) =>
+      attachments.copyAttachmentFileToManagedStorage(args ?? {}, context?.senderWebContentsId),
+    read_file_base64: (args, context) =>
+      attachments.readManagedFileBase64(args ?? {}, context?.senderWebContentsId),
+    find_attachment_file: (args, context) =>
+      attachments.findManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
+    delete_attachment_file: (args, context) =>
+      attachments.deleteManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
+    garbage_collect_attachment_files: (args, context) =>
+      attachments.garbageCollectManagedAttachmentFiles(args ?? {}, context?.senderWebContentsId),
+    open_local_daemon_transport: (args, context) =>
+      windowTransport(context?.senderWebContentsId).open(args),
+    send_local_daemon_transport_message: (args, context) => {
+      return windowTransport(context?.senderWebContentsId).send(
         args as { sessionId: string; text?: string; binaryBase64?: string },
       );
     },
-    close_local_daemon_transport: (args) => {
+    close_local_daemon_transport: (args, context) => {
       const sessionId =
         typeof args === "object" && args !== null && "sessionId" in args
           ? (args as { sessionId: string }).sessionId
           : "";
-      if (sessionId) closeLocalTransportSession(sessionId);
+      if (sessionId) windowTransport(context?.senderWebContentsId).close(sessionId);
     },
     check_app_update: async (args) => {
       const currentVersion = resolveDesktopAppVersion();
       const releaseChannel = await resolveRequestedReleaseChannel(args);
       const intent = parseAppUpdateCheckIntent(args);
+      const { checkForAppUpdate } = await loadAutoUpdater();
       return checkForAppUpdate({
         currentVersion,
         releaseChannel,
@@ -682,15 +682,15 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
       });
       return updateInstallation;
     },
-    get_renderer_ota_status: () => getRendererOtaStatus(),
+    get_renderer_ota_status: async () => (await loadRendererOta()).getRendererOtaStatus(),
     check_renderer_ota_update: async (args) => {
       const releaseChannel = await resolveRequestedReleaseChannel(args);
       const intent = parseAppUpdateCheckIntent(args);
-      return checkForRendererOtaUpdate({ releaseChannel, intent });
+      return (await loadRendererOta()).checkForRendererOtaUpdate({ releaseChannel, intent });
     },
-    apply_renderer_ota_update: () => applyRendererOtaUpdate(),
-    rollback_renderer_ota_update: () => rollbackRendererOtaUpdate(),
-    confirm_renderer_ota_boot: () => confirmRendererOtaBoot(),
+    apply_renderer_ota_update: async () => (await loadRendererOta()).applyRendererOtaUpdate(),
+    rollback_renderer_ota_update: async () => (await loadRendererOta()).rollbackRendererOtaUpdate(),
+    confirm_renderer_ota_boot: async () => (await loadRendererOta()).confirmRendererOtaBoot(),
     get_local_daemon_version: () => getLocalDaemonVersion(),
     install_cli: () => guardLocalBuildCliInstall(installCli),
     uninstall_cli: () => guardLocalBuildCliInstall(uninstallCli),
@@ -700,17 +700,14 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
   };
 }
 
-export function registerDaemonManager(): void {
-  const handlers = createDaemonCommandHandlers();
+export function registerDaemonManager(options?: { attachments?: DesktopAttachmentManager }): void {
+  const handlers = createDaemonCommandHandlers(options);
 
-  ipcMain.handle(
-    "paseo:invoke",
-    async (_event, command: string, args?: Record<string, unknown>) => {
-      const handler = handlers[command];
-      if (!handler) {
-        throw new Error(`Unknown desktop command: ${command}`);
-      }
-      return await handler(args);
-    },
-  );
+  ipcMain.handle("paseo:invoke", async (event, command: string, args?: Record<string, unknown>) => {
+    const handler = handlers[command];
+    if (!handler) {
+      throw new Error(`Unknown desktop command: ${command}`);
+    }
+    return await handler(args, { senderWebContentsId: event.sender.id });
+  });
 }

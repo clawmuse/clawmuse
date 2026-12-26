@@ -2,10 +2,11 @@
  * @vitest-environment jsdom
  */
 import React, { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { View } from "react-native";
+import { createRegistriesRoot } from "@/core-actions/testing";
 import { useHostOrderStore } from "@/hosts/host-order";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { HostPicker } from "./host-picker";
@@ -41,7 +42,7 @@ describe("HostPicker reorderable", () => {
     useHostOrderStore.setState({ hostOrder: [], pendingAccountOrder: null });
     container = document.createElement("div");
     document.body.appendChild(container);
-    root = createRoot(container);
+    root = createRegistriesRoot(container);
     queryClient = new QueryClient();
   });
 

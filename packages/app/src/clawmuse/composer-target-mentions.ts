@@ -2,7 +2,9 @@ import type { AgentProfile } from "@getpaseo/protocol/messages";
 import type { AgentModelDefinition, ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
 import type { AutocompleteOption } from "@/components/ui/autocomplete";
 import { findHighlightRanges } from "@/components/ui/highlighted-text-segments";
-import type { FileMentionRange } from "@/utils/file-mention-autocomplete";
+import type { PromptCompletion } from "@/rich-text";
+
+export type TargetMentionRange = Pick<PromptCompletion, "start" | "end" | "query">;
 
 /**
  * Unified `@` composer target mentions for Profiles, Models, and live Workspace Agents.
@@ -48,7 +50,7 @@ export interface LiveWorkspaceAgentCandidate {
 export type ComposerTargetMentionOption = AutocompleteOption & {
   readonly type: "target_mention";
   readonly token: string;
-  readonly mention: FileMentionRange;
+  readonly mention: TargetMentionRange;
 };
 
 const ESCAPE_REGEXP_PATTERN = /[.*+?^${}()|[\]\\]/gu;
@@ -153,7 +155,7 @@ export function formatComposerTargetMentionToken(input: {
 
 export function applyTargetMentionReplacement(input: {
   text: string;
-  mention: FileMentionRange;
+  mention: TargetMentionRange;
   token: string;
 }): string {
   const before = input.text.slice(0, input.mention.start);
@@ -190,7 +192,7 @@ function scoreModelCandidate(entry: SearchableProviderModel, rawFilter: string):
 }
 
 interface MentionInput {
-  mention: FileMentionRange;
+  mention: TargetMentionRange;
   profiles: readonly AgentProfile[] | null | undefined;
   providerEntries: readonly ProviderSnapshotEntry[] | undefined;
   workspaceAgents: readonly LiveWorkspaceAgentCandidate[];

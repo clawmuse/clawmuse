@@ -5,6 +5,9 @@ const FOOTER_LINE_TEST_IDS = [
   "sidebar-add-project",
   "sidebar-usage-icon",
   "sidebar-hosts-trigger",
+  "sidebar-schedules",
+  "sidebar-archived",
+  "sidebar-plugins",
   "clawmuse-open-account",
   "sidebar-help",
   "sidebar-footer-overflow",
@@ -61,17 +64,33 @@ export function footerOverflowMenu(page: Page): Locator {
   return page.getByTestId("sidebar-footer-overflow-menu");
 }
 
-/** The icon line shows exactly `testIDs`, in order. */
+/** The icon line shows exactly `testIDs`, in order, and every expected control is visible. */
 export async function expectFooterActionsInline(page: Page, testIDs: string[]): Promise<void> {
   const line = footerLine(page);
   await expect(line).toHaveCount(1);
   await expect
     .poll(async () =>
       line
-        .locator(FOOTER_LINE_TEST_IDS.map((testID) => `[data-testid="${testID}"]`).join(","))
+        .locator(
+          FOOTER_LINE_TEST_IDS.map((testID) => `[data-testid="${testID}"]:visible`).join(","),
+        )
         .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-testid"))),
     )
     .toEqual(testIDs);
+}
+
+export async function openFooterOverflow(page: Page): Promise<void> {
+  await footerLine(page).getByTestId("sidebar-footer-overflow").click();
+  await expect(footerOverflowMenu(page)).toBeVisible();
+}
+
+/** The overflow menu lists exactly these actions, in row order. */
+export async function expectFooterOverflowActions(page: Page, names: string[]): Promise<void> {
+  await expect(footerOverflowMenu(page).getByRole("menuitem")).toHaveText(names);
+}
+
+export async function chooseFooterOverflowAction(page: Page, name: string): Promise<void> {
+  await footerOverflowMenu(page).getByRole("menuitem", { name }).click();
 }
 
 /** The actions are square and fit inside the line. */
@@ -97,20 +116,6 @@ export async function expectFooterLine(
     expect(button.x).toBeGreaterThanOrEqual(row.x - GEOMETRY_TOLERANCE);
     expect(button.x + button.width).toBeLessThanOrEqual(row.x + row.width + GEOMETRY_TOLERANCE);
   }
-}
-
-export async function openFooterOverflow(page: Page): Promise<void> {
-  await footerLine(page).getByTestId("sidebar-footer-overflow").click();
-  await expect(footerOverflowMenu(page)).toBeVisible();
-}
-
-/** The overflow menu lists exactly these actions, in row order. */
-export async function expectFooterOverflowActions(page: Page, names: string[]): Promise<void> {
-  await expect(footerOverflowMenu(page).getByRole("menuitem")).toHaveText(names);
-}
-
-export async function chooseFooterOverflowAction(page: Page, name: string): Promise<void> {
-  await footerOverflowMenu(page).getByRole("menuitem", { name }).click();
 }
 
 /** Every row of the open overflow menu, and of the page it opened, is inside the viewport's width. */

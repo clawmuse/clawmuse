@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { bySizing } from "@/components/ui/control-sizing";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -546,7 +547,7 @@ const styles = StyleSheet.create((theme) => ({
   readings: {
     flexShrink: 0,
     width: "40%",
-    minWidth: { xs: 188, md: 180 },
+    minWidth: bySizing({ touch: 188, pointer: 180 }),
     maxWidth: 232,
   },
   reading: {

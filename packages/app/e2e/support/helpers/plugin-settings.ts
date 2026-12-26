@@ -2,26 +2,30 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { approveClientPluginsInUi } from "./plugin-execution-approval";
-import { copyPluginExample, pluginRequirements } from "./plugin-fixture";
+import {
+  copyPluginExample,
+  pluginRequirements,
+  withInstalledPreparedPlugins,
+  type InstalledPluginControls,
+} from "./plugin-fixture";
 import { expect, test as base, type Page } from "../fixtures";
 import { gotoAppShell, openSettings } from "./app";
+import { connectNewWorkspaceDaemonClient } from "./new-workspace";
 import { goBackInSettings, openCompactSettings, openHostSection } from "./settings";
 import { getServerId } from "./server-id";
 import { expectAppRoute } from "./route-assertions";
-import { connectNewWorkspaceDaemonClient } from "./new-workspace";
 import {
   backToPlugins,
+  expectPluginsRoute,
+  openHostPlugins,
   openPluginPage,
   openPluginPageActions,
   pluginPageName,
   pluginPageRoute,
   pluginRow,
-  pluginsRoute,
   turnPluginOff,
   turnPluginOn,
 } from "./plugin-gallery";
-
-type SettingsClient = Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
 
 const TABBED_PLUGIN_ID = "settings-tabs";
 const TABBED_PLUGIN_NAME = "Tabbed settings";
@@ -71,6 +75,27 @@ async function writeTabbedPlugin() {
   return { directory, cleanup: () => rm(directory, { recursive: true, force: true }) };
 }
 
+export async function withSettingsPlugins(
+  run: (controls: InstalledPluginControls) => Promise<void>,
+): Promise<void> {
+  const example = await copyPluginExample("settings");
+  const tabbed = await writeTabbedPlugin();
+  try {
+    await withInstalledPreparedPlugins(
+      [
+        { id: "settings-example", directory: example.directory },
+        { id: TABBED_PLUGIN_ID, directory: tabbed.directory },
+      ],
+      run,
+    );
+  } finally {
+    await example.cleanup();
+    await tabbed.cleanup();
+  }
+}
+
+type SettingsClient = Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+
 export const test = base.extend<{ settingsPlugin: SettingsClient }>({
   settingsPlugin: [
     async ({ e2eWorker, page }, provide, testInfo) => {
@@ -111,11 +136,12 @@ export async function openDisplaySettings(page: Page) {
 export async function openCompactDisplaySettings(page: Page) {
   await gotoAppShell(page);
   await approveSettingsExamplePlugins(page);
-  await openCompactSettings(page, new URL(page.url()).pathname);
+  const route = new URL(page.url());
+  await openCompactSettings(page, route.pathname + route.search);
   await openSettingsExamplePage(page);
 }
 async function openSettingsExamplePage(page: Page) {
-  await openHostSection(page, getServerId(), "plugins");
+  await openHostPlugins(page);
   await openPluginPage(page, "settings-example");
   await expectSettingsExampleScreen(page);
 }
@@ -248,13 +274,13 @@ export async function discardTitle(page: Page) {
 }
 export async function returnAndReopenSettings(page: Page) {
   await goBackInSettings(page);
-  await expectAppRoute(page, pluginsRoute());
+  await expectPluginsRoute(page);
   await openPluginPage(page, "settings-example");
   await expectSettingsExampleScreen(page);
 }
 export async function returnToPluginsPage(page: Page) {
   await backToPlugins(page, "settings-example");
-  await expectAppRoute(page, pluginsRoute());
+  await expectPluginsRoute(page);
 }
 export async function expectSettingsUnavailable(page: Page) {
   await expect(

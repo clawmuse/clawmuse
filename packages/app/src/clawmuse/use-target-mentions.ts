@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useAgentProfiles } from "@/agent-profiles";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useSessionStore } from "@/stores/session-store";
-import type { FileMentionRange } from "@/utils/file-mention-autocomplete";
+import type { PromptCompletion } from "@/rich-text";
 import {
   buildTargetMentionAutocompleteOptions,
   parseTargetMentionQuery,
@@ -21,7 +21,7 @@ export function useTargetMentions({
   serverId: string;
   agentId: string;
   autocompleteCwd: string;
-  activeFileMention: FileMentionRange | null;
+  activeFileMention: Pick<PromptCompletion, "start" | "end" | "query"> | null;
   debouncedFileFilterQuery: string;
 }) {
   const showTargets = orchestrationEnabled && activeFileMention !== null;

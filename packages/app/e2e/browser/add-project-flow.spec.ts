@@ -21,6 +21,7 @@ import {
   openAddProjectFlow,
   watchAddProjectRenderWarnings,
 } from "../support/helpers/add-project-flow";
+import { openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 import { gotoAppShell } from "../support/helpers/app";
 import {
   addConnectedHostAndReload,
@@ -34,9 +35,11 @@ import {
   type IsolatedHostDaemon,
   startIsolatedHostDaemon,
 } from "../support/helpers/isolated-host-daemon";
+import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
 import { connectSeedClient } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
+import { createTempDirectory } from "../support/helpers/workspace";
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
@@ -89,6 +92,25 @@ test.describe("Add project sheet", () => {
       page.getByRole("button", { name: "Direct connection", exact: true }),
     ).toBeVisible();
     await expect(page).toHaveURL(originalUrl);
+  });
+
+  test("adds the folder the desktop app was launched with once its host connects", async ({
+    page,
+  }) => {
+    const folder = await createTempDirectory("add-project-launch-folder-");
+    try {
+      await installLocalDesktopHost(page, folder.path, { launchFolder: folder.path });
+      await gotoAppShell(page);
+
+      await expect(
+        page
+          .locator('[data-testid^="sidebar-project-row-"]')
+          .filter({ hasText: path.basename(folder.path) }),
+      ).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await removeCreatedProject(folder.path, null);
+      await folder.cleanup();
+    }
   });
 
   test("opens on Existing, switches tabs with Mod+1/2/3, keeps each draft, and closes on Escape", async ({
@@ -486,6 +508,7 @@ test.describe("Compact Add project context", () => {
     });
     await gotoAppShell(page);
     await page.getByRole("button", { name: "打开菜单", exact: true }).click();
+    await openPhoneMoreSheet(page);
     await openAddProjectFlow(page);
 
     await expect(page.getByTestId("add-project-flow-title")).toHaveText("添加项目");
@@ -505,6 +528,7 @@ test.describe("Compact Add project context", () => {
   test("canceling Add project preserves the sidebar", async ({ page }) => {
     await gotoAppShell(page);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
+    await openPhoneMoreSheet(page);
     await openAddProjectFlow(page);
     await page.keyboard.press("Escape");
     await expect(addProjectFlow(page)).not.toBeVisible();
@@ -520,6 +544,7 @@ test.describe("Compact Add project context", () => {
   }) => {
     await gotoAppShell(page);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
+    await openPhoneMoreSheet(page);
     await openAddProjectFlow(page);
     await addProjectFlowInput(page).fill(projectPickerFixture.fuzzyQuery);
     await expect(

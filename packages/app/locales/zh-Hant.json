@@ -1,0 +1,9 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "允許 ClawMuse 使用相機掃描配對用的 QR 碼。",
+    "NSMicrophoneUsageDescription": "ClawMuse 需要使用麥克風來接收語音指令。",
+    "NSPhotoLibraryUsageDescription": "顯示你最近的照片，方便你將照片附加到與 Agent 的對話中。",
+    "NSLocalNetworkUsageDescription": "連線到區域網路中執行程式設計 Agent 的主機。",
+    "NSFaceIDUsageDescription": "允許 ClawMuse 使用 Face ID 驗證你的身分。"
+  }
+}

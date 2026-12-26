@@ -103,11 +103,12 @@ test("reports the turn's token speed, snapped to main-thread output at the end",
   const session = await client.createSession({ provider: "claude", cwd: process.cwd() });
   try {
     const events = await collectSessionTurnEvents(session, "go");
-    const live = events.flatMap((event) =>
+    const midTurn = events.flatMap((event) =>
       event.type === "usage_updated" && event.usage.tokenSpeed ? [event.usage.tokenSpeed] : [],
     );
-    expect(live.length).toBeGreaterThan(0);
-    expect(live.every((speed) => speed.streaming)).toBe(true);
+    expect(midTurn.length).toBeGreaterThan(0);
+    // Settling a request on message_delta pauses generation until the next request streams.
+    expect(midTurn.some((speed) => speed.tokens === 30 && !speed.streaming)).toBe(true);
 
     const completed = events.find((event) => event.type === "turn_completed");
     expect(completed?.type === "turn_completed" && completed.usage?.tokenSpeed).toMatchObject({

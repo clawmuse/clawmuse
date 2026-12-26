@@ -98,7 +98,7 @@ import {
   SidebarStatusGroupSection,
   SidebarStatusWorkspaceList,
 } from "@/components/sidebar/sidebar-status-list";
-import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-labels";
+import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-projection";
 import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
 import {
   SidebarWorkspaceContextMenu,
@@ -113,6 +113,7 @@ import {
   type SidebarProjectRow,
   createWorkspaceVisibilityPolicy,
   selectSidebarGroupVisibility,
+  useLimitedSidebarGroup,
 } from "@/components/sidebar/sidebar-group-visibility";
 import {
   registerSidebarVisibleWorkspaceKeysReader,
@@ -121,7 +122,6 @@ import {
   useSidebarSelectionStore,
   useWorkspaceSelectionPress,
 } from "@/sidebar-selection";
-import { useLimitedSidebarGroup } from "@/components/sidebar/use-limited-sidebar-group";
 import {
   SidebarWorkspaceRowFrame,
   SidebarWorkspaceRowContent,
@@ -150,16 +150,46 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import type { PrHint } from "@/git/use-pr-status-query";
 import {
-  buildSidebarProjectRowModel,
+  resolveCapableProjectHosts,
   resolveSidebarProjectLocalPath,
   sidebarWorkspaceProjectIconKey,
   type SidebarProjectHostTarget,
   type SidebarProjectIconTarget,
 } from "@/utils/sidebar-project-row-model";
+
+type SidebarProjectTrailingAction =
+  | { kind: "new_workspace"; target: SidebarProjectHostTarget }
+  | { kind: "none" };
+
+interface SidebarProjectRowModel {
+  kind: "project_section";
+  chevron: "expand" | "collapse";
+  trailingAction: SidebarProjectTrailingAction;
+}
+
+function buildSidebarProjectRowModel(input: {
+  project: SidebarProjectEntry;
+  collapsed: boolean;
+  preferredServerId?: string | null;
+  supportsMultiplicityByServerId?: ReadonlyMap<string, boolean>;
+}): SidebarProjectRowModel {
+  const hosts = resolveCapableProjectHosts(input.project, input.supportsMultiplicityByServerId);
+  const target =
+    (input.preferredServerId
+      ? hosts.find((host) => host.serverId === input.preferredServerId)
+      : undefined) ??
+    hosts[0] ??
+    null;
+  return {
+    kind: "project_section",
+    chevron: input.collapsed ? "expand" : "collapse",
+    trailingAction: target ? { kind: "new_workspace", target } : { kind: "none" },
+  };
+}
 import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-archive-redirect";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
@@ -780,7 +810,7 @@ function NewWorktreeButton({
   showShortcutHint?: boolean;
 }) {
   const { t } = useTranslation();
-  const newWorktreeKeys = useShortcutKeys("new-worktree");
+  const newWorktreeKeys = useShortcutKeys("paseo/workspace.new");
 
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
@@ -1368,11 +1398,12 @@ function WorkspaceRowWithMenu({
   }, [onToggleWorkspacePin, workspace]);
   const onTogglePin = canPin ? handleTogglePin : undefined;
 
-  const archiveShortcutKeys = useShortcutKeys("archive-workspace");
+  const archiveShortcutKeys = useShortcutKeys("paseo/workspace.archive");
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
     useWorkspaceReadState({
       serverId: workspace.serverId,
       workspaceId: workspace.workspaceId,
+      statusBucket: workspace.statusBucket,
     });
   const handleMarkAsRead = useCallback(() => {
     void clearAttention().catch((error) => {
@@ -1614,7 +1645,6 @@ function ProjectBlock({
   parentGestureRef,
   onWorkspaceReorder,
   useNestable,
-  dragGestureHostActive,
   manualSort,
   onWorktreeCreated,
   drag,
@@ -1849,7 +1879,6 @@ function ProjectBlock({
                 useDragHandle
                 nestable={useNestable}
                 simultaneousGestureRef={parentGestureRef}
-                gestureHostPresented={dragGestureHostActive}
                 containerStyle={styles.workspaceListContainer}
               />
             </>
@@ -2036,7 +2065,12 @@ export function SidebarWorkspaceList({
   // nothing", and each host's own `badgeDisplay` decides name vs icon vs hidden. Turning the
   // item off here removes the badge everywhere; leaving it on defers to the per-host setting.
   const hostBadgeByServerId = useHostBadges({
-    enabled: rowItems.host && shouldShowSidebarHostLabels(projects),
+    enabled:
+      rowItems.host &&
+      shouldShowSidebarHostLabels({
+        projects,
+        unownedWorkspaces: pinnedGroups.unpinnedUnownedWorkspaces,
+      }),
   });
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
   const supportsMultiplicityByServerId = useHostFeatureMap(serverIds, "workspaceMultiplicity");
@@ -2711,7 +2745,6 @@ function ProjectModeList({
                 useDragHandle
                 nestable={platformIsNative}
                 simultaneousGestureRef={parentGestureRef}
-                gestureHostPresented={dragGestureHostActive}
                 containerStyle={styles.workspaceListContainer}
               />
               {canTogglePinnedChats ? (
@@ -2878,7 +2911,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: density.listRowPaddingVertical,
     paddingHorizontal: theme.spacing[2],
     borderRadius: theme.borderRadius.lg,
-    marginBottom: { xs: theme.spacing[0.5], md: theme.spacing[1] },
+    marginBottom: bySizing({ touch: theme.spacing[0.5], pointer: theme.spacing[1] }),
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",

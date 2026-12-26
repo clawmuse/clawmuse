@@ -2,12 +2,17 @@ const { getDefaultConfig } = require("expo/metro-config");
 const { resolve } = require("metro-resolver");
 const { createHash } = require("node:crypto");
 const path = require("path");
+const { applyInlineRequires } = require("./bundler/inline-requires.cjs");
+const { allowsReactProfiling, shipsAndroidReactProfiling } = require("./react-profiling");
 
 const projectRoot = __dirname;
 const appNodeModulesRoot = path.resolve(projectRoot, "node_modules");
 const appSrcRoot = path.resolve(projectRoot, "src");
+const isAndroidReactProfilingBuild = shipsAndroidReactProfiling(process.env);
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
 const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
+const isWebProfilingBuild = process.env.PASEO_WEB_PROFILING === "1";
+const allowReactProfiling = allowsReactProfiling(process.env);
 const fdroidModuleOverrides = {
   "expo-camera": path.resolve(appSrcRoot, "fdroid/expo-camera.tsx"),
   "expo-notifications": path.resolve(appSrcRoot, "fdroid/expo-notifications.ts"),
@@ -18,6 +23,9 @@ const customWebPlatform = (process.env.PASEO_WEB_PLATFORM ?? "")
   .toLowerCase();
 
 const config = getDefaultConfig(projectRoot);
+if (!config.resolver.assetExts.includes("woff2")) {
+  config.resolver.assetExts.push("woff2");
+}
 // Expo inlines public environment variables into production transforms. Keep
 // a simulator's host override out of subsequent release bundles on this Mac.
 const publicEnvKeys = Object.keys(process.env).filter((key) => key.startsWith("EXPO_PUBLIC_"));
@@ -25,7 +33,25 @@ publicEnvKeys.sort();
 const publicEnvEntries = publicEnvKeys.map((key) => [key, process.env[key]]);
 const publicEnvHash = createHash("sha256").update(JSON.stringify(publicEnvEntries)).digest("hex");
 // Router context transforms also embed the checkout's absolute app directory.
-config.cacheVersion = `${projectRoot}:${isWatchdogBuild ? "watchdog" : "standard"}:${publicEnvHash}`;
+// The suffix invalidates transform caches written before inline requires.
+config.cacheVersion = `${projectRoot}:${isWatchdogBuild ? "watchdog" : "standard"}-inline-requires:${publicEnvHash}`;
+
+if (isWebProfilingBuild) {
+  config.transformer.minifierConfig = {
+    ...config.transformer.minifierConfig,
+    keep_classnames: true,
+    keep_fnames: true,
+    mangle: {
+      ...(typeof config.transformer.minifierConfig?.mangle === "object"
+        ? config.transformer.minifierConfig.mangle
+        : {}),
+      keep_classnames: true,
+      keep_fnames: true,
+    },
+  };
+}
+
+applyInlineRequires(config);
 const defaultResolveRequest = config.resolver.resolveRequest ?? resolve;
 
 // Keep app exports deterministic across dev machines and CI. Metro's Watchman
@@ -86,12 +112,20 @@ function resolveWithCustomWebOverlay(context, moduleName, platform) {
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (
-    isWatchdogBuild &&
+    isAndroidReactProfilingBuild &&
     platform === "android" &&
     /[/\\]Renderer[/\\]shims[/\\]/.test(context.originModulePath) &&
     /implementations\/(ReactFabric|ReactNativeRenderer)-prod$/.test(moduleName)
   ) {
     return defaultResolveRequest(context, moduleName.replace(/-prod$/, "-profiling"), platform);
+  }
+  if (
+    allowReactProfiling &&
+    isWebProfilingBuild &&
+    platform === "web" &&
+    moduleName === "react-dom/client"
+  ) {
+    return defaultResolveRequest(context, "react-dom/profiling", platform);
   }
   if (isFdroidBuild && platform === "android" && fdroidModuleOverrides[moduleName]) {
     return resolveWithCustomWebOverlay(context, fdroidModuleOverrides[moduleName], platform);

@@ -18,6 +18,7 @@ const EMPTY_PENDING_CREATE_ATTEMPTS: Record<string, never> = {};
 export function useSidebarWorkspaceEntries(
   placements: readonly SidebarWorkspacePlacement[],
   enabled = true,
+  initialPreviousEntries: ReadonlyMap<string, SidebarWorkspaceEntry> = EMPTY_ENTRIES,
 ): ReadonlyMap<string, SidebarWorkspaceEntry> {
   const serverIds = useMemo(
     () => Array.from(new Set(placements.map((placement) => placement.serverId))),
@@ -33,7 +34,8 @@ export function useSidebarWorkspaceEntries(
     enabled ? state.pendingByDraftId : EMPTY_PENDING_CREATE_ATTEMPTS,
   );
   const selectEntries = useMemo(createSidebarEntriesSelector, []);
-  const previousEntriesRef = useRef<ReadonlyMap<string, SidebarWorkspaceEntry>>(EMPTY_ENTRIES);
+  const previousEntriesRef =
+    useRef<ReadonlyMap<string, SidebarWorkspaceEntry>>(initialPreviousEntries);
 
   // Collection ownership is intentional: retained sidebars have one cheap
   // subscription to structurally shared indexes, never one session-store

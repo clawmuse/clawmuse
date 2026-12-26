@@ -93,6 +93,18 @@ describe("interval formatting", () => {
 });
 
 describe("describeCron", () => {
+  it("shows the weekday preview in Korean without changing the stored timezone", async () => {
+    const language = i18n.language;
+    try {
+      await i18n.changeLanguage("ko");
+      expect(
+        describeCron({ type: "cron", expression: "0 9 * * 1-5", timezone: "Asia/Seoul" }),
+      ).toBe("평일 09:00 (Asia/Seoul)");
+    } finally {
+      await i18n.changeLanguage(language);
+    }
+  });
+
   it("humanizes common fixed-time cron shapes", () => {
     expect(describeCron({ type: "cron", expression: "* * * * *" })).toBe("Every minute");
     expect(describeCron({ type: "cron", expression: "0 * * * *" })).toBe("Every hour");

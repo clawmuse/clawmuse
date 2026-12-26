@@ -10,7 +10,6 @@ import { SelectField, type SelectFieldOption } from "@/components/ui/select-fiel
 import {
   CADENCE_PRESET_OPTIONS,
   normalizeScheduleFormCadence,
-  resolveCronPresetDisplay,
   resolveCronPresetId,
 } from "@/schedules/schedule-cadence-options";
 import { getDeviceTimeZone } from "@/utils/device-timezone";
@@ -67,7 +66,13 @@ export function CadenceEditor({ value, onChange, error, size = "md" }: CadenceEd
     [cronTimeZone, trimmedCron],
   );
   const selectedPresetId = resolveCronPresetId(currentCadence);
-  const selectedPresetDisplay = resolveCronPresetDisplay(currentCadence, t);
+  const selectedPresetDisplay = useMemo(
+    () =>
+      presetOptions.find((option) => option.id === selectedPresetId) ?? {
+        label: t("schedules.cadence.presets.custom"),
+      },
+    [presetOptions, selectedPresetId, t],
+  );
 
   const handlePresetChange = useCallback(
     (presetId: string) => {

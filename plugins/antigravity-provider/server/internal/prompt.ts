@@ -38,7 +38,7 @@ export class PromptFiles {
   }
 
   async encode(prompt: ProviderPrompt): Promise<EncodedPrompt> {
-    if (prompt.delivery === "steer" || prompt.outputSchema !== undefined) {
+    if (prompt.outputSchema !== undefined) {
       throw new AntigravityError(
         "Antigravity supports standard messages and slash commands only",
         "UNSUPPORTED_PROMPT",

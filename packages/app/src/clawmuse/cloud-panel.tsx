@@ -7,6 +7,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { densityText } from "@/styles/density";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE } from "@/styles/theme";
@@ -36,6 +37,7 @@ export function CloudSpacePanel() {
   const { model, state } = useClawMuseAccount();
   const { t } = useTranslation();
   const router = useRouter();
+  const isCompact = useIsCompactFormFactor();
   const cloud = state.cloud;
   const isRunning = cloud?.state === "running";
   const serverId = isRunning ? cloud?.offer?.serverId : undefined;
@@ -52,7 +54,13 @@ export function CloudSpacePanel() {
 
   return (
     <View style={styles.section} testID="clawmuse-cloud-space">
-      <Text style={[settingsStyles.sectionHeaderTitle, styles.sectionHeader]}>
+      <Text
+        style={[
+          settingsStyles.sectionHeaderTitle,
+          isCompact ? settingsStyles.sectionHeaderTitleCompact : null,
+          styles.sectionHeader,
+        ]}
+      >
         {t("cloudSpace.title")}
       </Text>
       <View style={[settingsStyles.card, styles.card]}>

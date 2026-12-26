@@ -1,11 +1,12 @@
 import { Buffer } from "buffer";
 import { accountRequest } from "@/clawmuse/transport";
 import { subscribeAccountChange } from "@/clawmuse/account-activity";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AudioCaptureStartError, type AudioCaptureStartFailure } from "@/audio";
 import { DictationStreamSender } from "@/dictation/dictation-stream-sender";
+import { completeDictation } from "@/dictation/result";
 import { useDictationAudioSource } from "@/hooks/use-dictation-audio-source";
 import { generateMessageId } from "@/types/stream";
 import { AttemptGuard } from "@/utils/attempt-guard";
@@ -26,9 +27,42 @@ import {
 
 type ActiveDictationMode = "server" | "apple";
 
+const IDLE: DictationStatus = { kind: "idle" };
+
+export function awaitsDictationDecision(status: DictationStatus) {
+  return status.kind === "failed" || status.kind === "empty";
+}
+
+function isDictationStartBlocked({
+  statusKind,
+  gate,
+  isRecording,
+  isProcessing,
+  canStart,
+}: {
+  statusKind: DictationStatus["kind"];
+  gate: { starting: boolean; confirming: boolean; cancelling: boolean };
+  isRecording: boolean;
+  isProcessing: boolean;
+  canStart?: () => boolean;
+}): boolean {
+  if (
+    statusKind === "empty" ||
+    gate.starting ||
+    gate.confirming ||
+    gate.cancelling ||
+    isRecording ||
+    isProcessing
+  ) {
+    return true;
+  }
+  return canStart ? !canStart() : false;
+}
+
 export function useDictation(options: UseDictationOptions): UseDictationResult {
   const { t } = useTranslation();
   const {
+    targetKey,
     client,
     onTranscript,
     onPartialTranscript,
@@ -47,7 +81,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   const [error, setError] = useState<string | null>(null);
   const [startError, setStartError] = useState<AudioCaptureStartFailure | null>(null);
   const clearStartError = useCallback(() => setStartError(null), []);
-  const [status, setStatus] = useState<DictationStatus>("idle");
+  const [status, setStatus] = useState<DictationStatus>(IDLE);
   const latestPartialTranscriptRef = useRef("");
 
   const voicePreference = useVoiceInputPreference();
@@ -91,11 +125,14 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
   const durationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const attemptGuardRef = useRef(new AttemptGuard());
-  const actionGateRef = useRef<{ starting: boolean; confirming: boolean; cancelling: boolean }>({
-    starting: false,
-    confirming: false,
-    cancelling: false,
-  });
+  // Cancelled when the target changes. Separate from transcription: cancelling that keeps a start.
+  const startGuardRef = useRef(new AttemptGuard());
+  // These guard the one microphone, so they stay held across a target change until it lets go.
+  const actionGateRef = useRef({ starting: false, cancelling: false });
+  // A confirm waits on the host, so each target gets a gate of its own.
+  const confirmGateRef = useRef({ busy: false });
+  // A recorder hands over its last audio as it stops, after the stream was already cancelled.
+  const discardsAudioRef = useRef(false);
 
   const appleSessionRef = useRef<AppleDictationSession | null | undefined>(undefined);
   if (appleDictation !== undefined) {
@@ -110,13 +147,17 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   if (!senderRef.current) {
     senderRef.current = new DictationStreamSender({
       getOfficialCredential: async () => {
-        const [settings, account] = await Promise.all([
-          officialClientRef.current?.getDaemonConfig(),
-          accountRequest("/get-session"),
-        ]);
-        if (settings?.config.speech?.dictation.service === "custom") return undefined;
+        const account = await accountRequest("/get-session").catch(() => ({
+          status: 0,
+          data: null,
+        }));
         if (account.status !== 200 || !(account.data as { session?: unknown } | null)?.session)
           return undefined;
+        const settings =
+          typeof officialClientRef.current?.getDaemonConfig === "function"
+            ? await officialClientRef.current.getDaemonConfig()
+            : undefined;
+        if (settings?.config.speech?.dictation.service === "custom") return undefined;
         if (settings?.config.speech?.dictation.enabled === false)
           throw new Error(t("speechSettings.dictationDisabled"));
         if (!officialClientRef.current?.getLastServerInfoMessage()?.features?.officialVoice)
@@ -186,13 +227,17 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     onPartialTranscriptRef.current?.(next, { requestId: generateMessageId() });
   }, []);
 
+  const clearTranscriptState = useCallback(() => {
+    latestPartialTranscriptRef.current = "";
+    setPartialTranscript("");
+  }, []);
+
   const clearStreamingState = useCallback(() => {
     senderRef.current?.clearAll();
     appleSessionRef.current?.clearAll();
     failedModeRef.current = null;
-    latestPartialTranscriptRef.current = "";
-    setPartialTranscript("");
-  }, []);
+    clearTranscriptState();
+  }, [clearTranscriptState]);
 
   const startNewStream = useCallback(
     async (reason: string) => {
@@ -245,19 +290,29 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     (text: string, requestId: string) => {
       setIsProcessing(false);
       isProcessingRef.current = false;
-      setDuration(0);
-      setStatus("idle");
-
-      const transcriptText =
-        text.trim().length > 0 ? text.trim() : latestPartialTranscriptRef.current.trim();
-      clearStreamingState();
-
-      if (!transcriptText) {
+      const recording =
+        activeModeRef.current === "apple"
+          ? {
+              getSegmentCount: () => (appleSessionRef.current?.hasSegments() ? 1 : 0),
+              clearAll: () => appleSessionRef.current?.clearAll(),
+            }
+          : senderRef.current!;
+      const result = completeDictation({
+        finalText: text,
+        partialText: latestPartialTranscriptRef.current,
+        recording,
+      });
+      if (result.kind === "empty") {
+        failedModeRef.current = activeModeRef.current;
+        setStatus(result);
         return;
       }
-      onTranscriptRef.current?.(transcriptText, { requestId });
+      setDuration(0);
+      setStatus(IDLE);
+      clearTranscriptState();
+      onTranscriptRef.current?.(result.text, { requestId });
     },
-    [clearStreamingState],
+    [clearTranscriptState],
   );
 
   const hasCapturedSegments = useCallback((mode: ActiveDictationMode): boolean => {
@@ -280,11 +335,11 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       const mode = activeModeRef.current;
       if (hasCapturedSegments(mode)) {
         failedModeRef.current = mode;
-        setStatus("failed");
+        setStatus({ kind: "failed" });
         onPermanentFailureRef.current?.(normalized, { requestId: failureId });
       } else {
         failedModeRef.current = null;
-        setStatus("idle");
+        setStatus(IDLE);
       }
 
       reportError(normalized, "Failed to complete dictation");
@@ -294,6 +349,9 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
   const audio = useDictationAudioSource({
     onPcmSegment: (audioData, pcmBytes) => {
+      if (discardsAudioRef.current) {
+        return;
+      }
       if (activeModeRef.current === "apple") {
         const bytes = pcmBytes ?? Uint8Array.from(Buffer.from(audioData, "base64"));
         appleSessionRef.current?.append(bytes);
@@ -354,28 +412,30 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
   const startDictation = useCallback(async () => {
     if (
-      actionGateRef.current.starting ||
-      actionGateRef.current.confirming ||
-      actionGateRef.current.cancelling
+      isDictationStartBlocked({
+        statusKind: status.kind,
+        gate: {
+          starting: actionGateRef.current.starting,
+          confirming: confirmGateRef.current.busy,
+          cancelling: actionGateRef.current.cancelling,
+        },
+        isRecording: isRecordingRef.current,
+        isProcessing: isProcessingRef.current,
+        canStart,
+      })
     ) {
-      return;
-    }
-    if (isRecordingRef.current || isProcessingRef.current) {
-      return;
-    }
-    const startAllowed = canStart ? canStart() : true;
-    if (!startAllowed) {
       return;
     }
 
     actionGateRef.current.starting = true;
+    const startId = startGuardRef.current.next();
     setError(null);
     setStartError(null);
     setPartialTranscript("");
     setDuration(0);
     setIsProcessing(false);
     setActiveSource(null);
-    setStatus("recording");
+    setStatus({ kind: "recording" });
     clearStreamingState();
 
     let captureStarted = false;
@@ -393,7 +453,12 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       }
 
       await audio.start();
+      if (!startGuardRef.current.isCurrent(startId)) {
+        await audio.stop();
+        return;
+      }
       captureStarted = true;
+      discardsAudioRef.current = false;
       const recognitionStart = startActiveRecognition(mode, preference.appleSpeechLocale);
       isRecordingRef.current = true;
       setIsRecording(true);
@@ -405,10 +470,13 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       if (err instanceof Error && err.name === "AttemptCancelledError") return;
       await audio.stop().catch(() => undefined);
       await appleSessionRef.current?.cancel().catch(() => undefined);
+      if (!startGuardRef.current.isCurrent(startId)) {
+        return;
+      }
       stopDurationTracking();
       isRecordingRef.current = false;
       setIsRecording(false);
-      setStatus("idle");
+      setStatus(IDLE);
       if (captureStarted) {
         reportError(err, "Failed to start dictation stream");
       } else {
@@ -419,6 +487,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       actionGateRef.current.starting = false;
     }
   }, [
+    status,
     audio,
     canStart,
     clearStreamingState,
@@ -462,7 +531,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       setIsRecording(false);
       setIsProcessing(false);
       isProcessingRef.current = false;
-      setStatus("idle");
+      setStatus(IDLE);
       clearStreamingState();
       actionGateRef.current.cancelling = false;
     }
@@ -483,7 +552,8 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   );
 
   const confirmDictation = useCallback(async () => {
-    if (actionGateRef.current.confirming || actionGateRef.current.cancelling) {
+    const gate = confirmGateRef.current;
+    if (gate.busy || actionGateRef.current.cancelling) {
       return;
     }
     if (!isRecordingRef.current || isProcessingRef.current) {
@@ -494,7 +564,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       return;
     }
 
-    actionGateRef.current.confirming = true;
+    gate.busy = true;
     setError(null);
     stopDurationTracking();
     setIsProcessing(true);
@@ -506,7 +576,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       await audio.stop();
       attemptGuardRef.current.assertCurrent(attemptId);
 
-      setStatus("uploading");
+      setStatus({ kind: "uploading" });
       isRecordingRef.current = false;
       setIsRecording(false);
 
@@ -518,12 +588,12 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       attemptGuardRef.current.assertCurrent(attemptId);
       handleStreamingTranscriptionSuccess(transcriptText, generateMessageId());
     } catch (err) {
-      if (err instanceof Error && err.name === "AttemptCancelledError") {
+      if (!attemptGuardRef.current.isCurrent(attemptId)) {
         return;
       }
       handleDictationFailure(err);
     } finally {
-      actionGateRef.current.confirming = false;
+      gate.busy = false;
     }
   }, [
     audio,
@@ -541,9 +611,11 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     }
     activeModeRef.current = mode;
     setError(null);
-    setStatus("uploading");
+    setStatus({ kind: "uploading" });
     setIsProcessing(true);
     isProcessingRef.current = true;
+
+    const attemptId = attemptGuardRef.current.next();
 
     try {
       let text: string;
@@ -557,9 +629,10 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
         const finalSeq = senderRef.current!.getFinalSeq();
         text = await ensureFinalTranscript(finalSeq);
       }
+      attemptGuardRef.current.assertCurrent(attemptId);
       handleStreamingTranscriptionSuccess(text, generateMessageId());
     } catch (err) {
-      if (err instanceof Error && err.name === "AttemptCancelledError") {
+      if (!attemptGuardRef.current.isCurrent(attemptId)) {
         return;
       }
       handleDictationFailure(err);
@@ -577,7 +650,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setIsProcessing(false);
     isProcessingRef.current = false;
     setDuration(0);
-    setStatus("idle");
+    setStatus(IDLE);
     setError(null);
     clearStreamingState();
   }, [clearStreamingState]);
@@ -591,22 +664,36 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setDuration(0);
     setError(null);
     setStartError(null);
-    setStatus("idle");
+    setStatus(IDLE);
     void appleSessionRef.current?.cancel().catch(() => undefined);
     clearStreamingState();
   }, [clearStreamingState, stopDurationTracking]);
 
-  useEffect(() => {
-    const attemptGuard = attemptGuardRef.current;
-    const audioStop = audioStopRef;
-    return () => {
-      attemptGuard.cancel();
-      stopDurationTracking();
-      void audioStop.current().catch(() => undefined);
+  // A transcript belongs to the conversation it was spoken to, so a target change drops the
+  // recording, any upload in flight and whatever it had to say.
+  const abandon = useCallback(() => {
+    startGuardRef.current.cancel();
+    attemptGuardRef.current.cancel();
+    confirmGateRef.current = { busy: false };
+    discardsAudioRef.current = true;
+    senderRef.current?.cancel();
+    if (isRecordingRef.current) {
+      void audioStopRef.current().catch(() => undefined);
+    }
+    reset();
+  }, [reset]);
+
+  useLayoutEffect(() => abandon, [abandon, targetKey]);
+
+  // The cleanup above drops the recording on unmount too, and the audio source stops itself.
+  // Only the sender and Apple session are left to release.
+  useEffect(
+    () => () => {
       appleSessionRef.current?.dispose();
       senderRef.current?.dispose();
-    };
-  }, [stopDurationTracking]);
+    },
+    [],
+  );
 
   useEffect(
     () =>
@@ -620,7 +707,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
         void appleSessionRef.current?.cancel().catch(() => undefined);
         isRecordingRef.current = false;
         setIsRecording(false);
-        setStatus("idle");
+        setStatus({ kind: "idle" });
         void audio.stop().catch(console.error);
       }),
     [audio, stopDurationTracking],
@@ -632,12 +719,12 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     isProcessing,
     partialTranscript,
     volume: audio.volume,
-    activeSource: status === "idle" ? null : activeSource,
+    activeSource: status.kind === "idle" ? null : activeSource,
     duration,
     error,
     startError,
     clearStartError,
-    status: status === "recording" && audio.isPaused ? "paused" : status,
+    status: status.kind === "recording" && audio.isPaused ? { kind: "paused" } : status,
     startDictation,
     cancelDictation,
     confirmDictation,

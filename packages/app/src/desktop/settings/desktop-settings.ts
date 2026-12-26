@@ -210,7 +210,10 @@ function parseDesktopSettings(raw: unknown): DesktopSettings {
   const defaults = DEFAULT_DESKTOP_SETTINGS.notifications;
 
   return {
-    releaseChannel: record.releaseChannel === "beta" ? "beta" : "stable",
+    releaseChannel:
+      record.releaseChannel === "beta" || record.releaseChannel === "nightly"
+        ? record.releaseChannel
+        : "stable",
     updates: {
       mode: parseUpdateMode(updates.mode),
       autoRestartWhenIdle: readBoolean(

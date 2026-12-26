@@ -1,16 +1,14 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
 import { RotateCw } from "@/components/icons/app-icons";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { DesktopPermissionRow } from "@/desktop/components/desktop-permission-row";
 import { useDesktopPermissions } from "@/desktop/permissions/use-desktop-permissions";
 import { useDesktopSettings, type DesktopSettings } from "@/desktop/settings/desktop-settings";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { settingsStyles } from "@/styles/settings";
 
 const ThemedRotateCw = withUnistyles(RotateCw, (theme) => ({
   size: theme.iconSize.md,
@@ -24,7 +22,6 @@ interface DesktopToggleRowProps {
   hint: string;
   value: boolean;
   disabled?: boolean;
-  bordered?: boolean;
   testID: string;
   onValueChange: (value: boolean) => void;
 }
@@ -34,16 +31,11 @@ function DesktopToggleRow({
   hint,
   value,
   disabled = false,
-  bordered = true,
   testID,
   onValueChange,
 }: DesktopToggleRowProps) {
   return (
-    <View style={bordered ? [settingsStyles.row, settingsStyles.rowBorder] : settingsStyles.row}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{title}</Text>
-        <Text style={settingsStyles.rowHint}>{hint}</Text>
-      </View>
+    <SettingsRow label={title} hint={hint}>
       <Switch
         value={value}
         onValueChange={onValueChange}
@@ -51,7 +43,7 @@ function DesktopToggleRow({
         accessibilityLabel={title}
         testID={testID}
       />
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -129,7 +121,7 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
         title={title ?? t("settings.notifications.desktop.title")}
         trailing={refreshButton}
       >
-        <View style={settingsStyles.card}>
+        <SettingsCard>
           <DesktopPermissionRow
             title={t("settings.notifications.permission")}
             status={snapshot?.notifications ?? null}
@@ -169,18 +161,16 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
             testID="desktop-notifications-show-preview-switch"
             onValueChange={handleToggleChange("showPreview")}
           />
-          <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>{t("settings.notifications.test")}</Text>
-              <Text style={settingsStyles.rowHint}>
-                {notificationsGranted
-                  ? t("settings.notifications.testHint")
-                  : t("settings.notifications.permissionRequired")}
-              </Text>
-            </View>
+          <SettingsRow
+            label={t("settings.notifications.test")}
+            hint={
+              notificationsGranted
+                ? t("settings.notifications.testHint")
+                : t("settings.notifications.permissionRequired")
+            }
+          >
             <Button
               variant="outline"
-              size="sm"
               onPress={handleSendTestNotification}
               disabled={!notificationsGranted || isPermissionBusy || isSendingTestNotification}
             >
@@ -188,8 +178,8 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
                 ? t("settings.notifications.sending")
                 : t("settings.notifications.send")}
             </Button>
-          </View>
-        </View>
+          </SettingsRow>
+        </SettingsCard>
         {testNotificationState.status === "success" ? (
           <Alert
             size="sm"
@@ -211,9 +201,8 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
       </SettingsSection>
 
       <SettingsSection title={t("notificationSettings.eventsTitle")}>
-        <View style={settingsStyles.card}>
+        <SettingsCard>
           <DesktopToggleRow
-            bordered={false}
             title={t("notificationSettings.needsAction")}
             hint={t("notificationSettings.needsActionHint")}
             value={settings.notifications.permission}
@@ -253,7 +242,7 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
             testID="desktop-notifications-goals-review-switch"
             onValueChange={handleToggleChange("goalsReview")}
           />
-        </View>
+        </SettingsCard>
       </SettingsSection>
     </>
   );

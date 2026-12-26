@@ -11,16 +11,18 @@ import { buildTokenSpeedFigures } from "./context-window-meter.utils";
 export function TokenSpeedDetails({
   speed,
   showTitle,
+  isRunning = speed.streaming,
 }: {
   speed: AgentTokenSpeed;
   showTitle: boolean;
+  isRunning?: boolean;
 }) {
   const { t } = useTranslation();
-  const figures = buildTokenSpeedFigures(speed);
+  const figures = buildTokenSpeedFigures(speed, isRunning);
   const rate = (value: string | null) =>
     value ? t("contextWindow.tokenRate", { rate: value }) : "—";
   const rows: Array<{ key: string; label: string; value: string }> = [
-    ...(speed.streaming
+    ...(isRunning && speed.streaming
       ? [{ key: "current", label: t("tokenSpeed.current"), value: rate(figures.current) }]
       : []),
     { key: "turnAverage", label: t("tokenSpeed.turnAverage"), value: rate(figures.turnAverage) },

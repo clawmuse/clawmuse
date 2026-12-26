@@ -9,7 +9,7 @@ import {
 
 function indicatorColor(
   theme: PluginSidebarViewProps["theme"],
-  indicator: "needs_input" | "failed" | "running" | "attention" | "done",
+  indicator: "needs_input" | "failed" | "running" | "attention" | "waiting" | "done",
 ): string {
   switch (indicator) {
     case "failed":
@@ -20,6 +20,7 @@ function indicatorColor(
       return theme.colors.accent;
     case "running":
       return theme.colors.statusSuccess;
+    case "waiting":
     case "done":
       return theme.colors.foregroundMuted;
   }

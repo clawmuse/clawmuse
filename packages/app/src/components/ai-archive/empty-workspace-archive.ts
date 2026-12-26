@@ -220,7 +220,7 @@ export async function archiveEmptyWorkspaceIfSafe(input: {
       client: input.client,
       workspace: target,
     });
-    if (outcome === "canceled") {
+    if (outcome.status === "canceled") {
       return "skipped";
     }
     deps.purgeWorkspaceLayout(target);

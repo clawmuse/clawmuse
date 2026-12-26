@@ -22,21 +22,21 @@ RESOURCES_DIR=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
 
 MACOS_DIR="${RESOURCES_DIR}/../MacOS"
 
-# macOS CLI invocations must enter Electron through the agent Helper. Launching
-# the main APPL executable here makes later daemon supervision inherit app UI
-# lifecycle behavior.
+# macOS CLI invocations must enter Electron through the Plugin Helper: it runs
+# as an LSUIElement agent (avoiding main APPL Dock/UI lifecycle inheritance)
+# and is the only helper signed with disable-library-validation so daemon and
+# forked plugin workers can load third-party native .node addons.
 if [ -d "${MACOS_DIR}" ]; then
-  # Helper bundles take the product name, which a local build changes. The plain
-  # Helper is the only framework whose bundle name ends in " Helper.app".
+  # Helper bundles take the product name, which a local build changes.
   MACOS_HELPER_EXECUTABLE=""
-  for candidate in "${RESOURCES_DIR}/../Frameworks/"*" Helper.app/Contents/MacOS/"*" Helper"; do
+  for candidate in "${RESOURCES_DIR}/../Frameworks/"*" Helper (Plugin).app/Contents/MacOS/"*" Helper (Plugin)"; do
     if [ -x "$candidate" ]; then
       MACOS_HELPER_EXECUTABLE="$candidate"
       break
     fi
   done
   if [ -z "$MACOS_HELPER_EXECUTABLE" ]; then
-    echo "Bundled ClawMuse Helper executable not found under ${RESOURCES_DIR}/../Frameworks" >&2
+    echo "Bundled ClawMuse Helper (Plugin) executable not found under ${RESOURCES_DIR}/../Frameworks" >&2
     exit 1
   fi
   APP_EXECUTABLE="${MACOS_HELPER_EXECUTABLE}"

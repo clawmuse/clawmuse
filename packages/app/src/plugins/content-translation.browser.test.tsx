@@ -142,7 +142,9 @@ it("translates a paged question, preserves choices across original toggle and su
   click("Submit");
   expect(respond.mock.calls[0][0].updatedInput.answers).toEqual({
     Entity: "Mainland China",
+    "Where registered?": "Mainland China",
     Hosting: "US",
+    "Where hosted?": "US",
   });
   expect(translate).toHaveBeenCalledTimes(1);
 });

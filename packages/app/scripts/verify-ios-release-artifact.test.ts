@@ -20,10 +20,12 @@ function completeArchive(): string[] {
     `${APP_ROOT}PrivacyInfo.xcprivacy`,
     `${APP_ROOT}en.lproj/Localizable.strings`,
     `${APP_ROOT}zh-Hans.lproj/Localizable.strings`,
+    `${APP_ROOT}zh-Hant.lproj/Localizable.strings`,
     `${EXTENSION_ROOT}${LIVE_ACTIVITY_EXTENSION_NAME}`,
     `${EXTENSION_ROOT}Info.plist`,
     `${EXTENSION_ROOT}en.lproj/Localizable.strings`,
     `${EXTENSION_ROOT}zh-Hans.lproj/Localizable.strings`,
+    `${EXTENSION_ROOT}zh-Hant.lproj/Localizable.strings`,
   ];
 }
 
@@ -92,15 +94,17 @@ describe("verify-ios-release-artifact", () => {
     expect(() => resolveIosArtifactEntries(entries)).toThrow(/Live Activity extension binary/);
   });
 
-  it("rejects an archive missing a localization the alert payloads reference", () => {
-    const entries = completeArchive().filter(
-      (entry) => entry !== `${EXTENSION_ROOT}zh-Hans.lproj/Localizable.strings`,
-    );
-
-    expect(() => resolveIosArtifactEntries(entries)).toThrow(
-      /extension zh-Hans Localizable.strings/,
-    );
-  });
+  it.each(["zh-Hans", "zh-Hant"])(
+    "rejects an archive missing the %s alert localization",
+    (locale) => {
+      const entries = completeArchive().filter(
+        (entry) => entry !== `${EXTENSION_ROOT}${locale}.lproj/Localizable.strings`,
+      );
+      expect(() => resolveIosArtifactEntries(entries)).toThrow(
+        `extension ${locale} Localizable.strings`,
+      );
+    },
+  );
 
   it("rejects an archive with no app bundle at all", () => {
     expect(() => resolveIosArtifactEntries(["Payload/"])).toThrow(/main\.jsbundle/);

@@ -160,17 +160,36 @@ it("surfaces CLI errors instead of reporting a successful quota", async () => {
   await expect(source.fetch(account!.input)).rejects.toThrow("Authentication required");
 });
 
-it("reports a failed CLI without exposing its stderr", async () => {
+const commandFailure =
+  "Antigravity usage command failed or timed out. Check that agy is signed in.";
+const eligibilityError =
+  "Eligibility check failed: your account is not eligible for Antigravity in your location";
+const printError = `console.log(JSON.stringify({ status: 'ERROR', error: '${eligibilityError}' }))`;
+
+it.each([
+  ["eligibility error", printError, eligibilityError],
+  ["stderr only", "process.stderr.write('authentication token=private')", commandFailure],
+  ["invalid JSON", "console.log('invalid')", commandFailure],
+  [
+    "success JSON",
+    "console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [] } } }))",
+    commandFailure,
+  ],
+  [
+    "timeout after an error",
+    `${printError}; process.on('SIGTERM', () => process.exit(1)); setInterval(() => {}, 1000)`,
+    commandFailure,
+  ],
+])("reports a failed CLI with %s", async (_, script, expected) => {
   const directory = await mkdtemp(path.join(tmpdir(), "paseo-antigravity-usage-"));
   directories.push(directory);
   const cli = path.join(directory, "cli.cjs");
-  await writeFile(cli, `process.stderr.write('authentication token=private'); process.exit(1);`);
+  await writeFile(cli, `${script}; process.exitCode = 1;`);
   const launch = { command: process.execPath, args: [cli, "acp"], env: { HOME: directory } };
-  const source = new Usage().registration();
+  const source = new Usage({ commandTimeoutMs: 1500 }).registration();
   const [account] = await source.discover({ kind: "global", launch });
-  await expect(source.fetch(account!.input)).rejects.toThrow(
-    "Antigravity usage command failed or timed out. Check that agy is signed in.",
-  );
+  if (!account) throw new Error("Expected a discovered account");
+  await expect(source.fetch(account.input)).rejects.toMatchObject({ message: expected });
 });
 
 it("is fetched only when the user refreshes, because each fetch refreshes quota on Google's backend", () => {
@@ -305,4 +324,127 @@ it("parses email addresses from agy login --status output", () => {
   expect(parseLoginStatusEmail("Signed in as user+work@company.co.")).toBe("user+work@company.co");
   expect(parseLoginStatusEmail("Error: not signed in; run 'agy login' to sign in")).toBeUndefined();
   expect(parseLoginStatusEmail("")).toBeUndefined();
+});
+
+async function fetchUsage(payload: unknown) {
+  const directory = await mkdtemp(path.join(tmpdir(), "paseo-antigravity-usage-"));
+  directories.push(directory);
+  const cli = path.join(directory, "cli.cjs");
+  await writeFile(cli, `console.log(JSON.stringify(${JSON.stringify(payload)}));`);
+  const launch = { command: process.execPath, args: [cli, "acp"], env: { HOME: directory } };
+  const source = new Usage().registration();
+  const [account] = await source.discover({ kind: "global", launch });
+  if (!account) throw new Error("Expected a discovered account");
+  return source.fetch(account.input);
+}
+
+it("reports per-model usage when agy omits window names", async () => {
+  const result = await fetchUsage({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "All Models",
+            buckets: [
+              {
+                id: "gemini-4-carbon-medium",
+                name: "Gemini 4 Carbon (Medium)",
+                remaining_fraction: 1,
+                reset_time: "1970-01-01T00:00:00Z",
+              },
+              {
+                id: "gemini-4-carbon-high",
+                name: "Gemini 4 Carbon (High)",
+                remaining_fraction: 1,
+                reset_time: "1970-01-01T00:00:00Z",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  expect(result).toMatchObject({
+    status: "available",
+    windows: [
+      {
+        id: "gemini-4-carbon-medium",
+        label: "All · Gemini 4 Carbon (Medium)",
+        usedPct: 0,
+        remainingPct: 100,
+        resetsAt: null,
+      },
+      {
+        id: "gemini-4-carbon-high",
+        label: "All · Gemini 4 Carbon (High)",
+        usedPct: 0,
+        remainingPct: 100,
+        resetsAt: null,
+      },
+    ],
+  });
+  if (result.status !== "available") throw new Error("Expected model usage");
+  for (const window of result.windows) {
+    expect(window).not.toHaveProperty("durationSeconds");
+    expect(window).not.toHaveProperty("summary");
+    expect(window).not.toHaveProperty("shortLabel");
+  }
+});
+
+it("orders windows shortest-first (5h, weekly, monthly, untimed) and preserves ties", async () => {
+  const result = await fetchUsage({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              { id: "untimed-b", name: "Untimed B", remaining_fraction: 0.9 },
+              { id: "monthly", name: "Monthly", window: "monthly", remaining_fraction: 0.8 },
+              { id: "weekly-b", name: "Weekly B", window: "weekly", remaining_fraction: 0.7 },
+              { id: "untimed-a", name: "Untimed A", remaining_fraction: 0.6 },
+              { id: "five-hour", name: "5h", window: "5h", remaining_fraction: 0.5 },
+              {
+                id: "weekly-a",
+                name: "Weekly A",
+                window: "weekly",
+                disabled: true,
+                remaining_fraction: 1,
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  expect(result.status).toBe("available");
+  if (result.status !== "available") throw new Error("Expected available usage");
+  expect(result.windows.map((w) => w.id)).toEqual([
+    "five-hour",
+    "weekly-b",
+    "weekly-a",
+    "monthly",
+    "untimed-b",
+    "untimed-a",
+  ]);
+  expect(result.windows.map((w) => w.durationSeconds)).toEqual([
+    18_000,
+    604_800,
+    604_800,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  expect(result.windows.map((w) => w.summary)).toEqual([
+    undefined,
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
 });

@@ -1,9 +1,31 @@
 import os from "node:os";
 import path from "node:path";
 
+function readFlagValue(
+  args: readonly string[] | undefined,
+  names: readonly string[],
+): string | undefined {
+  if (!args) return undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    for (const name of names) {
+      if (arg === name) {
+        const next = args[i + 1];
+        if (next && !next.startsWith("-")) return next;
+      }
+      if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+    }
+  }
+  return undefined;
+}
+
 export function resolveAntigravityDataDir(
   env: Readonly<Record<string, string | undefined>>,
+  args?: readonly string[],
 ): string {
+  const flag = readFlagValue(args, ["--app-data-dir", "--app_data_dir"])?.trim();
+  if (flag) return path.resolve(flag);
+
   const explicit = env.ANTIGRAVITY_EXECUTABLE_DATA_DIR?.trim();
   if (explicit) return path.resolve(explicit);
 

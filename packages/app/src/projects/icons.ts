@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, type QueryClient } from "@tanstack/react-query";
 import type { ProjectIcon } from "@getpaseo/protocol/messages";
 import { useHostFeatureAvailabilityMap } from "@/runtime/host-features";
 import { projectIconCache } from "@/projects/icon-cache";
@@ -68,9 +68,45 @@ export function useProjectIcon({ serverId, cwd }: { serverId: string; cwd: strin
   };
 }
 
+function areIconMapsEqual(
+  left: ReadonlyMap<string, string | null>,
+  right: ReadonlyMap<string, string | null>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, value] of right) {
+    if (!left.has(key) || !Object.is(left.get(key), value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** A workspace with no project has no project icon. */
+export function projectIconForViewKey(
+  iconByProjectViewKey: ReadonlyMap<string, string | null>,
+  projectViewKey: string | null,
+): string | null {
+  if (projectViewKey === null) {
+    return null;
+  }
+  return iconByProjectViewKey.get(projectViewKey) ?? null;
+}
+
+export function stabilizeProjectIconMap(
+  previous: Map<string, string | null> | null,
+  next: Map<string, string | null>,
+): Map<string, string | null> {
+  if (previous && areIconMapsEqual(previous, next)) {
+    return previous;
+  }
+  return next;
+}
+
 export function useProjectIcons(input: {
   projects: readonly ProjectIconTarget[];
+  queryClient?: QueryClient;
 }): Map<string, string | null> {
+  const previousResultRef = useRef<Map<string, string | null> | null>(null);
   const { cached, requests } = useMemo(
     () => projectIconCache.plan(input.projects),
     [input.projects],
@@ -81,20 +117,23 @@ export function useProjectIcons(input: {
   );
   const supportsCustomIcons = useHostFeatureAvailabilityMap(serverIds, "projectCustomIcon");
 
-  const data = useQueries({
-    combine: selectIconData,
-    queries: requests.map(({ target }) => {
-      return {
-        ...projectIconCache.query(
-          target,
-          supportsCustomIcons.get(target.serverId) ?? null,
-          () => getHostRuntimeStore().getClient(target.serverId),
-          isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(target.serverId)),
-        ),
-        select: projectIconDataUri,
-      };
-    }),
-  });
+  const data = useQueries(
+    {
+      combine: selectIconData,
+      queries: requests.map(({ target }) => {
+        return {
+          ...projectIconCache.query(
+            target,
+            supportsCustomIcons.get(target.serverId) ?? null,
+            () => getHostRuntimeStore().getClient(target.serverId),
+            isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(target.serverId)),
+          ),
+          select: projectIconDataUri,
+        };
+      }),
+    },
+    input.queryClient,
+  );
 
   return useMemo(() => {
     const byProject = new Map<string, string | null>();
@@ -102,6 +141,8 @@ export function useProjectIcons(input: {
     requests.forEach(({ viewKeys }, index) => {
       for (const key of viewKeys) byProject.set(key, data[index] ?? null);
     });
-    return byProject;
+    const stabilized = stabilizeProjectIconMap(previousResultRef.current, byProject);
+    previousResultRef.current = stabilized;
+    return stabilized;
   }, [cached, data, requests]);
 }

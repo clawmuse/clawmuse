@@ -1,4 +1,5 @@
-import { usesDesktopBindings } from "@/keyboard";
+import { displayKeysFor, getDisplayPlatform, useKeybindings } from "@/keyboard";
+import type { ShortcutKey } from "@/utils/format-shortcut";
 import { useCallback, useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -14,6 +15,7 @@ import {
   GitPullRequest,
   Globe,
   ListChecks,
+  Maximize,
   Move,
   PanelRight,
   Pencil,
@@ -25,17 +27,16 @@ import {
   SquareTerminal,
   X,
 } from "@/components/icons/app-icons";
+import FileSearch from "lucide-react-native/icons/file-search";
+import RotateCcw from "lucide-react-native/icons/rotate-ccw";
 import { getIsElectron } from "@/constants/platform";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import { GIT_ACTION_ICONS } from "@/git/action-icons";
 import { useGitActionRunner, useGitActions } from "@/git/use-actions";
-import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
 import { useWorkspaceClipboardActions } from "@/hooks/use-workspace-clipboard-actions";
 import { useToast } from "@/contexts/toast-context";
-import { type ShortcutOverrides } from "@/keyboard/keyboard-shortcuts";
-import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
 import { useHostFeature } from "@/runtime/host-features";
-import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import { useOffscreenWorkspaceSelection } from "@/mobile-panels/offscreen-workspace";
 import { useWorkspaceDirectory, useWorkspaceFields } from "@/stores/session-store-hooks";
 import {
   collectAllTabs,
@@ -44,7 +45,6 @@ import {
 } from "@/stores/workspace-layout-store";
 import { shouldShowWorkspaceSetup } from "@/stores/workspace-setup-store";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
-import { getShortcutOs } from "@/utils/shortcut-platform";
 import {
   buildWorkspaceLabelPickerRows,
   useWorkspaceLabelProjection,
@@ -55,16 +55,16 @@ import { getLabelCommandCenterIcon } from "@/workspace-labels/command-center-ico
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { getCommandCenterIcon } from "./icon";
 import type { CommandCenterIcon } from "./contributions";
-import { useCommandCenterActions } from "./provider";
+import { useCommandCenterActionRunner, useCommandCenterActions } from "./provider";
 import {
   buildWorkspaceCommandCenterContributions,
+  buildWorkspaceFileSearchContribution,
   type WorkspaceCommandCenterLabelChoice,
-  type WorkspaceCommandCenterShortcuts,
 } from "./workspace-contributions";
-import { resolveWorkspaceCommandCenterShortcuts } from "./workspace-shortcuts";
 
 const WORKSPACE_COMMAND_CENTER_ICONS = {
   newAgent: getCommandCenterIcon(SquarePen),
+  searchFiles: getCommandCenterIcon(FileSearch),
   newTerminal: getCommandCenterIcon(SquareTerminal),
   newBrowser: getCommandCenterIcon(Globe),
   splitRight: getCommandCenterIcon(Columns2),
@@ -75,11 +75,13 @@ const WORKSPACE_COMMAND_CENTER_ICONS = {
   previousTab: getCommandCenterIcon(ArrowLeft),
   nextTab: getCommandCenterIcon(ArrowRight),
   close: getCommandCenterIcon(X),
+  reopenClosedTab: getCommandCenterIcon(RotateCcw),
   rename: getCommandCenterIcon(Pencil),
   reload: getCommandCenterIcon(RotateCw),
   copy: getCommandCenterIcon(Copy),
   focusPane: getCommandCenterIcon(Focus),
   moveTab: getCommandCenterIcon(Move),
+  maximizePane: getCommandCenterIcon(Maximize),
   focusMode: getCommandCenterIcon(ArrowDownToLine),
   explorerSidebar: getCommandCenterIcon(PanelRight),
   // Workspace management action icons
@@ -103,11 +105,6 @@ function staticIcon(element: ReactElement | undefined): CommandCenterIcon | unde
     return element;
   }
   return StaticIcon;
-}
-
-function resolveWorkspaceShortcuts(overrides: ShortcutOverrides): WorkspaceCommandCenterShortcuts {
-  const platform = { isMac: getShortcutOs() === "mac", usesDesktopBindings };
-  return resolveWorkspaceCommandCenterShortcuts({ overrides, platform });
 }
 
 /**
@@ -162,10 +159,36 @@ function useWorkspaceLabelCatalog(
   return { labelCatalog, toggleLabel };
 }
 
-export function useWorkspaceCommandCenterActions(): void {
-  const keyboardActionDispatcher = useKeyboardActionDispatcher();
+function useWorkspaceFileSearchAction(
+  serverId: string | null,
+  workspaceId: string | null,
+  shortcutKeys: ShortcutKey[][] | undefined,
+) {
   const { t } = useTranslation();
-  const selection = useActiveWorkspaceSelection();
+  const actions = useMemo(
+    () => [
+      buildWorkspaceFileSearchContribution({
+        sectionTitle: t("workspace.header.actions.workspaceActions"),
+        title: t("shell.commandCenter.searchFiles"),
+        placeholder: t("shell.commandCenter.filePlaceholder"),
+        icon: WORKSPACE_COMMAND_CENTER_ICONS.searchFiles,
+        shortcutKeys,
+      }),
+    ],
+    [shortcutKeys, t],
+  );
+  useCommandCenterActions({
+    sourceId: "workspace-files",
+    enabled: Boolean(serverId && workspaceId),
+    actions,
+  });
+}
+
+export function useWorkspaceCommandCenterActions(): void {
+  const actionRegistry = useCommandCenterActionRunner();
+  const bindings = useKeybindings();
+  const { t } = useTranslation();
+  const selection = useOffscreenWorkspaceSelection();
   const serverId = selection?.serverId ?? null;
   const workspaceId = selection?.workspaceId ?? null;
   const workspaceKey =
@@ -202,7 +225,6 @@ export function useWorkspaceCommandCenterActions(): void {
     fields?.setupStatus ?? null,
     supportsSetupObservation,
   );
-  const { overrides } = useKeyboardShortcutOverrides();
   const { gitActions, isGit, archiveWorkspace } = useGitActions({
     serverId: serverId ?? "",
     workspaceId,
@@ -231,6 +253,12 @@ export function useWorkspaceCommandCenterActions(): void {
   }, [clipboard, fields]);
 
   const { labelCatalog, toggleLabel } = useWorkspaceLabelCatalog(serverId, fields);
+  const shortcutKeys = useCallback(
+    (actionId: string) => displayKeysFor(bindings, actionId, getDisplayPlatform()) ?? undefined,
+    [bindings],
+  );
+  const searchFilesKeys = useMemo(() => shortcutKeys("paseo/command-center.files"), [shortcutKeys]);
+  useWorkspaceFileSearchAction(serverId, workspaceId, searchFilesKeys);
 
   const actions = useMemo(
     () =>
@@ -250,6 +278,7 @@ export function useWorkspaceCommandCenterActions(): void {
           previousTab: t("settings.shortcuts.help.previousTab"),
           nextTab: t("settings.shortcuts.help.nextTab"),
           closeCurrentTab: t("settings.shortcuts.help.closeCurrentTab"),
+          reopenClosedTab: t("workspace.tabs.actions.reopenClosedTab"),
           renameAgent: t("workspace.tabs.menu.renameAgent"),
           renameTerminal: t("workspace.tabs.menu.renameTerminal"),
           reloadAgent: t("workspace.tabs.menu.reloadAgent"),
@@ -269,6 +298,7 @@ export function useWorkspaceCommandCenterActions(): void {
           moveTabRight: t("settings.shortcuts.help.moveTabRight"),
           moveTabUp: t("settings.shortcuts.help.moveTabUp"),
           moveTabDown: t("settings.shortcuts.help.moveTabDown"),
+          toggleMaximizePane: t("settings.shortcuts.help.toggleMaximizePane"),
           closePane: t("settings.shortcuts.help.closePane"),
           toggleFocusMode: t("settings.shortcuts.help.toggleFocusMode"),
           toggleExplorerSidebar: t("workspace.tabs.explorerSidebar.toggle"),
@@ -287,9 +317,10 @@ export function useWorkspaceCommandCenterActions(): void {
           archiveWorkspace: staticIcon(GIT_ACTION_ICONS.archive),
           git: (action) => staticIcon(action.icon),
         },
-        shortcuts: resolveWorkspaceShortcuts(overrides),
+        shortcutKeys,
         capabilities: {
           canSplitPanes: supportsDesktopPaneSplits() && !isCompact,
+          canMaximizePane: actionRegistry.canDispatch("paseo/workspace.pane.maximize.toggle"),
           canOpenBrowserTabs: getIsElectron(),
           isGit,
           canPin,
@@ -301,9 +332,9 @@ export function useWorkspaceCommandCenterActions(): void {
         currentBranch,
         isPinned,
         labelCatalog,
-        dispatch: (action) => {
+        dispatch: (actionId) => {
           clearCommandCenterFocusRestoreElement();
-          keyboardActionDispatcher.dispatch(action);
+          actionRegistry.dispatch(actionId);
         },
         runGitAction,
         archiveWorkspace,
@@ -325,10 +356,10 @@ export function useWorkspaceCommandCenterActions(): void {
       isCompact,
       isGit,
       isPinned,
-      keyboardActionDispatcher,
+      actionRegistry,
       labelCatalog,
-      overrides,
       runGitAction,
+      shortcutKeys,
       t,
       toggleLabel,
     ],

@@ -1,5 +1,9 @@
 import type { TFunction } from "i18next";
-import { buildStatusGroups } from "@/hooks/sidebar-status-view-model";
+import {
+  buildStatusGroups,
+  type StatusBucket,
+  type StatusGroup,
+} from "@/hooks/sidebar-status-view-model";
 import {
   splitPinnedSidebarGroups,
   type PinnedSidebarGroups,
@@ -8,6 +12,7 @@ import {
 import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
+  SidebarWorkspacePlacement,
 } from "@/hooks/use-sidebar-workspaces-list";
 import { sidebarGroupModeIncludes, type SidebarGroupMode } from "@/stores/sidebar-view-store";
 import {
@@ -19,7 +24,22 @@ import {
   type SidebarShortcutModel,
   type SidebarShortcutSection,
 } from "@/utils/sidebar-shortcuts";
-import { statusWorkspaceGroups, type SidebarWorkspaceGroup } from "./sidebar-labels";
+
+export interface SidebarWorkspaceGroup {
+  key: string;
+  label: string;
+  rows: SidebarWorkspaceEntry[];
+  leading: { kind: "status"; bucket: StatusBucket };
+}
+
+export function statusWorkspaceGroups(groups: readonly StatusGroup[]): SidebarWorkspaceGroup[] {
+  return groups.map((group) => ({
+    key: group.bucket,
+    label: group.label,
+    rows: group.rows,
+    leading: { kind: "status", bucket: group.bucket },
+  }));
+}
 
 export interface SidebarProjection {
   pinnedGroups: PinnedSidebarGroups;
@@ -34,6 +54,7 @@ export interface SidebarProjection {
 
 export interface SidebarProjectionInput {
   projects: SidebarProjectEntry[];
+  unownedWorkspaces?: SidebarWorkspacePlacement[];
   pinnedKeys: PinnedSidebarKeys;
   pinnedWorkspaceOrder: string[];
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
@@ -48,6 +69,7 @@ export interface SidebarProjectionInput {
 export function buildSidebarProjection(input: SidebarProjectionInput): SidebarProjection {
   const pinnedGroups = splitPinnedSidebarGroups({
     projects: input.projects,
+    unownedWorkspaces: input.unownedWorkspaces ?? [],
     keys: input.pinnedKeys,
     pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
   });
@@ -94,6 +116,7 @@ function buildWorkspaceGroups(
 ): SidebarWorkspaceGroup[] {
   switch (input.groupMode) {
     case "project":
+    case "none":
       return [];
     case "status":
     case "statusAndProject":

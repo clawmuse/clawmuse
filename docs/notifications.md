@@ -58,6 +58,11 @@ so the daemon filters Expo pushes per token, while desktop and web clients filte
 in-app OS notifications locally before calling `sendOsNotification`. Notification
 generation and presence remain daemon concerns.
 
+`hidePreviews` is one of those preferences. When it is on, the daemon strips
+previews and paths from that token's push at `packages/server/src/server/push/`
+and keeps only the routing IDs above. Older daemons ignore it, so the app warns
+when a connected host lacks `server_info.features.pushNotificationHidePreviews`.
+
 ## Native delivery
 
 Keep the router instance at module scope. Android's `singleTask` Activity can
@@ -99,6 +104,23 @@ default, preserving notifications sent with stale presence information. Enabling
 the target agent is already visible on screen.
 
 Native clients have no DOM events, so presence comes from `@/hooks/native-user-activity`: touches on the root `GestureHandlerRootView` and edits in the native `EditingTextInput` refresh `lastActivityAt`. Touches inside a native `Modal` open a separate window and do not reach the root.
+
+## GPUI delivery
+
+The GPUI desktop client has no Electron bridge, DOM, or Expo push. `gpui-notifications`
+owns its delivery through `@react-native-gpui/notifications`, and two `.gpui` seams bind it:
+`utils/os-notifications.gpui.ts` (send, permission) and `notification-open/source.gpui.ts` (taps).
+Tests bind `createGpuiNotifications` to a fake module; only `native.ts` requires the real one.
+
+- Permission is asked on the first send, not at startup: `AppShell` only requests it when
+  `getDesktopHost()` exists, which GPUI never has. Linux and Windows report `granted`; a bundled
+  macOS app prompts on its first notification.
+- The module hands `data` back only while the app that posted the notification is still running,
+  and remembers the 128 most recent notifications. The open target is stored in `data`, so a tap
+  on a notification from an earlier run, or one older than the 128 most recent, opens nothing. An unbundled macOS debug binary posts through AppleScript and reports no taps.
+- Paseo passes no notification id, so every send is its own notification.
+- Plugin notifications are not delivered on GPUI: `session-context` subscribes to them only when
+  `!isNative`, and GPUI counts as native.
 
 ## Startup and verification
 

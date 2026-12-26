@@ -264,4 +264,6 @@ export const Zap = glyph("zap");
 export const ZoomIn = glyph("zoom-in");
 export const ZoomOut = glyph("zoom-out");
 
-export { ArrowRightLeft, Heart, Radio } from "lucide-react-native";
+export { default as ArrowRightLeft } from "lucide-react-native/icons/arrow-right-left";
+export { default as Heart } from "lucide-react-native/icons/heart";
+export { default as Radio } from "lucide-react-native/icons/radio";

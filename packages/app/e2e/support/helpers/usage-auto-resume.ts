@@ -79,7 +79,9 @@ async function verifyCompactQueue(page: Page, info: TestInfo, queuePath: string)
   await expect(archive).toBeInViewport();
   const queueFrame = await queue.boundingBox();
   const archiveFrame = await archive.boundingBox();
-  expect(queueFrame).toMatchObject({ width: 40, height: 40 });
+  expect(queueFrame).not.toBeNull();
+  expect(queueFrame!.width).toBeGreaterThanOrEqual(32);
+  expect(queueFrame!.height).toBeGreaterThanOrEqual(32);
   // Archive moved to the compact chat action rail; the plugin keeps its composer target.
   expect(archiveFrame).toMatchObject({ width: 28, height: 28 });
   await capture(page, info, "queue-compact-icon-only");

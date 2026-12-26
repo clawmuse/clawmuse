@@ -12,7 +12,7 @@ import { useAppVisible } from "@/hooks/use-app-visible";
 import { startPushNotifications } from "@/push-notifications";
 import {
   createSetAgentInitializing,
-  refreshAgentInitializationTimeout,
+  fetchWithAgentInitialization,
 } from "@/hooks/use-agent-initialization";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { createTimelinePrefetch, type TimelinePrefetch } from "@/timeline/prefetch";
@@ -54,15 +54,10 @@ import {
   useSessionStore,
   type SessionState,
 } from "@/stores/session-store";
+import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { sendOsNotification } from "@/utils/os-notifications";
 import type { StreamItem } from "@/types/stream";
 import { getIsAppActivelyVisible } from "@/utils/app-visibility";
-import {
-  getInitKey,
-  getInitDeferred,
-  createInitDeferred,
-  rejectInitDeferred,
-} from "@/utils/agent-initialization";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -561,6 +556,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
+      afterPaint: afterPaintScheduler,
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
       observe: (agentIds, cursors) => {
@@ -584,40 +580,33 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           ? { epoch: timeline.range.epoch, endSeq: timeline.range.endSeq }
           : undefined;
       },
-      fetchPage: async (agentId, request) => {
-        const session = useSessionStore.getState().sessions[serverId];
-        const initKey = getInitKey(serverId, agentId);
-        const shouldInitialize = selectAgentTimelineState(session, agentId).status !== "synced";
-        if (shouldInitialize) {
-          if (!getInitDeferred(initKey)) {
-            const deferred = createInitDeferred(initKey, request.direction ?? "tail");
-            void deferred.promise.catch(() => undefined);
-          }
-          refreshAgentInitializationTimeout({
-            key: initKey,
-            agentId,
-            setAgentInitializing,
-          });
-          setAgentInitializing(agentId, true);
-        }
-        try {
-          const page = await getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, request);
-          if (shouldInitialize && getInitDeferred(initKey)) {
-            refreshAgentInitializationTimeout({ key: initKey, agentId, setAgentInitializing });
-          }
-          return page;
-        } catch (error) {
-          if (shouldInitialize) {
-            setAgentInitializing(agentId, false);
-            rejectInitDeferred(initKey, error instanceof Error ? error : new Error(String(error)));
-          }
-          throw error;
-        }
+      fetchPage: (agentId, request, options) =>
+        fetchWithAgentInitialization({
+          serverId,
+          agentId,
+          direction: request.direction,
+          setAgentInitializing,
+          fetch: async () => {
+            const { page, outcome } = await getHostRuntimeStore().fetchAgentTimelinePage(
+              serverId,
+              agentId,
+              request,
+              options,
+            );
+            return { hasNewer: page.hasNewer, endCursor: page.endCursor, outcome };
+          },
+        }),
+      fetchLatestTail: async (agentId) => {
+        await getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelineTailFetch());
       },
-      fetchLatestTail: (agentId) =>
-        getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelineTailFetch()),
-      prefetchPage: (agentId, request) =>
-        getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, request),
+      prefetchPage: async (agentId, request) => {
+        const { page, outcome } = await getHostRuntimeStore().fetchAgentTimelinePage(
+          serverId,
+          agentId,
+          request,
+        );
+        return { hasNewer: page.hasNewer, endCursor: page.endCursor, outcome };
+      },
       catchUpQuietMs: isNative ? MOBILE_CATCH_UP_QUIET_MS : 0,
       hasCachedTimeline: (agentId) =>
         selectAgentTimelineState(useSessionStore.getState().sessions[serverId], agentId).status !==

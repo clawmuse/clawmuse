@@ -76,6 +76,11 @@ export async function verifyAttachedDaemonControls({ repo, root, env, home, port
     page.on("pageerror", (error) => console.log("Renderer error:", error.message));
     await page.route(/:(6767|6768)\b/, (route) => route.abort());
     await connectDesktopTestHost(page);
+    // Mark first-run setup complete so daemon settings open its controls as a returning user.
+    await page.evaluate(() =>
+      localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt: "1970-01-01" })),
+    );
+    await page.reload();
     await hideDeveloperToasts(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click({ timeout: 90_000 });
     await page.getByTestId("settings-host-section-daemon").click();

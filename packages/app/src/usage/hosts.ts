@@ -2,11 +2,11 @@ import { useCallback } from "react";
 import { getHostPickerLabel } from "@/components/hosts/host-picker";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker-constants";
 import { useAppSettings } from "@/hooks/use-settings";
+import { useRouteLocationSelector, type RouteLocation } from "@/navigation/route-location";
+import { useHostRegistryLoaded } from "@/runtime/host-runtime";
+import { useLastWorkspaceServerId } from "@/stores/navigation-active-workspace-store";
 import {
-  useActiveWorkspaceSelection,
-  useLastWorkspaceSelection,
-} from "@/stores/navigation-active-workspace-store";
-import {
+  isUsageHostPending,
   resolveUsageHostId,
   resolveUsageModalHostId,
   type UsageHost,
@@ -15,11 +15,15 @@ import {
 import { setUsageHost } from "./preferences";
 import { useDailyHistories, useUsageHosts } from "./queries";
 
+function selectActiveWorkspaceServerId(location: RouteLocation): string | null {
+  return location.activeWorkspace?.serverId ?? null;
+}
+
 /** The active workspace's host; off a workspace route, the last workspace visited. */
 function useActiveServerId(): string | null {
-  const active = useActiveWorkspaceSelection();
-  const last = useLastWorkspaceSelection();
-  return active?.serverId ?? last?.serverId ?? null;
+  const activeServerId = useRouteLocationSelector(selectActiveWorkspaceServerId);
+  const lastServerId = useLastWorkspaceServerId();
+  return activeServerId ?? lastServerId ?? null;
 }
 
 function useUsageHostChoice(): UsageHostChoice {
@@ -31,9 +35,15 @@ function useUsageHostChoice(): UsageHostChoice {
   };
 }
 
-/** The host the sidebar Usage row reads, or null when none reports usage. */
-export function useUsageHostId(): string | null {
-  return resolveUsageHostId(useUsageHostChoice());
+/**
+ * The host the sidebar Usage row reads, or null when none reports usage; `pending` while that is
+ * only because the saved hosts are still loading or one is still connecting.
+ */
+export function useSidebarUsageHost(): { serverId: string | null; pending: boolean } {
+  const choice = useUsageHostChoice();
+  const hostsLoaded = useHostRegistryLoaded();
+  const serverId = resolveUsageHostId(choice);
+  return { serverId, pending: serverId === null && (!hostsLoaded || isUsageHostPending(choice)) };
 }
 
 /** Offline computers remain selectable while they have a saved daily history. */

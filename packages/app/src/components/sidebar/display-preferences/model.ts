@@ -1,4 +1,4 @@
-import type { WorkspaceSort } from "@/projects/workspace-structure";
+import type { SidebarSort } from "../sidebar-sort";
 import { useCallback, useMemo } from "react";
 import {
   useAppSettings,
@@ -30,8 +30,9 @@ export interface SidebarDisplayPreferences {
   grouping: SidebarGroupMode;
   /** Status and project switch independently. Turning off the last one that is on does nothing. */
   toggleGrouping: (dimension: SidebarGroupDimension) => void;
-  workspaceSort: WorkspaceSort;
-  setWorkspaceSort: (sort: WorkspaceSort) => void;
+  setGrouping: (mode: SidebarGroupMode) => void;
+  workspaceSort: SidebarSort;
+  setWorkspaceSort: (sort: SidebarSort) => void;
   titleSource: WorkspaceTitleSource;
   setTitleSource: (source: WorkspaceTitleSource) => void;
   /** Whether status-grouped workspace rows lead with the project icon. */
@@ -166,6 +167,7 @@ export function useSidebarDisplayPreferences(): SidebarDisplayPreferences {
       toggleBackground,
       grouping,
       toggleGrouping,
+      setGrouping: setGroupMode,
       workspaceSort,
       setWorkspaceSort,
       titleSource: workspaceTitleSource,
@@ -196,6 +198,7 @@ export function useSidebarDisplayPreferences(): SidebarDisplayPreferences {
       toggleBackground,
       grouping,
       toggleGrouping,
+      setGroupMode,
       workspaceSort,
       setWorkspaceSort,
       workspaceTitleSource,

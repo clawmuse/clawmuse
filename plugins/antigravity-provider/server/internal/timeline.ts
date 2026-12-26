@@ -1,9 +1,10 @@
 import { fileURLToPath } from "node:url";
+import type { AcpToolCallSnapshot } from "@getpaseo/plugin/server/acp";
 import type {
   ProviderTimelineItem,
   ProviderToolCallDetail,
 } from "@getpaseo/plugin/server/provider";
-import { mapToolCall } from "../tool-calls.js";
+import { mapToolCall, mapToolCallTimeline } from "../tool-calls.js";
 import type { AcpToolCallPayload, JsonValue } from "./wire.js";
 
 export interface SubagentLaunchInfo {
@@ -88,6 +89,7 @@ function inferToolNameFromInput(input: Record<string, unknown>): string | undefi
   if (explicit) return explicit;
   const controlName = inferControlOrScheduleToolName(input);
   if (controlName) return controlName;
+  if (Array.isArray(input.steps) && !("CommandLine" in input)) return "update_steps";
   for (const [field, toolName] of INPUT_FIELD_TOOL_NAMES) {
     if (field in input) return toolName;
   }
@@ -127,6 +129,41 @@ function inferFallbackFileToolName(input: Record<string, unknown>): string | und
   return undefined;
 }
 
+function toAcpToolCallSnapshot(
+  tool: AcpToolCallPayload,
+  inferredName: string,
+  nativeName: string,
+  output: string | undefined,
+): AcpToolCallSnapshot {
+  const name =
+    nativeName === "update_steps" || inferredName === "update_steps" ? "update_steps" : nativeName;
+  return {
+    id: tool.toolCallId,
+    name,
+    title: tool.title ?? inferredName,
+    kind: tool.kind ?? undefined,
+    status: tool.status ?? "in_progress",
+    input: (tool.rawInput as JsonValue | undefined) ?? null,
+    output: (tool.rawOutput as JsonValue | undefined) ?? output ?? null,
+    locations: tool.locations?.map((location) => location.path) ?? [],
+  };
+}
+
+export function mapAcpToolCallTimeline(
+  tool: AcpToolCallPayload,
+  mcpServerNames: readonly string[] = [],
+): readonly ProviderTimelineItem[] {
+  const inferredName = inferToolName(tool);
+  const nativeName = tool.title?.trim() || inferredName;
+  const output = extractToolOutputText(tool);
+  const snapshot = toAcpToolCallSnapshot(tool, inferredName, nativeName, output);
+  const replaced = mapToolCallTimeline(snapshot, { sessionId: "", mcpServerNames });
+  if (replaced !== undefined) {
+    return replaced.items;
+  }
+  return [mapAcpToolCall(tool, mcpServerNames)];
+}
+
 export function mapAcpToolCall(
   tool: AcpToolCallPayload,
   mcpServerNames: readonly string[] = [],
@@ -134,20 +171,11 @@ export function mapAcpToolCall(
   const inferredName = inferToolName(tool);
   const nativeName = tool.title?.trim() || inferredName;
   const output = extractToolOutputText(tool);
-  const upstream = mapToolCall(
-    {
-      id: tool.toolCallId,
-      name: nativeName,
-      title: tool.title ?? inferredName,
-      kind: tool.kind ?? undefined,
-      status: tool.status ?? "in_progress",
-      input: (tool.rawInput as JsonValue | undefined) ?? null,
-      output: (tool.rawOutput as JsonValue | undefined) ?? output ?? null,
-      locations: tool.locations?.map((location) => location.path) ?? [],
-    },
-    { mcpServerNames },
-  );
-  const name = nativeName.startsWith("mcp_") ? (upstream.name ?? inferredName) : inferredName;
+  const upstream = mapToolCall(toAcpToolCallSnapshot(tool, inferredName, nativeName, output), {
+    mcpServerNames,
+  });
+  const name =
+    upstream.mcp || nativeName.startsWith("mcp_") ? (upstream.name ?? inferredName) : inferredName;
   const detail = upstream.detail ?? mapAcpToolDetail(tool, name, jsonRecord(tool.rawInput), output);
   if (tool.status === "failed") {
     return {
@@ -155,6 +183,7 @@ export function mapAcpToolCall(
       id: tool.toolCallId,
       callId: tool.toolCallId,
       name,
+      ...(upstream.mcp ? { mcp: upstream.mcp } : {}),
       status: "failed",
       error: output ?? "Tool call failed",
       detail,
@@ -166,6 +195,7 @@ export function mapAcpToolCall(
     id: tool.toolCallId,
     callId: tool.toolCallId,
     name,
+    ...(upstream.mcp ? { mcp: upstream.mcp } : {}),
     status,
     error: null,
     detail,
@@ -495,9 +525,33 @@ function extractToolOutputText(tool: AcpToolCallPayload): string | undefined {
   return undefined;
 }
 
+function isSafeSubagentId(id: string): boolean {
+  return id.length > 0 && !id.includes("\0") && !/[\\/]/.test(id) && id !== "." && id !== "..";
+}
+
+function extractCreatedSubagentJsonId(output: string): string | undefined {
+  const markerIndex = output.indexOf("Created the following subagent:");
+  if (markerIndex < 0) return undefined;
+  const searchRegion = output.slice(markerIndex);
+  const braceStart = searchRegion.indexOf("{");
+  if (braceStart < 0) return undefined;
+  const lineEnd = searchRegion.indexOf("\n", braceStart);
+  const candidate = (
+    lineEnd >= 0 ? searchRegion.slice(braceStart, lineEnd) : searchRegion.slice(braceStart)
+  ).trim();
+  try {
+    const parsed: unknown = JSON.parse(candidate);
+    const id = stringField(asRecord(parsed), "conversationId");
+    return id && isSafeSubagentId(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function extractSubagentId(output: string | undefined): string | undefined {
   if (!output) return undefined;
   return (
+    extractCreatedSubagentJsonId(output) ??
     /conversation:\/\/([0-9a-f-]{36})/i.exec(output)?.[1] ??
     /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i.exec(output)?.[1]
   );

@@ -29,6 +29,13 @@ async function replaceGate(source: string, gate: string): Promise<void> {
   }
 }
 
+// The rename publishes a whole command, so a hook never reads a truncated file as "release".
+async function publishGateCommand(gate: string, command: "hold" | "fail") {
+  const staged = `${gate}.next`;
+  await writeFile(staged, command);
+  await replaceGate(staged, gate);
+}
+
 export const test = base.extend<{
   startup: { release(): Promise<void>; fail(): Promise<void> };
   workspaceProvision: {
@@ -48,11 +55,9 @@ export const test = base.extend<{
     const client = await connectNewWorkspaceDaemonClient();
     const plugin = await copyPluginExample("lifecycle-logger");
     const gate = path.join(plugin.directory, "startup.txt");
-    const failure = path.join(plugin.directory, "startup-failure.txt");
     const previous = await client.getDaemonConfig();
     try {
       await writeFile(gate, "hold");
-      await writeFile(failure, "fail");
       await writeFile(
         path.join(plugin.directory, "index.server.ts"),
         `
@@ -81,7 +86,7 @@ export default function contribute(server) {
       await provide({
         release: () => rm(gate, { force: true }),
         // Replacing the command must not expose a truncated, empty file to the hook.
-        fail: () => replaceGate(failure, gate),
+        fail: () => publishGateCommand(gate, "fail"),
       });
     } finally {
       await rm(gate, { force: true });
@@ -96,8 +101,6 @@ export default function contribute(server) {
     const client = await connectNewWorkspaceDaemonClient();
     const plugin = await copyPluginExample("lifecycle-logger");
     const gate = path.join(plugin.directory, "workspace-provision.txt");
-    const holdFile = path.join(plugin.directory, "workspace-provision-hold.txt");
-    const failFile = path.join(plugin.directory, "workspace-provision-fail.txt");
     const previous = await client.getDaemonConfig();
     try {
       await writeFile(
@@ -124,14 +127,8 @@ export default function contribute(server) {
       await client.patchDaemonConfig({ pluginsEnabled: true });
       await client.installDirectoryPlugin(plugin.directory);
       await provide({
-        hold: async () => {
-          await writeFile(holdFile, "hold");
-          await replaceGate(holdFile, gate);
-        },
-        fail: async () => {
-          await writeFile(failFile, "fail");
-          await replaceGate(failFile, gate);
-        },
+        hold: () => publishGateCommand(gate, "hold"),
+        fail: () => publishGateCommand(gate, "fail"),
         release: () => rm(gate, { force: true }),
       });
     } finally {

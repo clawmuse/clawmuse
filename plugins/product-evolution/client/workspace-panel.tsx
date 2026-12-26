@@ -162,7 +162,7 @@ export function EvolutionWorkspacePanel({
     mutationFn: () =>
       triggerDogfood({
         projectKey: projectKey!,
-        projectName: workspace?.projectDisplayName,
+        projectName: workspace?.projectDisplayName ?? undefined,
       }),
     onSuccess: (res) => {
       toast.show(res.message, { variant: "info" });
@@ -175,7 +175,7 @@ export function EvolutionWorkspacePanel({
     mutationFn: () =>
       compoundRule({
         projectKey: projectKey!,
-        projectName: workspace?.projectDisplayName,
+        projectName: workspace?.projectDisplayName ?? undefined,
         text: quickRule.trim(),
         scope: "project",
         autoApprove: true,

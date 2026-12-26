@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
+  resolveHostedRelayPresets,
+  type HostedRelayBrandConfig,
+} from "@/utils/hosted-relay-presets";
+import {
   classifyRelaySelection,
   recommendRelayNode,
-  resolveHostedRelayPresets,
   validateCustomRelayDraft,
-  type HostedRelayBrandConfig,
 } from "./relay-endpoint-model";
 
 const CLAWMUSE_BRAND: HostedRelayBrandConfig = {

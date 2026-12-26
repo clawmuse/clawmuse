@@ -9,8 +9,10 @@ import {
 describe("parseAppLanguage", () => {
   it("accepts system and all supported language locales", () => {
     expect(
-      ["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"].map(parseAppLanguage),
-    ).toEqual(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"]);
+      ["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN", "zh-TW"].map(
+        parseAppLanguage,
+      ),
+    ).toEqual(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN", "zh-TW"]);
   });
 
   it("returns null for unknown values", () => {
@@ -30,6 +32,7 @@ describe("parseAppLanguage", () => {
       "pt-BR",
       "ru",
       "zh-CN",
+      "zh-TW",
     ]);
   });
 });
@@ -70,6 +73,16 @@ describe("formatLanguageOptionLabel", () => {
       formatLanguageOptionLabel(english!, "zh-CN", "系统"),
       formatLanguageOptionLabel(spanish!, "zh-CN", "系统"),
     ]).toEqual(["العربية - 阿拉伯语", "English - 英语", "Español - 西班牙语"]);
+  });
+
+  it("distinguishes the two Chinese options in each script", () => {
+    const traditional = LANGUAGE_OPTIONS.find((option) => option.value === "zh-TW")!;
+    const simplified = LANGUAGE_OPTIONS.find((option) => option.value === "zh-CN")!;
+    expect(formatLanguageOptionLabel(traditional, "en", "System")).toBe(
+      "繁體中文 - Traditional Chinese",
+    );
+    expect(formatLanguageOptionLabel(traditional, "zh-TW", "系統")).toBe("繁體中文");
+    expect(formatLanguageOptionLabel(simplified, "zh-TW", "系統")).toBe("简体中文 - 簡體中文");
   });
 
   it("uses a single label when both language names match", () => {
@@ -137,10 +150,25 @@ describe("resolveSupportedLocale", () => {
     expect(resolveSupportedLocale("system", ["zh-Hans-US"])).toBe("zh-CN");
   });
 
-  it("does not map Traditional Chinese system locales to Simplified Chinese", () => {
-    expect(resolveSupportedLocale("system", ["zh-TW"])).toBe("en");
-    expect(resolveSupportedLocale("system", ["zh-Hant"])).toBe("en");
-    expect(resolveSupportedLocale("system", ["zh-HK"])).toBe("en");
+  it.each([
+    "zh-TW",
+    "zh-Hant",
+    "zh-HK",
+    "zh-MO",
+    "zh-Hant-HK",
+    "zh-Hant-CN",
+    "zh_TW",
+    "zh-tw-u-nu-hanidec",
+  ])("maps %s to Traditional Chinese", (locale) => {
+    expect(resolveSupportedLocale("system", [locale, "en-US"])).toBe("zh-TW");
+  });
+
+  it("honors explicit choices, script and preferred language order", () => {
+    expect(resolveSupportedLocale("zh-TW", ["zh-CN"])).toBe("zh-TW");
+    expect(resolveSupportedLocale("zh-CN", ["zh-TW"])).toBe("zh-CN");
+    expect(resolveSupportedLocale("system", ["zh-Hans-HK"])).toBe("zh-CN");
+    expect(resolveSupportedLocale("system", ["en-US", "zh-TW"])).toBe("en");
+    expect(resolveSupportedLocale("system", ["de", "zh-Hant-TW"])).toBe("zh-TW");
   });
 
   it("maps unsupported or missing system locales to English", () => {

@@ -1,7 +1,13 @@
 import type { SelectedFile } from "@/attachments/selected-file";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
-import { prepareImageAttachmentsForSend, type ImageUploadProgress } from "@/attachments/service";
-import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
+import {
+  type ImageSendClient,
+  type ImageUploadClient,
+  type ImageUploadProgress,
+  prepareImageAttachmentsForSend,
+  withRetainedAttachments,
+} from "@/attachments/service";
+import { assertUploadSize, getUploadMaxBytes } from "@/attachments/upload-limit";
 import type { AgentProvider, ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { optimisticEnqueueAgentMessage } from "@/agent-queue";
 import type { SyncClient } from "@/sync";
@@ -37,7 +43,6 @@ import {
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
 import { classifyDeliveryError } from "@/composer/outbox/model";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
-import { i18n } from "@/i18n/i18next";
 
 export interface AttachmentPersister {
   persistFromBlob: (input: {
@@ -58,7 +63,7 @@ export interface AttachmentPersister {
   deleteAttachments: (metadata: AttachmentMetadata[]) => Promise<void> | void;
 }
 
-export interface ComposerSendClient {
+export interface ComposerSendClient extends ImageSendClient {
   readonly isConnected: boolean;
   sendAgentMessage: (
     agentId: string,
@@ -85,12 +90,6 @@ export interface ComposerSendClient {
       activeTurnBehavior?: "queue";
     },
   ) => Promise<{ agent?: AgentSnapshotPayload }>;
-  uploadFile: (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => Promise<{
-    requestId: string;
-    file: UploadedFileAttachment | null;
-    error: string | null;
-  }>;
-  getLastServerInfoMessage: () => { features?: { uploadedImageAttachments?: boolean } } | null;
   sync?: SyncClient["sync"];
 }
 
@@ -202,19 +201,21 @@ export async function pickAndPersistImages(input: {
 }
 
 export async function uploadFileAttachments(input: {
-  client: Pick<ComposerSendClient, "uploadFile">;
+  client: ImageUploadClient;
   files: SelectedFile[];
 }): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
   const prepared: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
 
+  const maxBytes = getUploadMaxBytes(input.client);
+
   for (const file of input.files) {
-    const bytes = await file.readBytes();
-    if (bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
-      throw new Error(
-        i18n.t("composer.errors.fileTooLarge", { size: "50MB", fileName: file.fileName }),
-      );
-    }
+    const bytes = await file.readBytes(maxBytes);
+    assertUploadSize({
+      fileName: file.fileName,
+      size: bytes.byteLength,
+      maxBytes,
+    });
     prepared.push({
       fileName: file.fileName,
       mimeType: file.mimeType,
@@ -249,12 +250,11 @@ export interface CancelComposerAgentInput {
   client: ComposerCancelClient | null;
   agentId: string;
   isAgentRunning: boolean;
-  isCancellingAgent: boolean;
   isConnected: boolean;
 }
 
 export function cancelComposerAgent(input: CancelComposerAgentInput): Promise<void> | null {
-  if (!input.isAgentRunning || input.isCancellingAgent) return null;
+  if (!input.isAgentRunning) return null;
   if (!input.isConnected || !input.client) return null;
   try {
     return Promise.resolve(input.client.cancelAgent(input.agentId));
@@ -274,10 +274,10 @@ export interface DispatchComposerAgentMessageInput {
   submission: MessageSubmissionWriter;
   outbox?: MessageOutboxWriter;
   activeTurnBehavior?: ActiveTurnBehavior;
-  activeTurnId?: string;
   currentProvider?: AgentProvider | null;
   currentModel?: string | null;
   stagedProviderSwitch?: StagedProviderSwitch | null;
+  waitForAgentArchiveSettled?: () => Promise<void>;
   onProviderSwitchCommitted?: (agent: AgentSnapshotPayload | undefined) => void | Promise<void>;
   onProviderSwitchQueued?: () => void;
 }
@@ -327,8 +327,6 @@ export async function dispatchComposerAgentMessage(
   });
   const clientMessageId = generateMessageId();
   const timestamp = new Date();
-  const turnId =
-    input.activeTurnBehavior === "steer" && input.activeTurnId ? input.activeTurnId : null;
   const sent = separateUploadedImages(wirePayload.attachments);
   const userMessage = createUserMessage({
     clientMessageId,
@@ -336,9 +334,6 @@ export async function dispatchComposerAgentMessage(
     timestamp,
     images: [...wirePayload.images, ...sent.images],
     attachments: sent.attachments,
-    ...(input.activeTurnBehavior === "steer" && input.activeTurnId && !input.stagedProviderSwitch
-      ? { turnId: input.activeTurnId }
-      : {}),
   });
   const held: HeldAgentMessage = {
     agentId: input.agentId,
@@ -347,7 +342,7 @@ export async function dispatchComposerAgentMessage(
     images: wirePayload.images,
     attachments: wirePayload.attachments,
     activeTurnBehavior: input.activeTurnBehavior ?? null,
-    turnId,
+    turnId: null,
     submittedAt: timestamp.getTime(),
   };
   const pendingProviderSwitch = buildPendingProviderSwitch(input, clientMessageId, timestamp);
@@ -386,6 +381,7 @@ async function deliverComposerMessage(
   clientMessageId: string,
   wirePayload: ReturnType<typeof splitComposerAttachmentsForSubmit>,
 ): Promise<void> {
+  await input.waitForAgentArchiveSettled?.();
   const imagePayload = await prepareImagePayload(input, wirePayload.images);
   if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
     const result = await input.client.switchAgentProvider(input.agentId, {
@@ -428,11 +424,13 @@ async function prepareImagePayload(
   >,
   images: AttachmentMetadata[],
 ) {
-  if (input.uploadImages) return { attachments: await input.uploadImages(images) };
-  return await prepareImageAttachmentsForSend({
-    client: input.client,
-    images,
-    onProgress: input.onImageUploadProgress,
+  return await withRetainedAttachments(images, async () => {
+    if (input.uploadImages) return { attachments: await input.uploadImages(images) };
+    return await prepareImageAttachmentsForSend({
+      client: input.client,
+      images,
+      onProgress: input.onImageUploadProgress,
+    });
   });
 }
 
@@ -510,7 +508,7 @@ function buildOptimisticQueueItem(input: {
 export async function enqueueComposerAgentMessage(
   input: Omit<
     DispatchComposerAgentMessageInput,
-    "submission" | "activeTurnBehavior" | "activeTurnId" | "onProviderSwitchCommitted"
+    "submission" | "activeTurnBehavior" | "onProviderSwitchCommitted"
   > & { onProviderSwitchQueued?: () => void },
 ): Promise<void> {
   const text = input.text.trim();
@@ -533,6 +531,7 @@ export async function enqueueComposerAgentMessage(
       )
     : null;
   try {
+    await input.waitForAgentArchiveSettled?.();
     const imagePayload = await prepareImagePayload(input, wirePayload.images);
     const queued = {
       messageId,

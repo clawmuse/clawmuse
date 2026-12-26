@@ -21,6 +21,7 @@ import { resolvePreferredEditorId, usePreferredEditor } from "@/hooks/use-prefer
 import { openExternalUrl } from "@/utils/open-external-url";
 import { isAbsolutePath } from "@/utils/path";
 import { isWeb } from "@/constants/platform";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { openDesktopTarget, useDesktopOpenTargets } from "@/workspace/desktop-open-targets";
 import { resolveWorkspaceFilePaths, type WorkspaceFileLocation } from "@/workspace/file-open";
 import { planWorkspaceOpenTargets } from "@/workspace/open-in-editor/planner";
@@ -195,13 +196,15 @@ export function WorkspaceOpenInEditorButton({
     [updatePreferredEditor, toast, t],
   );
 
+  const isCompact = useIsCompactFormFactor();
   const primaryPressableStyle = useCallback(
     ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
       hideLabels ? styles.splitButtonPrimaryIconOnly : styles.splitButtonPrimary,
+      !hideLabels && (isCompact ? styles.splitButtonPrimaryCompact : styles.splitButtonPrimaryWide),
       (Boolean(hovered) || pressed) && styles.splitButtonPrimaryHovered,
       openMutation.isPending && styles.splitButtonPrimaryDisabled,
     ],
-    [hideLabels, openMutation.isPending],
+    [hideLabels, isCompact, openMutation.isPending],
   );
 
   const caretTriggerStyle = useCallback(
@@ -252,7 +255,14 @@ export function WorkspaceOpenInEditorButton({
             <View style={styles.splitButtonContent}>
               {primaryOption.icon}
               {!hideLabels && (
-                <Text style={styles.splitButtonText}>{t("workspace.git.openInEditor.open")}</Text>
+                <Text
+                  style={[
+                    styles.splitButtonText,
+                    isCompact ? styles.splitButtonTextCompact : styles.splitButtonTextWide,
+                  ]}
+                >
+                  {t("workspace.git.openInEditor.open")}
+                </Text>
               )}
             </View>
           )}
@@ -306,12 +316,14 @@ const styles = StyleSheet.create((theme) => ({
     overflow: "hidden",
   },
   splitButtonPrimary: {
-    paddingHorizontal: {
-      xs: theme.spacing[3],
-      md: theme.spacing[2],
-    },
     justifyContent: "center",
     position: "relative",
+  },
+  splitButtonPrimaryCompact: {
+    paddingHorizontal: theme.spacing[3],
+  },
+  splitButtonPrimaryWide: {
+    paddingHorizontal: theme.spacing[2],
   },
   splitButtonPrimaryIconOnly: {
     width: HEADER_CONTROL_HEIGHT,
@@ -326,13 +338,15 @@ const styles = StyleSheet.create((theme) => ({
     opacity: 0.6,
   },
   splitButtonText: {
-    fontSize: {
-      xs: theme.fontSize.base,
-      md: theme.fontSize.sm,
-    },
     lineHeight: theme.fontSize.base * 1.4,
     color: theme.colors.foreground,
     fontWeight: theme.fontWeight.medium,
+  },
+  splitButtonTextCompact: {
+    fontSize: theme.fontSize.base,
+  },
+  splitButtonTextWide: {
+    fontSize: theme.fontSize.sm,
   },
   splitButtonContent: {
     flexDirection: "row",

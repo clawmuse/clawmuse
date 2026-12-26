@@ -22,8 +22,15 @@ interface InternalSubscriptionEntry {
 function normalizePreferences(value: unknown): PushNotificationPreferences | undefined {
   const parsed = PushNotificationPreferencesSchema.safeParse(value);
   if (!parsed.success) return undefined;
-  const { enabled, events, plugins, ...legacy } = parsed.data;
-  if (enabled === undefined && events === undefined && plugins === undefined) return legacy;
+  const { enabled, hidePreviews, events, plugins, ...legacy } = parsed.data;
+  if (
+    enabled === undefined &&
+    hidePreviews === undefined &&
+    events === undefined &&
+    plugins === undefined
+  ) {
+    return legacy;
+  }
   return { ...legacy, ...normalizeNotificationPreferences(parsed.data) };
 }
 
@@ -67,8 +74,17 @@ export class PushTokenStore {
     if (!normalized) return;
     const now = this.now();
     const current = this.subscriptions.get(normalized);
+    // COMPAT(pushNotificationHidePreviews): added in v0.22.0, remove after 2027-06-18.
     const nextPreferences =
-      preferences !== undefined ? normalizePreferences(preferences) : current?.preferences;
+      preferences !== undefined
+        ? normalizePreferences({
+            ...(current?.preferences?.hidePreviews !== undefined &&
+            preferences.hidePreviews === undefined
+              ? { hidePreviews: current.preferences.hidePreviews }
+              : {}),
+            ...preferences,
+          })
+        : current?.preferences;
     const preferencesChanged =
       preferences !== undefined && !arePreferencesEqual(current?.preferences, nextPreferences);
     if (

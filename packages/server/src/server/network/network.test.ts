@@ -9,7 +9,11 @@ import { connect } from "node:net";
 import { afterEach, expect, test } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { getGlobalDispatcher, setGlobalDispatcher } from "undici";
-import { initializeEnvironmentProxy, webSocketProxyAgent } from "./index.js";
+import {
+  createSystemProxyFetch,
+  initializeEnvironmentProxy,
+  webSocketProxyAgent,
+} from "./index.js";
 import { ConnectedHosts } from "../connected-hosts/index.js";
 const original = getGlobalDispatcher();
 const servers: Server[] = [];
@@ -44,6 +48,50 @@ async function proxy() {
   });
   return { url: `http://${await listen(server)}`, tunnels };
 }
+test("opted-in HTTPS requests follow changes to the local macOS proxy without changing global fetch", async () => {
+  const recorder = await proxy();
+  initializeEnvironmentProxy({});
+  const dispatcher = getGlobalDispatcher();
+  let settings = `HTTPSEnable : 1
+    HTTPSProxy : 127.0.0.1
+    HTTPSPort : ${new URL(recorder.url).port}
+    ExceptionsList : <array> {
+      0 : *.skip.invalid
+    }`;
+  const request = createSystemProxyFetch(async () => settings);
+  const tryRequest = async (host: string) => {
+    await expect(
+      request(`https://${host}/`, { signal: AbortSignal.timeout(800) }),
+    ).rejects.toThrow();
+  };
+  await tryRequest("vendor.invalid");
+  expect(recorder.tunnels).toContain("vendor.invalid:443");
+  recorder.tunnels.length = 0;
+  await tryRequest("test.skip.invalid");
+  settings = settings.replace("HTTPSEnable : 1", "HTTPSEnable : 0");
+  await tryRequest("disabled.invalid");
+  expect(recorder.tunnels).toEqual([]);
+  expect(getGlobalDispatcher()).toBe(dispatcher);
+});
+
+test("explicit HTTPS_PROXY and NO_PROXY take priority over the macOS proxy", async () => {
+  const explicit = await proxy();
+  const system = await proxy();
+  const request = createSystemProxyFetch(
+    async () => `HTTPSEnable : 1\nHTTPSProxy : 127.0.0.1\nHTTPSPort : ${new URL(system.url).port}`,
+  );
+  initializeEnvironmentProxy({ HTTPS_PROXY: explicit.url });
+  await expect(
+    request("https://vendor.invalid/", { signal: AbortSignal.timeout(800) }),
+  ).rejects.toThrow();
+  expect(explicit.tunnels).toContain("vendor.invalid:443");
+  initializeEnvironmentProxy({ NO_PROXY: "vendor.invalid" });
+  await expect(
+    request("https://vendor.invalid/", { signal: AbortSignal.timeout(800) }),
+  ).rejects.toThrow();
+  expect(system.tunnels).toEqual([]);
+});
+
 test("loopback fetch and WebSockets bypass HTTP_PROXY with empty NO_PROXY", async () => {
   const recorder = await proxy();
   initializeEnvironmentProxy({ HTTP_PROXY: recorder.url, NO_PROXY: "" });
@@ -233,7 +281,7 @@ test("connected-host links send remote WebSockets through the environment proxy"
   const recorder = await proxy();
   initializeEnvironmentProxy({ HTTPS_PROXY: recorder.url });
   const home = await mkdtemp(path.join(os.tmpdir(), "connected-host-proxy-"));
-  const hosts = new ConnectedHosts(home, { serverId: "self", label: "Self" });
+  const hosts = new ConnectedHosts({ home, self: { serverId: "self", label: "Self" } });
   try {
     await hosts.add(
       { connection: "wss://remote.invalid/ws" },

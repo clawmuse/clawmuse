@@ -76,22 +76,29 @@ function formatPlatforms(
   return labels.length > 0 ? labels.join(" · ") : undefined;
 }
 
-export function DetailsCard({
+interface DetailRow {
+  key: string;
+  label: string;
+  value: string;
+  mono?: boolean;
+}
+
+function buildDetailRows({
   plugin,
   listing,
   detail,
-  categories,
+  t,
 }: {
   plugin?: PluginListItem;
   listing?: PluginListing;
   detail?: PluginListingDetail;
-  categories?: readonly string[];
-}) {
-  const { t } = useTranslation();
+  t: TFunction;
+}): DetailRow[] {
   const { version, source } = detailInstallation(plugin, listing);
   const compatibility = listing?.requirements?.paseo;
+  const appCompatibility = listing?.requirements?.app;
   const platforms = formatPlatforms(detail?.review?.platforms, t);
-  const rows: Array<{ key: string; label: string; value: string; mono?: boolean }> = [];
+  const rows: DetailRow[] = [];
   if (version)
     rows.push({
       key: "version",
@@ -104,6 +111,13 @@ export function DetailsCard({
       key: "compat",
       label: t("settings.plugins.gallery.details.compatibility"),
       value: `Paseo ${compatibility}`,
+      mono: true,
+    });
+  if (appCompatibility)
+    rows.push({
+      key: "compat-app",
+      label: t("settings.plugins.gallery.details.appCompatibility"),
+      value: `Paseo ${appCompatibility}`,
       mono: true,
     });
   if (listing?.license)
@@ -137,6 +151,22 @@ export function DetailsCard({
       label: t("settings.plugins.gallery.install.source"),
       value: source,
     });
+  return rows;
+}
+
+export function DetailsCard({
+  plugin,
+  listing,
+  detail,
+  categories,
+}: {
+  plugin?: PluginListItem;
+  listing?: PluginListing;
+  detail?: PluginListingDetail;
+  categories?: readonly string[];
+}) {
+  const { t } = useTranslation();
+  const rows = buildDetailRows({ plugin, listing, detail, t });
 
   return (
     <SettingsCard>

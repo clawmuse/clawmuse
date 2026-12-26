@@ -43,7 +43,6 @@ vi.mock("@/components/icons/app-icons", () => {
   const X = (props: Record<string, unknown>) => React.createElement("span", props);
   return { X };
 });
-
 vi.stubGlobal("React", React);
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 

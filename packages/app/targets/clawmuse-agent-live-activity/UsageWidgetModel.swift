@@ -776,7 +776,10 @@ enum WidgetText {
 
   private static func language(_ locale: Locale) -> String {
     let id = locale.identifier
-    if id.hasPrefix("zh") { return id.contains("Hant") || id.contains("TW") || id.contains("HK") ? "zh-Hant" : "zh-Hans" }
+    if id.hasPrefix("zh") {
+      if id.contains("Hans") { return "zh-Hans" }
+      return id.contains("Hant") || id.contains("TW") || id.contains("HK") || id.contains("MO") ? "zh-Hant" : "zh-Hans"
+    }
     if id.hasPrefix("ja") { return "ja" }
     if id.hasPrefix("ko") { return "ko" }
     if id.hasPrefix("de") { return "de" }

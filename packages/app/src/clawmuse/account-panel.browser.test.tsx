@@ -16,13 +16,56 @@ vi.mock("./account-provider", async () => {
   };
 });
 vi.mock("@/runtime/host-runtime", () => ({
-  useHosts: () => [],
+  isHostRuntimeConnected: () => false,
+  isHostRuntimeDirectoryLoading: () => false,
+  getHostRuntimeStore: () => ({ getSnapshot: () => null, refreshActiveLatencies: vi.fn() }),
+  getHostRuntimeConnectionStatusSince: () => null,
+  useHostRuntimeStore: () => ({ getSnapshot: () => null, refreshActiveLatencies: vi.fn() }),
+  useHostRuntimeSnapshot: () => null,
+  useHostRuntimeClient: () => null,
   useHostRuntimeIsConnected: () => false,
+  useHostRemovalRevokesAccess: () => false,
+  useHostRuntimeConnectionStatus: () => "offline",
+  useHostRuntimeConnectionStatuses: () => new Map(),
+  useHostsOnFirstConnection: () => new Set(),
+  useHostRuntimeLastError: () => null,
+  useHostRuntimeHelloRejection: () => null,
+  useHostRuntimeAgentDirectoryStatus: () => "idle",
+  useHostRuntimeIsDirectoryLoading: () => false,
+  useHosts: () => [],
+  useVisibleHosts: () => [],
+  useHostRegistryStatus: () => "ready",
+  useEarliestOnlineHostServerId: () => null,
+  useHostRegistryLoaded: () => true,
+  useHostConfirmation: () => ({ pending: null, approve: vi.fn(), reject: vi.fn() }),
+  useHostMutations: () => ({}),
 }));
 vi.mock("./device-label", () => ({
   useClawMuseDeviceLabel: () => (_id: string, label: string) => label,
 }));
-vi.mock("@/desktop/daemon/desktop-daemon", () => ({ shouldUseDesktopDaemon: () => false }));
+vi.mock("@/desktop/daemon/desktop-daemon", () => ({
+  shouldUseDesktopDaemon: () => false,
+  readDesktopControlledOnlyPolicy: async () => false,
+  getDesktopDaemonStatus: async () => ({ state: "stopped" }),
+  startDesktopDaemon: async () => ({ state: "stopped" }),
+  stopDesktopDaemon: async () => ({ state: "stopped" }),
+  confirmAndStopDesktopDaemon: async () => null,
+  restartDesktopDaemon: async () => ({ state: "stopped" }),
+  getDesktopDaemonLogs: async () => ({ stdout: "", stderr: "" }),
+  getDesktopAppLogs: async () => ({}),
+  getDesktopUpdaterDiagnostics: async () => ({}),
+  getCliDaemonStatus: async () => "",
+  listenToLocalTransportEvents: async () => () => {},
+  openLocalTransportSession: async () => {},
+  sendLocalTransportMessage: async () => {},
+  closeLocalTransportSession: async () => {},
+  getCliInstallStatus: async () => ({ installed: false }),
+  installCli: async () => ({ installed: false }),
+  uninstallCli: async () => ({ installed: false }),
+  readLegacySkillSelection: async () => null,
+  deleteLegacySkillSelection: async () => {},
+  getDesktopSandboxDiagnostics: async () => ({}),
+}));
 vi.mock("./transport", () => ({ accountSupported: true }));
 vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: async () => false }));
 

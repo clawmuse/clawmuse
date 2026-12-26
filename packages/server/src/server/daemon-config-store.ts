@@ -3,6 +3,7 @@ import {
   loadPersistedConfig,
   savePersistedConfigAsync,
   loadPersistedConfigAsync,
+  type DaemonMcpServerConfig,
   type PersistedConfig,
 } from "./persisted-config.js";
 import { brand } from "../brand.generated.js";
@@ -11,7 +12,7 @@ import {
   normalizeHostPort,
   shouldUseTlsForDefaultHostedRelay,
 } from "@getpaseo/protocol/daemon-endpoints";
-import { ProviderOverrideSchema } from "./agent/provider-launch-config.js";
+import { ProviderOverrideSchema, ProviderOverridesSchema } from "./agent/provider-launch-config.js";
 import { applySpeechSettings, readSpeechSettings } from "./speech/settings.js";
 import {
   convertLegacyClaudeUltracode,
@@ -821,18 +822,25 @@ export class DaemonConfigStore {
     return foldConfigProfiles({
       config: submittedPatch,
       // The provider graph this request will commit, so `extends` survives a partial edit.
-      providers: deepMerge(this.current.providers ?? {}, submittedPatch.providers ?? {}),
+      providers: applyMutableProviderConfigToOverrides(
+        this.current.providers,
+        submittedPatch.providers,
+      ),
       source: "client write",
       held: this.current.agentProfiles,
     });
   }
 
-  private buildNextPatchedConfig(
-    configPatch: Omit<SupportedMutableConfigPatch, "removeProviders" | "features">,
-    speechPatch: SpeechSettingsPatch | undefined,
-    removedProviders: readonly string[],
-  ): MutableDaemonConfig {
+  private buildPatchedDaemonConfig(input: {
+    patch: Omit<SupportedMutableConfigPatch, "removeProviders">;
+    removedProviders: readonly string[];
+  }): MutableDaemonConfig {
+    const { patch, removedProviders } = input;
+    const { features: speechPatch, providers: providersPatch, ...configPatch } = patch;
     const merged = deepMerge(this.current, configPatch);
+    if (providersPatch !== undefined) {
+      merged.providers = mergePatchedProviderOverrides(this.current.providers, providersPatch);
+    }
     merged.providers = withNormalizedProvidersShownModels(merged.providers);
     syncToolsConfigOnMerged(merged, this.current, configPatch);
     if (configPatch.speech || speechPatch !== undefined) {
@@ -848,7 +856,7 @@ export class DaemonConfigStore {
       merged.skills = { selection: configPatch.skills.selection };
     }
     if (configPatch.plugins !== undefined) merged.plugins = configPatch.plugins;
-    return MutableDaemonConfigSchema.parse(
+    const next = MutableDaemonConfigSchema.parse(
       normalizeMetadataGeneration(
         omitMetadataGenerationProvidersFromConfig(
           omitProvidersFromConfig(merged, removedProviders),
@@ -856,6 +864,8 @@ export class DaemonConfigStore {
         ),
       ),
     );
+    assertPluginsDisableAllowed(next);
+    return next;
   }
 
   private prepareSupportedRelayPatch(parsedPatch: SupportedMutableConfigPatch): {
@@ -893,16 +903,17 @@ export class DaemonConfigStore {
       this.prepareSupportedRelayPatch(parsedPatch);
     const { removeProviders = [], ...submittedPatch } = normalizedPatch;
     const patch = this.foldPatchProfiles(submittedPatch);
-    const { features: speechPatch, ...configPatch } = patch;
     const removedProviders = Array.from(new Set(removeProviders));
-    const next = this.buildNextPatchedConfig(configPatch, speechPatch, removedProviders);
+    const next = this.buildPatchedDaemonConfig({ patch, removedProviders });
 
     const configChanged = !isEqualValue(this.current, next);
+    // A replaced API key leaves the speech view unchanged, so a speech patch always persists.
+    // Profiles held folded in memory may still be on disk with `featureValues`; saving them writes `options`.
     const hasSideEffect =
       configChanged ||
       removedProviders.length > 0 ||
-      speechPatch !== undefined ||
-      Boolean(configPatch.speech) ||
+      patch.features !== undefined ||
+      Boolean(patch.speech) ||
       (patch.agentProfiles !== undefined &&
         !isEqualValue(patch.agentProfiles, this.lastKnownPersisted.daemon?.agentProfiles)) ||
       (clearPersistedPublicEndpoint &&
@@ -1015,6 +1026,7 @@ export class DaemonConfigStore {
       plugins: this.current.plugins,
       ...this.readSpeech(persisted),
     });
+    assertPluginsDisableAllowed(desired);
     const changedSinceLastApply = diffPaths(this.lastKnownPersisted, persisted);
     const overrideControlledPaths = compactOwnedPaths(
       changedSinceLastApply.filter((path) =>
@@ -1197,6 +1209,30 @@ export class DaemonConfigStore {
     return result;
   }
 
+  /** MCP Server settings stay out of the mutable config: its own RPCs own them. */
+  public readMcpServer(): DaemonMcpServerConfig {
+    return this.lastKnownPersisted.daemon?.mcpServer ?? {};
+  }
+
+  /**
+   * Reads, changes, and saves the MCP Server settings as one queued step, so overlapping changes
+   * each apply to the result of the one before. A `change` that throws saves nothing.
+   */
+  public updateMcpServer(
+    change: (current: DaemonMcpServerConfig) => DaemonMcpServerConfig,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      const persisted = await loadPersistedConfigAsync(this.paseoHome, this.logger);
+      const config = change(persisted.daemon?.mcpServer ?? {});
+      const withMcpServer = (source: PersistedConfig): PersistedConfig => ({
+        ...source,
+        daemon: { ...source.daemon, mcpServer: config },
+      });
+      await savePersistedConfigAsync(this.paseoHome, withMcpServer(persisted), this.logger);
+      this.lastKnownPersisted = withMcpServer(this.lastKnownPersisted);
+    });
+  }
+
   public readServicePorts(): Promise<NonNullable<PersistedConfig["worktrees"]>["servicePorts"]> {
     return this.enqueue(
       async () =>
@@ -1299,6 +1335,24 @@ function mergeMutablePatchIntoPersistedConfig(params: {
 }
 
 type PluginSources = NonNullable<MutableDaemonConfig["plugins"]>;
+
+function enabledRequiredPluginIds(plugins: MutableDaemonConfig["plugins"]): string[] {
+  return Object.entries(plugins ?? {})
+    .filter(([, source]) => source.enabled !== false && source.required === true)
+    .map(([pluginId]) => pluginId)
+    .sort((left, right) => left.localeCompare(right));
+}
+
+function assertPluginsDisableAllowed(
+  config: Pick<MutableDaemonConfig, "pluginsEnabled" | "plugins">,
+): void {
+  if (config.pluginsEnabled === true) return;
+  const requiredIds = enabledRequiredPluginIds(config.plugins);
+  if (requiredIds.length === 0) return;
+  throw new Error(
+    `Cannot disable plugins while required plugins are enabled: ${requiredIds.join(", ")}. Clear their required flag or disable them first.`,
+  );
+}
 
 // The daemon never reloads plugin entries from config.json, so its copy can be stale. Writing only
 // the entries this patch changed keeps entries other writers put on disk until the next restart.
@@ -1489,4 +1543,24 @@ function restartRecoveryPatch(patch: SupportedMutableConfigPatch) {
     ...(patch.resumeOnStartup !== undefined ? { resumeOnStartup: patch.resumeOnStartup } : {}),
     ...(patch.resumePrompt !== undefined ? { resumePrompt: patch.resumePrompt } : {}),
   };
+}
+
+function mergePatchedProviderOverrides(
+  currentProviders: MutableDaemonConfig["providers"] | undefined,
+  providersPatch: NonNullable<SupportedMutableConfigPatch["providers"]>,
+): Record<string, ProviderOverride> {
+  const mergedProviders =
+    applyMutableProviderConfigToOverrides(currentProviders, providersPatch) ?? {};
+  // The wire patch is partial, so completeness rules apply to the merged entries. They are the
+  // same rules config.json is loaded with.
+  const patchedProviders: Record<string, ProviderOverride> = {};
+  for (const providerId of Object.keys(providersPatch)) {
+    const merged = mergedProviders[providerId];
+    if (merged) patchedProviders[providerId] = merged;
+  }
+  const validation = ProviderOverridesSchema.safeParse(patchedProviders);
+  if (!validation.success) {
+    throw new Error(validation.error.issues[0]?.message ?? "Invalid provider configuration.");
+  }
+  return mergedProviders;
 }

@@ -14,6 +14,7 @@ import type {
   ProviderUsage,
 } from "@getpaseo/plugin/server/provider";
 import {
+  antigravityLoadReplayEndsAtResponse,
   DEFAULT_MODE,
   inferModelContextWindowMaxTokens,
   resolveModelSelection,
@@ -28,6 +29,7 @@ import {
   unrefTimer,
 } from "./data-dir.js";
 import { DriverProcess } from "./process.js";
+import { parseTurnError } from "../turn-error.js";
 import { readQuotaLimit } from "../usage.js";
 import type { CredentialState, CredentialWatch } from "./credentials.js";
 import { PromptFiles } from "./prompt.js";
@@ -45,6 +47,7 @@ import {
   isEditOrReadTool,
   isNativeReadTool,
   mapAcpToolCall,
+  mapAcpToolCallTimeline,
   mapAcpToolDetail,
   mergeAcpToolCall,
   type BackgroundTaskInfo,
@@ -95,6 +98,7 @@ const AUTONOMOUS_TOOL_STALL_TIMEOUT_MS = 15_000;
 const SESSION_LOAD_SKIP_QUIET_MS = 45;
 const SESSION_LOAD_REPLAY_QUIET_MS = 150;
 const SESSION_LOAD_MAX_DRAIN_MS = 5_000;
+const MAX_CONCURRENT_PROMPTS = 2;
 
 function offersAcpValue(options: unknown, value: string): boolean {
   return (
@@ -113,13 +117,40 @@ type TurnTokenUsage = Partial<
   Pick<ProviderUsage, "inputTokens" | "outputTokens" | "cachedInputTokens" | "totalCostUsd">
 >;
 
-// agy can report an executor failure as a final assistant message and still return end_turn.
-const trailingExecutorError =
-  /\n⚠ ((?:agent executor error|failed to construct executor): [^\r\n]+)\n$/;
-const standaloneExecutorError =
-  /^(?:⚠️?\s*)?((?:agent executor error|failed to construct executor): [^\r\n]+)\n?$/;
 const relayedSubagentToolCallId =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:.+$/i;
+
+type TurnOutcome =
+  | { type: "complete" }
+  | { type: "cancel" }
+  | { type: "fail"; error: ProviderError };
+
+function mergeTurnOutcome(current: TurnOutcome | null, next: TurnOutcome): TurnOutcome {
+  if (current?.type === "cancel" || next.type === "cancel") return { type: "cancel" };
+  return current?.type === "fail" ? current : next;
+}
+
+interface PendingSteer {
+  nativeText: string;
+  clientMessageId: string;
+}
+
+interface PromptResponseUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedInputTokens?: number;
+  cachedReadTokens?: number;
+  cachedWriteTokens?: number;
+  thoughtTokens?: number;
+  reasoningTokens?: number;
+  totalTokens?: number;
+  totalCostUsd?: number;
+}
+
+interface TranscriptFinalUsage {
+  outputTokens: number;
+  thoughtTokens?: number;
+}
 
 interface ActiveTurn {
   lastAssistantMessage?: string;
@@ -129,6 +160,14 @@ interface ActiveTurn {
   resolveSettled: () => void;
   tokenSpeed: AntigravityTokenSpeedObserver;
   lastUsage: TurnTokenUsage;
+  promptsInFlight: number;
+  steerSequence: number;
+  latestSteerReply: { sequence: number; outcome: TurnOutcome | null } | null;
+  waitingSteers: PendingSteer[];
+  outcome: TurnOutcome | null;
+  finalUsage?: PromptResponseUsage;
+  finalTranscriptUsage?: TranscriptFinalUsage;
+  onDrained?: () => void;
 }
 
 interface PendingPromptStart {
@@ -152,6 +191,7 @@ interface AutonomousTurn {
   toolStallTimer: ReturnType<typeof setTimeout> | null;
   tokenSpeed: AntigravityTokenSpeedObserver;
   lastUsage: TurnTokenUsage;
+  finalTranscriptUsage?: TranscriptFinalUsage;
 }
 
 type PendingPermission =
@@ -219,6 +259,7 @@ export class Session {
   private readonly unstreamedWakeupMessages: string[] = [];
   private readonly catchupChunkBuffers = new Map<string, string>();
   private readonly foregroundTranscriptTools: AcpToolCallPayload[] = [];
+  private readonly idleTranscriptTools: AcpToolCallPayload[] = [];
   private readonly subagents: SubagentManager;
   private readonly dataDir: string;
   private readonly autonomousToolStallTimeoutMs: number;
@@ -299,7 +340,7 @@ export class Session {
       Number.isFinite(customOrphanAcpSettleMs) && customOrphanAcpSettleMs > 0
         ? customOrphanAcpSettleMs
         : AUTONOMOUS_ORPHAN_ACP_SETTLE_MS;
-    this.dataDir = resolveAntigravityDataDir(mergedEnv);
+    this.dataDir = resolveAntigravityDataDir(mergedEnv, options.launch.args);
     this.subagents = new SubagentManager(this.id, options.config.cwd, this.dataDir, options.emit);
     this.conversationId = parsePersistenceId(options.persistence);
     this.shouldReplayOnLoad =
@@ -358,6 +399,11 @@ export class Session {
       await this.subagents.replayFromRootTranscript(
         resolveConversationTranscriptPath(this.dataDir, this.conversationId),
       );
+    } else if (this.conversationId && (this.options.history ?? "replay") === "skip") {
+      await this.subagents.seedBaselineFromRootTranscript(
+        resolveConversationTranscriptPath(this.dataDir, this.conversationId),
+      );
+      this.subagents.setDeferOpens(false);
     } else {
       await this.subagents.flushDeferredOpens(true);
     }
@@ -476,8 +522,10 @@ export class Session {
   private updateModelSelection(nextModel: string | null): void {
     const previousEffective = this.effectiveModelId();
     this.model = nextModel;
-    if (this.effectiveModelId() !== previousEffective) {
+    const nextEffective = this.effectiveModelId();
+    if (nextEffective !== previousEffective) {
       this.latestContextWindowMaxTokens = null;
+      (this.turn ?? this.autonomousTurn)?.tokenSpeed.setModel(nextEffective);
     }
   }
 
@@ -493,6 +541,10 @@ export class Session {
   }
 
   async prompt(prompt: ProviderPrompt): Promise<void> {
+    if (prompt.delivery === "steer") {
+      await this.steerPrompt(prompt);
+      return;
+    }
     if (prompt.clearPendingPermissions) {
       this.cancelAllPermissions();
     }
@@ -507,21 +559,12 @@ export class Session {
     if (!prepared) return;
 
     const { driver, encoded } = prepared;
-    let resolveSettled!: () => void;
-    const settled = new Promise<void>((resolve) => {
-      resolveSettled = resolve;
-    });
     const turnId = `turn-${++this.turnSeq}`;
-    const tokenSpeed = new AntigravityTokenSpeedObserver();
-    tokenSpeed.start();
-    const turn: ActiveTurn = {
-      id: turnId,
-      interrupted: false,
-      settled,
-      resolveSettled,
-      tokenSpeed,
-      lastUsage: {},
-    };
+    const tokenSpeed = new AntigravityTokenSpeedObserver({
+      model: this.effectiveModelId(),
+    });
+    tokenSpeed.beginTurn();
+    const turn = this.createActiveTurn(turnId, tokenSpeed, {});
     this.turn = turn;
     this.driverHasStartedPrompt = true;
     this.suppressPostCancelWakeups = false;
@@ -533,6 +576,106 @@ export class Session {
 
     this.emitPromptStarted(prompt, encoded.text, turnId);
     void this.executeTurn(driver, turn, encoded.nativeText);
+  }
+
+  private createActiveTurn(
+    id: string,
+    tokenSpeed: AntigravityTokenSpeedObserver,
+    lastUsage: TurnTokenUsage,
+  ): ActiveTurn {
+    let resolveSettled!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      resolveSettled = resolve;
+    });
+    return {
+      id,
+      interrupted: false,
+      settled,
+      resolveSettled,
+      tokenSpeed,
+      lastUsage,
+      promptsInFlight: 0,
+      steerSequence: 0,
+      latestSteerReply: null,
+      waitingSteers: [],
+      outcome: null,
+    };
+  }
+
+  private canSteerForegroundTurn(turn: ActiveTurn | null): turn is ActiveTurn {
+    return turn !== null && !turn.interrupted && turn.outcome === null && turn.promptsInFlight > 0;
+  }
+
+  private async steerPrompt(prompt: ProviderPrompt): Promise<void> {
+    if (
+      this.closed ||
+      !this.driver?.isAlive ||
+      !this.conversationId ||
+      (!this.canSteerForegroundTurn(this.turn) && !this.autonomousTurn)
+    ) {
+      throw new AntigravityError("Antigravity has no active turn to steer", "NO_ACTIVE_TURN");
+    }
+
+    const encoded = await this.files.encode(prompt);
+    const driver = this.driver;
+    if (this.closed || !driver?.isAlive || !this.conversationId) {
+      throw new AntigravityError("Antigravity has no active turn to steer", "NO_ACTIVE_TURN");
+    }
+
+    if (this.canSteerForegroundTurn(this.turn)) {
+      const turn = this.turn;
+      if (prompt.clearPendingPermissions) {
+        this.cancelAllPermissions();
+      }
+      this.emitSteerAccepted(prompt, encoded.text, turn.id);
+      this.chunkIds.clear();
+      this.chunkEpoch += 1;
+      turn.lastAssistantMessage = undefined;
+      turn.waitingSteers.push({
+        nativeText: encoded.nativeText,
+        clientMessageId: prompt.clientMessageId,
+      });
+      this.dispatchSteers(driver, turn);
+      return;
+    }
+
+    const auto = this.autonomousTurn;
+    if (this.turn === null && auto) {
+      this.clearAutonomousTimers(auto);
+      this.autonomousTurn = null;
+      if (prompt.clearPendingPermissions) {
+        this.cancelAllPermissions();
+      }
+      const turn = this.createActiveTurn(auto.id, auto.tokenSpeed, { ...auto.lastUsage });
+      this.turn = turn;
+      this.lastActiveTurnScope = turn.id;
+      this.emitSteerAccepted(prompt, encoded.text, turn.id);
+      this.chunkIds.clear();
+      this.chunkEpoch += 1;
+      void this.executeTurn(driver, turn, encoded.nativeText);
+      return;
+    }
+
+    throw new AntigravityError("Antigravity has no active turn to steer", "NO_ACTIVE_TURN");
+  }
+
+  private emitSteerAccepted(prompt: ProviderPrompt, text: string, turnId: string): void {
+    this.options.emit({
+      type: "timeline.item",
+      sessionId: this.id,
+      item: {
+        type: "user_message",
+        id: prompt.clientMessageId,
+        text,
+        clientMessageId: prompt.clientMessageId,
+      },
+    });
+    this.options.emit({
+      type: "session.prompt_result",
+      sessionId: this.id,
+      clientMessageId: prompt.clientMessageId,
+      result: { type: "steer", turnId },
+    });
   }
 
   private async preparePromptTurn(
@@ -633,6 +776,7 @@ export class Session {
     const pending = this.pendingPermissions.get(permissionId);
     if (!pending) return;
     this.pendingPermissions.delete(permissionId);
+    (this.turn ?? this.autonomousTurn)?.tokenSpeed.resumeInteraction(permissionId);
 
     if (pending.kind === "tool") {
       const option = selectPermissionOption(pending.options, response);
@@ -658,7 +802,11 @@ export class Session {
     }
 
     if (response.behavior === "deny" && response.interrupt && this.conversationId) {
-      if (this.turn) this.turn.interrupted = true;
+      if (this.turn) {
+        this.turn.interrupted = true;
+        this.turn.outcome = { type: "cancel" };
+        this.rejectUnsentSteers(this.turn);
+      }
       this.driver?.notify("session/cancel", { sessionId: this.conversationId });
       if (!this.turn && this.autonomousTurn) {
         this.subagents.settleAllRunning("canceled");
@@ -740,6 +888,8 @@ export class Session {
     driver: DriverProcess,
   ): Promise<void> {
     activeTurn.interrupted = true;
+    activeTurn.outcome = { type: "cancel" };
+    this.rejectUnsentSteers(activeTurn);
 
     if (this.conversationId) {
       driver.notify("session/cancel", { sessionId: this.conversationId });
@@ -776,10 +926,12 @@ export class Session {
     }
     if (this.turn) {
       this.turn.interrupted = true;
-      this.turn.tokenSpeed.stop();
+      this.turn.outcome = { type: "cancel" };
+      this.rejectUnsentSteers(this.turn);
+      this.turn.tokenSpeed.dispose();
     }
     if (this.autonomousTurn) {
-      this.autonomousTurn.tokenSpeed.stop();
+      this.autonomousTurn.tokenSpeed.dispose();
       this.clearAutonomousTimers(this.autonomousTurn);
       this.autonomousTurn = null;
     }
@@ -790,11 +942,100 @@ export class Session {
     await this.files.close();
   }
 
-  private async executeTurn(
+  private emitSteerFailure(clientMessageId: string, description: string): void {
+    this.options.emit({
+      type: "session.notice",
+      sessionId: this.id,
+      notice: {
+        id: `acp:steer-error:${clientMessageId}`,
+        severity: "error",
+        title: "Follow-up prompt failed",
+        description,
+      },
+    });
+  }
+
+  private rejectUnsentSteers(turn: ActiveTurn): void {
+    for (const { clientMessageId } of turn.waitingSteers.splice(0)) {
+      this.emitSteerFailure(clientMessageId, "The turn ended before this follow-up was sent.");
+    }
+  }
+
+  private dispatchSteers(driver: DriverProcess, turn: ActiveTurn): void {
+    if (this.turn !== turn || turn.interrupted || this.closed || !driver.isAlive || turn.outcome) {
+      this.rejectUnsentSteers(turn);
+      return;
+    }
+    // agy hands off by answering the older request. Keeping at most two prompts in flight
+    // preserves submission order across additional follow-ups.
+    while (turn.promptsInFlight < MAX_CONCURRENT_PROMPTS) {
+      const next = turn.waitingSteers.shift();
+      if (!next) return;
+      void this.sendPrompt(driver, turn, next.nativeText, next.clientMessageId);
+    }
+  }
+
+  private promptOutcome(turn: ActiveTurn, stopReason: string): TurnOutcome | null {
+    if (turn.interrupted || stopReason === "cancelled") return { type: "cancel" };
+    if (stopReason === "end_turn" && turn.lastAssistantMessage) {
+      const turnError = parseTurnError(turn.lastAssistantMessage);
+      if (turnError) {
+        return {
+          type: "fail",
+          error: toProviderError(new AntigravityError(turnError, "EXECUTOR_ERROR")),
+        };
+      }
+    }
+    return stopReason === "end_turn" ? null : { type: "complete" };
+  }
+
+  private recordPromptReply(
+    turn: ActiveTurn,
+    steerId: string | undefined,
+    sequence: number,
+    stopReason: string,
+  ): void {
+    const outcome = this.promptOutcome(turn, stopReason);
+    if (steerId !== undefined && (!outcome || outcome.type === "complete")) {
+      if (!turn.latestSteerReply || sequence > turn.latestSteerReply.sequence) {
+        turn.latestSteerReply = { sequence, outcome };
+      }
+      return;
+    }
+    if (!outcome) return;
+    turn.outcome = mergeTurnOutcome(turn.outcome, outcome);
+    if (turn.outcome.type === "cancel" || turn.outcome.type === "fail") {
+      this.rejectUnsentSteers(turn);
+    }
+  }
+
+  private releasePrompt(driver: DriverProcess, turn: ActiveTurn): void {
+    turn.promptsInFlight = Math.max(0, turn.promptsInFlight - 1);
+    if (this.turn !== turn) {
+      if (turn.promptsInFlight === 0) turn.onDrained?.();
+      return;
+    }
+    this.dispatchSteers(driver, turn);
+    if (turn.promptsInFlight > 0) return;
+    const latest = turn.latestSteerReply;
+    turn.latestSteerReply = null;
+    if (latest?.outcome) {
+      turn.outcome = mergeTurnOutcome(turn.outcome, latest.outcome);
+    }
+    turn.onDrained?.();
+  }
+
+  private async sendPrompt(
     driver: DriverProcess,
     turn: ActiveTurn,
     nativeText: string,
+    steerId?: string,
   ): Promise<void> {
+    const sequence = steerId === undefined ? 0 : ++turn.steerSequence;
+    turn.promptsInFlight += 1;
+    turn.lastAssistantMessage = undefined;
+    this.chunkIds.clear();
+    this.chunkEpoch += 1;
     try {
       const response = await driver.request(
         "session/prompt",
@@ -804,41 +1045,40 @@ export class Session {
         },
         acpPromptResultSchema,
       );
-
-      if (this.turn !== turn) return;
-
-      await this.syncRootTranscript();
-      await this.subagents.settleSyntheticChildrenAfterForegroundTurn();
-
-      if (this.turn !== turn) return;
-      if (!turn.interrupted && response.stopReason === "end_turn" && turn.lastAssistantMessage) {
-        const match =
-          trailingExecutorError.exec(turn.lastAssistantMessage) ??
-          standaloneExecutorError.exec(turn.lastAssistantMessage);
-        if (match) throw new AntigravityError(match[1]!, "EXECUTOR_ERROR");
+      if (this.turn !== turn || this.closed) return;
+      if (response.usage) {
+        turn.finalUsage = response.usage;
+        recordTurnUsageFromResponse(turn.lastUsage, response.usage);
       }
-      this.turn = null;
-
-      const finalState =
-        turn.interrupted || response.stopReason === "cancelled" ? "canceled" : "completed";
-      if (finalState === "canceled") {
-        this.suppressPostCancelWakeups = true;
-        this.cancelAllPermissions();
+      this.recordPromptReply(turn, steerId, sequence, response.stopReason);
+    } catch (error) {
+      if (this.turn !== turn || this.closed) return;
+      if (steerId !== undefined && driver.isAlive && !turn.interrupted) {
+        this.emitSteerFailure(steerId, toProviderError(error).message);
+      } else {
+        turn.outcome = mergeTurnOutcome(turn.outcome, {
+          type: "fail",
+          error: toProviderError(error),
+        });
+        this.rejectUnsentSteers(turn);
       }
+    } finally {
+      this.releasePrompt(driver, turn);
+    }
+  }
 
-      const finalOutputTokens = response.usage?.outputTokens ?? turn.lastUsage.outputTokens;
-      turn.tokenSpeed.stop(finalOutputTokens);
-      this.emitForegroundTurnUsage(turn, response.usage);
-      this.settleTurnTools(finalState === "canceled" ? "failed" : "completed");
-      this.options.emit({
-        type: "session.turn",
-        sessionId: this.id,
-        turnId: turn.id,
-        state: finalState,
+  private async executeTurn(
+    driver: DriverProcess,
+    turn: ActiveTurn,
+    nativeText: string,
+  ): Promise<void> {
+    try {
+      await new Promise<void>((resolve) => {
+        turn.onDrained = resolve;
+        void this.sendPrompt(driver, turn, nativeText);
       });
-
-      // Check immediately in case a wakeup landed right as session/prompt returned.
-      void this.syncRootTranscript();
+      if (this.turn !== turn) return;
+      await this.finalizeForegroundTurn(turn);
     } catch (error) {
       this.handleForegroundTurnFailure(turn, error);
     } finally {
@@ -848,6 +1088,63 @@ export class Session {
       this.releasePostTurnCatchupFence();
       turn.resolveSettled();
     }
+  }
+
+  private async finalizeForegroundTurn(turn: ActiveTurn): Promise<void> {
+    await this.syncRootTranscript();
+    await this.subagents.settleSyntheticChildrenAfterForegroundTurn();
+    if (this.turn !== turn) return;
+
+    this.turn = null;
+    this.rejectUnsentSteers(turn);
+
+    if (turn.interrupted || turn.outcome?.type === "cancel") {
+      this.suppressPostCancelWakeups = true;
+      this.cancelAllPermissions();
+      turn.tokenSpeed.dispose();
+      this.settleTurnTools("failed");
+      this.options.emit({
+        type: "session.turn",
+        sessionId: this.id,
+        turnId: turn.id,
+        state: "canceled",
+      });
+      return;
+    }
+
+    if (turn.outcome?.type === "fail") {
+      turn.tokenSpeed.dispose();
+      this.cancelAllPermissions();
+      this.settleTurnTools("failed");
+      this.reportQuotaLimit(turn.outcome.error.message, turn.id);
+      this.options.emit({
+        type: "session.turn",
+        sessionId: this.id,
+        turnId: turn.id,
+        state: "failed",
+        error: turn.outcome.error,
+      });
+      return;
+    }
+
+    const finalSpeedUsage = resolveFinalSpeedUsage(
+      turn.finalUsage,
+      turn.finalTranscriptUsage,
+      turn.lastUsage.outputTokens,
+      turn.tokenSpeed.settledOutputTokens,
+    );
+    turn.tokenSpeed.finishTurn(finalSpeedUsage);
+    this.emitForegroundTurnUsage(turn, turn.finalUsage);
+    this.settleTurnTools("completed");
+    this.options.emit({
+      type: "session.turn",
+      sessionId: this.id,
+      turnId: turn.id,
+      state: "completed",
+    });
+
+    // Check immediately in case a wakeup landed right as session/prompt returned.
+    void this.syncRootTranscript();
   }
 
   private emitForegroundTurnUsage(
@@ -918,7 +1215,9 @@ export class Session {
   private handleForegroundTurnFailure(turn: ActiveTurn, error: unknown): void {
     if (this.turn !== turn) return;
     this.turn = null;
-    turn.tokenSpeed.stop();
+    this.rejectUnsentSteers(turn);
+    turn.onDrained?.();
+    turn.tokenSpeed.dispose();
     this.cancelAllPermissions();
     this.settleTurnTools("failed");
     if (turn.interrupted) {
@@ -1136,6 +1435,7 @@ export class Session {
     const sessionResult = await this.openOrLoadAcpSession(
       driver,
       supportsSessionResume(initResult),
+      antigravityLoadReplayEndsAtResponse(initResult.agentInfo),
     );
     this.acpConfigOptions = sessionResult.configOptions ?? [];
     const acpModel = this.acpConfigOptions.find((option) => option.category === "model");
@@ -1146,7 +1446,7 @@ export class Session {
     await this.reconcileInitialModel(driver, reportedModel);
     if (this.thinkingOption !== null) this.thinkingDirty = true;
     await this.syncThinkingOption(driver);
-    if (this.mode === "accept-edits" || this.mode === "plan") {
+    if (this.mode === "accept-edits" || this.mode === "plan" || this.mode === "auto") {
       await this.syncNativeAcpMode(driver);
     }
   }
@@ -1254,6 +1554,16 @@ export class Session {
   ): Promise<void> {
     if (!this.conversationId || driver.skipPermissions) return;
     const nativeMode = toNativeAcpModeId(mode);
+    const modeOption = this.acpConfigOptions.find((candidate) => candidate.category === "mode");
+    if (typeof modeOption?.id === "string") {
+      const result = await driver.requestInit(
+        "session/set_config_option",
+        { sessionId: this.conversationId, configId: modeOption.id, value: nativeMode },
+        acpSessionResultSchema,
+      );
+      this.acpConfigOptions = result.configOptions ?? this.acpConfigOptions;
+      return;
+    }
     try {
       await driver.requestInit(
         "session/set_mode",
@@ -1267,7 +1577,11 @@ export class Session {
     }
   }
 
-  private async openOrLoadAcpSession(driver: DriverProcess, canResumeWithoutReplay = false) {
+  private async openOrLoadAcpSession(
+    driver: DriverProcess,
+    canResumeWithoutReplay = false,
+    loadReplayEndsAtResponse = false,
+  ) {
     this.clearPostTurnCatchupState();
     const mcpServers = toAcpMcpServers(this.options.config.mcpServers);
     const systemPrompt = this.options.config.systemPrompt?.trim();
@@ -1285,6 +1599,7 @@ export class Session {
           ...(meta ? { _meta: meta } : {}),
         },
         canResumeWithoutReplay,
+        loadReplayEndsAtResponse,
       );
     }
 
@@ -1311,6 +1626,7 @@ export class Session {
     driver: DriverProcess,
     loadParams: Record<string, unknown>,
     canResumeWithoutReplay: boolean,
+    loadReplayEndsAtResponse = false,
   ) {
     const replay = this.shouldReplayOnLoad;
     this.shouldReplayOnLoad = false;
@@ -1322,10 +1638,12 @@ export class Session {
         if (resumed) return resumed;
       }
       const loaded = await driver.requestInit("session/load", loadParams, acpSessionResultSchema);
-      await this.drainSessionLoadUpdates(
-        driver,
-        replay ? SESSION_LOAD_REPLAY_QUIET_MS : SESSION_LOAD_SKIP_QUIET_MS,
-      );
+      if (!loadReplayEndsAtResponse) {
+        await this.drainSessionLoadUpdates(
+          driver,
+          replay ? SESSION_LOAD_REPLAY_QUIET_MS : SESSION_LOAD_SKIP_QUIET_MS,
+        );
+      }
       return loaded;
     } finally {
       this.replayWindow = null;
@@ -1486,6 +1804,7 @@ export class Session {
         this.inspectToolSideEffects({ ...pending, status: "failed" }, "transcript");
       }
       if (this.turn) {
+        this.recordTranscriptPlannerSpeedUsage(this.turn, step);
         const usagePayload = this.buildTranscriptStepUsagePayload(step, this.turn);
         if (Object.keys(usagePayload).length > 0) {
           this.options.emit({
@@ -1542,6 +1861,12 @@ export class Session {
       return;
     }
 
+    const auto = this.autonomousTurn;
+    if (!wakeup && !auto) {
+      await this.applyIdleRootTranscriptSubagentStep(step);
+      return;
+    }
+
     if (!this.autonomousTurn?.receivedAcpUpdates && step.type !== "USER_INPUT") {
       this.hasUnstreamedPostTurnSteps = true;
     }
@@ -1549,16 +1874,15 @@ export class Session {
     if (wakeup) {
       this.acknowledgeWakeupTask(wakeup);
       await this.subagents.handleParentWakeupSender(wakeup.sender);
-      const auto = this.ensureAutonomousTurn("transcript");
-      auto.sawTranscriptActivity = true;
-      auto.lastActivityAt = Date.now();
-      auto.awaitingPlannerResponse = true;
-      auto.sawTerminalPlannerResponse = false;
-      auto.lastPlannerStepIndex = Math.max(auto.lastPlannerStepIndex, step.stepIndex);
+      const nextAuto = this.ensureAutonomousTurn("transcript");
+      nextAuto.sawTranscriptActivity = true;
+      nextAuto.lastActivityAt = Date.now();
+      nextAuto.awaitingPlannerResponse = true;
+      nextAuto.sawTerminalPlannerResponse = false;
+      nextAuto.lastPlannerStepIndex = Math.max(nextAuto.lastPlannerStepIndex, step.stepIndex);
       return;
     }
 
-    const auto = this.autonomousTurn;
     if (!auto) return;
 
     if (step.type === "PLANNER_RESPONSE") {
@@ -1574,6 +1898,54 @@ export class Session {
     }
   }
 
+  private async applyIdleRootTranscriptSubagentStep(step: TranscriptStep): Promise<void> {
+    if (step.type === "PLANNER_RESPONSE") {
+      for (const pending of this.idleTranscriptTools.splice(0)) {
+        this.inspectSubagentOnlySideEffects({ ...pending, status: "failed" });
+      }
+      step.toolCalls.forEach((call, index) => {
+        const payload: AcpToolCallPayload = {
+          toolCallId: call.id ?? `idle-tool-${step.stepIndex}-${index}`,
+          title: call.name,
+          status: "in_progress",
+          rawInput: call.args,
+        };
+        this.idleTranscriptTools.push(payload);
+      });
+      return;
+    }
+
+    if (step.type === "GENERIC" && this.idleTranscriptTools.length > 0) {
+      const pending = this.idleTranscriptTools.shift()!;
+      const output = extractTranscriptToolResultOutput(step);
+      const completed: AcpToolCallPayload = {
+        ...pending,
+        status: step.status === "ERROR" ? "failed" : "completed",
+        ...(output !== undefined ? { rawOutput: { output } } : {}),
+      };
+      const triggeredControl = this.inspectSubagentOnlySideEffects(completed);
+      if (triggeredControl) {
+        await this.subagents.pollAll(false);
+      }
+    }
+  }
+
+  private inspectSubagentOnlySideEffects(tool: AcpToolCallPayload): boolean {
+    const launchInfo = extractSubagentLaunchInfo(tool, this.options.config.cwd);
+    if (launchInfo) {
+      this.subagents.registerLaunch(this.id, launchInfo);
+    }
+    const control = extractSubagentControlAction(tool);
+    if (control) {
+      this.subagents.applyControlAction(control);
+    }
+    const listSnapshot = extractSubagentListSnapshot(tool);
+    if (listSnapshot) {
+      void this.subagents.reconcileActiveList(listSnapshot);
+    }
+    return Boolean(control);
+  }
+
   private applyAutonomousPlannerStep(auto: AutonomousTurn, step: TranscriptStep): void {
     this.flushUnpairedAutonomousTranscriptTools(auto, step.createdAt);
     auto.lastPlannerStepIndex = Math.max(auto.lastPlannerStepIndex, step.stepIndex);
@@ -1581,6 +1953,7 @@ export class Session {
     auto.waitingSince = null;
     auto.awaitingPlannerResponse = false;
 
+    this.recordTranscriptPlannerSpeedUsage(auto, step);
     if (!auto.receivedAcpUpdates) {
       this.emitAutonomousPlannerTextAndUsage(auto, step);
     }
@@ -1616,13 +1989,9 @@ export class Session {
         status: "failed",
       };
       if (!auto.receivedAcpUpdates) {
+        auto.tokenSpeed.observeToolCall(settledPayload.toolCallId, "failed");
         this.synthesizedWakeupToolIds.add(settledPayload.toolCallId);
-        this.options.emit({
-          type: "timeline.item",
-          sessionId: this.id,
-          item: mapAcpToolCall(settledPayload, Object.keys(this.options.config.mcpServers ?? {})),
-          ...(timestamp ? { timestamp } : {}),
-        });
+        this.emitToolCallTimeline(settledPayload, timestamp);
       }
       this.inspectToolSideEffects(settledPayload, "transcript");
     }
@@ -1631,7 +2000,6 @@ export class Session {
 
   private emitAutonomousPlannerTextAndUsage(auto: AutonomousTurn, step: TranscriptStep): void {
     if (step.thinking?.trim()) {
-      auto.tokenSpeed.observeDelta(step.thinking);
       this.unstreamedWakeupThoughts.push(step.thinking);
       this.options.emit({
         type: "timeline.item",
@@ -1645,7 +2013,6 @@ export class Session {
       });
     }
     if (step.content?.trim()) {
-      auto.tokenSpeed.observeDelta(step.content);
       this.unstreamedWakeupMessages.push(step.content);
       this.options.emit({
         type: "timeline.item",
@@ -1666,6 +2033,40 @@ export class Session {
         turnId: auto.id,
         usage: usagePayload,
       });
+    }
+  }
+
+  private recordTranscriptPlannerSpeedUsage(
+    activeTurn: ActiveTurn | AutonomousTurn,
+    step: TranscriptStep,
+  ): void {
+    if (
+      step.outputTokens === undefined ||
+      !Number.isFinite(step.outputTokens) ||
+      step.outputTokens <= 0
+    ) {
+      return;
+    }
+    const outputTokens = Math.floor(step.outputTokens);
+    const thoughtTokens =
+      step.thoughtTokens !== undefined &&
+      Number.isFinite(step.thoughtTokens) &&
+      step.thoughtTokens >= 0
+        ? Math.floor(step.thoughtTokens)
+        : undefined;
+    // Intermediate tool-calling steps settle per-request immediately (like Cindy's
+    // agy-request-usage relay); the final non-tool step is kept as fallback for turn end so
+    // PromptResponse.usage supplies authoritative turn totals and thoughtTokens.
+    if (step.toolCalls.length > 0) {
+      activeTurn.tokenSpeed.observeRequestUsage({
+        outputTokens,
+        ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
+      });
+    } else {
+      activeTurn.finalTranscriptUsage = {
+        outputTokens,
+        ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
+      };
     }
   }
 
@@ -1710,13 +2111,9 @@ export class Session {
       };
       auto.pendingTranscriptTools.push(payload);
       if (!auto.receivedAcpUpdates) {
+        auto.tokenSpeed.observeToolCall(payload.toolCallId, "in_progress");
         this.synthesizedWakeupToolIds.add(payload.toolCallId);
-        this.options.emit({
-          type: "timeline.item",
-          sessionId: this.id,
-          item: mapAcpToolCall(payload, Object.keys(this.options.config.mcpServers ?? {})),
-          ...(step.createdAt ? { timestamp: step.createdAt } : {}),
-        });
+        this.emitToolCallTimeline(payload, step.createdAt);
       }
       this.inspectToolSideEffects(payload, "transcript");
     });
@@ -1752,13 +2149,9 @@ export class Session {
       ...(output !== undefined ? { rawOutput: isFailed ? { error: output } : { output } } : {}),
     };
     if (!auto.receivedAcpUpdates) {
+      auto.tokenSpeed.observeToolCall(updatedPayload.toolCallId, isFailed ? "failed" : "completed");
       this.synthesizedWakeupToolIds.add(updatedPayload.toolCallId);
-      this.options.emit({
-        type: "timeline.item",
-        sessionId: this.id,
-        item: mapAcpToolCall(updatedPayload, Object.keys(this.options.config.mcpServers ?? {})),
-        ...(step.createdAt ? { timestamp: step.createdAt } : {}),
-      });
+      this.emitToolCallTimeline(updatedPayload, step.createdAt);
     }
     this.inspectToolSideEffects(updatedPayload, "transcript");
     this.syncAutonomousToolStallGuard(auto);
@@ -1829,8 +2222,10 @@ export class Session {
     this.resetTurnState();
     const turnId = `wakeup-${++this.wakeupSeq}`;
     this.lastActiveTurnScope = turnId;
-    const tokenSpeed = new AntigravityTokenSpeedObserver();
-    tokenSpeed.start();
+    const tokenSpeed = new AntigravityTokenSpeedObserver({
+      model: this.effectiveModelId(),
+    });
+    tokenSpeed.beginTurn();
     const auto: AutonomousTurn = {
       id: turnId,
       source,
@@ -1935,18 +2330,10 @@ export class Session {
         const merged = mergeAcpToolCall(existingAcp, failedPayload);
         this.turnTools.set(pending.toolCallId, merged);
         emittedFailedIds.add(pending.toolCallId);
-        this.options.emit({
-          type: "timeline.item",
-          sessionId: this.id,
-          item: mapAcpToolCall(merged, Object.keys(this.options.config.mcpServers ?? {})),
-        });
+        this.emitToolCallTimeline(merged);
       } else if (!auto.receivedAcpUpdates) {
         emittedFailedIds.add(pending.toolCallId);
-        this.options.emit({
-          type: "timeline.item",
-          sessionId: this.id,
-          item: mapAcpToolCall(failedPayload, Object.keys(this.options.config.mcpServers ?? {})),
-        });
+        this.emitToolCallTimeline(failedPayload);
       }
     }
     if (auto.receivedAcpUpdates) {
@@ -1960,11 +2347,7 @@ export class Session {
           rawOutput: { error: reason },
         };
         this.turnTools.set(id, failedTool);
-        this.options.emit({
-          type: "timeline.item",
-          sessionId: this.id,
-          item: mapAcpToolCall(failedTool, Object.keys(this.options.config.mcpServers ?? {})),
-        });
+        this.emitToolCallTimeline(failedTool);
       }
     }
     auto.awaitingPlannerResponse = false;
@@ -2033,9 +2416,14 @@ export class Session {
     if (!auto) return;
     this.clearAutonomousTimers(auto);
     this.autonomousTurn = null;
-    auto.tokenSpeed.stop(auto.lastUsage.outputTokens);
     if (state === "completed") {
-      const speedSnapshot = auto.tokenSpeed.snapshot();
+      const finalSpeedUsage = resolveFinalSpeedUsage(
+        undefined,
+        auto.finalTranscriptUsage,
+        auto.lastUsage.outputTokens,
+        auto.tokenSpeed.settledOutputTokens,
+      );
+      const speedSnapshot = auto.tokenSpeed.finishTurn(finalSpeedUsage);
       if (speedSnapshot) {
         const maxTokens =
           this.latestContextWindowUsedTokens !== undefined
@@ -2055,6 +2443,8 @@ export class Session {
           },
         });
       }
+    } else {
+      auto.tokenSpeed.dispose();
     }
     this.settleTurnTools(state === "completed" ? "completed" : "failed");
     this.options.emit({
@@ -2305,15 +2695,27 @@ export class Session {
     this.chunkEpoch += 1;
     const merged = mergeAcpToolCall(this.turnTools.get(update.toolCallId), update);
     this.turnTools.set(update.toolCallId, merged);
-    if (merged.status !== "completed" && merged.status !== "failed") {
-      (this.turn ?? this.autonomousTurn)?.tokenSpeed.pause();
-    }
+    const activeTurn = this.turn ?? this.autonomousTurn;
+    const speedRefreshDue =
+      activeTurn?.tokenSpeed.observeToolCall(merged.toolCallId, merged.status ?? undefined) ??
+      false;
     this.inspectToolSideEffects(merged, "acp");
-    this.options.emit({
-      type: "timeline.item",
-      sessionId: this.id,
-      item: mapAcpToolCall(merged, Object.keys(this.options.config.mcpServers ?? {})),
-    });
+    this.emitToolCallTimeline(merged);
+    if (speedRefreshDue && activeTurn) {
+      this.emitLiveTokenSpeedUsage(activeTurn);
+    }
+  }
+
+  private emitToolCallTimeline(tool: AcpToolCallPayload, timestamp?: string): void {
+    const mcpServerNames = Object.keys(this.options.config.mcpServers ?? {});
+    for (const item of mapAcpToolCallTimeline(tool, mcpServerNames)) {
+      this.options.emit({
+        type: "timeline.item",
+        sessionId: this.id,
+        item,
+        ...(timestamp ? { timestamp } : {}),
+      });
+    }
   }
 
   private markPostTurnToolActivity(
@@ -2451,7 +2853,10 @@ export class Session {
     this.chunkIds.delete("user_message_chunk");
     if (update.content.type !== "text" || !update.content.text) return;
     const activeTurn = this.replayWindow === null ? (this.turn ?? this.autonomousTurn) : null;
-    const refreshDue = activeTurn ? activeTurn.tokenSpeed.observeDelta(update.content.text) : false;
+    const chunkKind = update.sessionUpdate === "agent_thought_chunk" ? "thinking" : "visible";
+    const refreshDue = activeTurn
+      ? activeTurn.tokenSpeed.observeChunk(chunkKind, update.content.text)
+      : false;
     const itemId = this.resolveChunkId(update.sessionUpdate, update.messageId);
     const nextText = `${this.chunkTexts.get(itemId) ?? ""}${update.content.text}`;
     this.chunkTexts.set(itemId, nextText);
@@ -2565,7 +2970,11 @@ export class Session {
       this.syncAutonomousToolStallGuard(this.autonomousTurn);
     }
 
-    (this.turn ?? this.autonomousTurn)?.tokenSpeed.pause();
+    const activeTurn = this.turn ?? this.autonomousTurn;
+    const speedRefreshDue = activeTurn?.tokenSpeed.pauseInteraction(permissionId) ?? false;
+    if (speedRefreshDue && activeTurn) {
+      this.emitLiveTokenSpeedUsage(activeTurn);
+    }
     this.options.emit({
       type: "session.permission",
       sessionId: this.id,
@@ -2672,7 +3081,11 @@ export class Session {
     questions: ParsedElicitationQuestion[],
     title?: string,
   ): void {
-    (this.turn ?? this.autonomousTurn)?.tokenSpeed.pause();
+    const activeTurn = this.turn ?? this.autonomousTurn;
+    const speedRefreshDue = activeTurn?.tokenSpeed.pauseInteraction(permissionId) ?? false;
+    if (speedRefreshDue && activeTurn) {
+      this.emitLiveTokenSpeedUsage(activeTurn);
+    }
     this.options.emit({
       type: "session.permission",
       sessionId: this.id,
@@ -2726,6 +3139,7 @@ export class Session {
       if (pending.kind !== "tool") continue;
       if (!this.shouldAutoApproveTool(pending.toolCall, pending.detail)) continue;
       this.pendingPermissions.delete(id);
+      (this.turn ?? this.autonomousTurn)?.tokenSpeed.resumeInteraction(id);
       const allowOption = selectPermissionOption(pending.options, { behavior: "allow" });
       this.driver?.respond(
         pending.rpcId,
@@ -2747,6 +3161,7 @@ export class Session {
   }
 
   private cancelAllPermissions(): void {
+    (this.turn ?? this.autonomousTurn)?.tokenSpeed.resumeAllInteractions();
     for (const [id, pending] of this.pendingPermissions) {
       this.pendingPermissions.delete(id);
       if (pending.kind === "tool" || pending.transport === "permission") {
@@ -2775,11 +3190,7 @@ export class Session {
       if (tool.status === "completed" || tool.status === "failed") continue;
       const settled: AcpToolCallPayload = { ...tool, status: terminalStatus };
       this.turnTools.set(id, settled);
-      this.options.emit({
-        type: "timeline.item",
-        sessionId: this.id,
-        item: mapAcpToolCall(settled, Object.keys(this.options.config.mcpServers ?? {})),
-      });
+      this.emitToolCallTimeline(settled);
     }
   }
 
@@ -3027,8 +3438,9 @@ function asJsonRecord(value: unknown): Record<string, JsonValue> | undefined {
     : undefined;
 }
 
-function toNativeAcpModeId(mode: AntigravityModeId): "accept-edits" | "plan" | "default" {
+function toNativeAcpModeId(mode: AntigravityModeId): "accept-edits" | "auto" | "plan" | "default" {
   if (mode === "accept-edits") return "accept-edits";
+  if (mode === "auto") return "auto";
   if (mode === "plan") return "plan";
   return "default";
 }
@@ -3040,6 +3452,37 @@ async function trySessionResume(driver: DriverProcess, loadParams: Record<string
     if (isMethodNotFoundError(error)) return null;
     throw error;
   }
+}
+
+function recordTurnUsageFromResponse(target: TurnTokenUsage, usage: PromptResponseUsage): void {
+  const cachedInputTokens = usage.cachedInputTokens ?? usage.cachedReadTokens;
+  if (usage.inputTokens !== undefined) target.inputTokens = usage.inputTokens;
+  if (usage.outputTokens !== undefined) target.outputTokens = usage.outputTokens;
+  if (cachedInputTokens !== undefined) target.cachedInputTokens = cachedInputTokens;
+  if (usage.totalCostUsd !== undefined) target.totalCostUsd = usage.totalCostUsd;
+}
+
+function resolveFinalSpeedUsage(
+  promptUsage: PromptResponseUsage | undefined,
+  finalTranscriptUsage: TranscriptFinalUsage | undefined,
+  lastOutputTokens: number | undefined,
+  settledOutputTokens: number,
+) {
+  if (promptUsage?.outputTokens !== undefined) {
+    return promptUsage;
+  }
+  if (finalTranscriptUsage) {
+    return {
+      outputTokens: settledOutputTokens + finalTranscriptUsage.outputTokens,
+      ...(finalTranscriptUsage.thoughtTokens !== undefined
+        ? { thoughtTokens: finalTranscriptUsage.thoughtTokens }
+        : {}),
+    };
+  }
+  if (lastOutputTokens !== undefined && settledOutputTokens === 0) {
+    return { outputTokens: lastOutputTokens };
+  }
+  return undefined;
 }
 
 function recordTurnUsageFromUpdate(

@@ -255,6 +255,7 @@ export const acpPromptResultSchema = z.object({
       cachedReadTokens: z.number().optional(),
       cachedWriteTokens: z.number().optional(),
       thoughtTokens: z.number().optional(),
+      reasoningTokens: z.number().optional(),
       totalTokens: z.number().optional(),
       totalCostUsd: z.number().optional(),
     })

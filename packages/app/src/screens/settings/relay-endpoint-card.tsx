@@ -24,13 +24,15 @@ import { settingsStyles } from "@/styles/settings";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { formatLatency } from "@/utils/latency";
 import {
+  resolveHostedRelayPresets,
+  type RelayNodeId,
+  type RelayNodePreset,
+} from "@/utils/hosted-relay-presets";
+import {
   classifyRelaySelection,
   findProbeForPreset,
   recommendRelayNode,
-  resolveHostedRelayPresets,
   validateCustomRelayDraft,
-  type RelayNodeId,
-  type RelayNodePreset,
   type RelayProbeSample,
   type RelaySelectionMode,
   type RelaySwitchRecommendation,

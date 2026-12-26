@@ -81,8 +81,10 @@ export function ContextWindowDetails({
 function TokenSpeedDetail({ speed }: { speed: AgentTokenSpeed | null }) {
   const { t } = useTranslation();
   if (!speed) return null;
-  const rate = formatTokenRate(speed.streaming ? speed.rate : speed.average);
-  if (!rate || speed.tokens <= 0) return null;
+  const rawRate = speed.streaming ? speed.rate : speed.average;
+  if (rawRate <= 0 || speed.tokens <= 0) return null;
+  const rate = formatTokenRate(rawRate);
+  if (!rate) return null;
   const summary = {
     rate,
     tokens: formatTokenCount(speed.tokens),

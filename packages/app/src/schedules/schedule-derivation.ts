@@ -41,6 +41,8 @@ export interface ResolveScheduleInput {
    * not claim an agent target is gone — absence would just be a cold cache.
    */
   agentDataLoaded: boolean;
+  /** Translator for the active language; callers re-resolve when it changes. */
+  t?: TFunction;
 }
 
 function agentKey(serverId: string, agentId: string): string {
@@ -106,7 +108,7 @@ export function scheduleBucket(state: ScheduleDerivedState): ScheduleBucket {
 
 export function resolveSchedule(
   input: ResolveScheduleInput,
-  t: TFunction = i18n.t,
+  t: TFunction = input.t ?? i18n.t,
 ): ResolvedSchedule {
   const state = deriveState(input);
   return {

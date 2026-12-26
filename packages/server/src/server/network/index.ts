@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import type { Agent } from "node:http";
+import { promisify } from "node:util";
 import { EnvHttpProxyAgent, Pool, setGlobalDispatcher } from "undici";
 import { HttpsProxyAgent } from "https-proxy-agent";
 
@@ -91,6 +93,48 @@ export function initializeEnvironmentProxy(
     }),
   );
   return resolved.ignored;
+}
+
+async function readMacProxySettings(): Promise<string> {
+  if (process.platform !== "darwin") return "";
+  try {
+    const { stdout } = await promisify(execFile)("/usr/sbin/scutil", ["--proxy"], {
+      timeout: 1000,
+    });
+    return stdout;
+  } catch {
+    return "";
+  }
+}
+
+/** Only opted-in requests use the local HTTPS tunnel. Built-in plugins share the daemon's dispatcher. */
+export function createSystemProxyFetch(readSettings = readMacProxySettings): typeof fetch {
+  return async (input, init) => {
+    if (environment.httpsProxy) return fetch(input, init);
+    const settings = await readSettings();
+    if (!/^\s*HTTPSEnable\s*:\s*1\s*$/m.test(settings)) return fetch(input, init);
+    const host = settings.match(/^\s*HTTPSProxy\s*:\s*(\S+)\s*$/m)?.[1];
+    const port = Number(settings.match(/^\s*HTTPSPort\s*:\s*(\d+)\s*$/m)?.[1]);
+    if (
+      (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") ||
+      !(port > 0 && port <= 65535)
+    )
+      return fetch(input, init);
+    const exceptions = settings.match(/ExceptionsList\s*:\s*<array>\s*\{([^}]*)\}/)?.[1] ?? "";
+    const bypass = Array.from(exceptions.matchAll(/^\s*\d+\s*:\s*(\S+)/gm), (match) => match[1]);
+    const dispatcher = new EnvHttpProxyAgent({
+      httpProxy: "",
+      httpsProxy: `http://${host === "::1" ? "[::1]" : host}:${port}`,
+      noProxy: bypassList([environment.noProxy, ...bypass].join(",")),
+    });
+    try {
+      const options = { ...init, dispatcher };
+      return await fetch(input, options);
+    } finally {
+      // Graceful close waits for the caller to consume the response body.
+      void dispatcher.close();
+    }
+  };
 }
 
 /** ws uses Node HTTP agents rather than the fetch dispatcher. */

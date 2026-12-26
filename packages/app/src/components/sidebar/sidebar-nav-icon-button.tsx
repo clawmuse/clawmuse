@@ -49,7 +49,7 @@ export function SidebarNavIconButton({
               <SidebarFooterIconHighlight visible={(isWeb && pressed) || isActive} />
               <DensityIcon
                 icon={icon}
-                size={density.navIconGlyph}
+                size={NAV_ICON_SIZE}
                 color={hovered || isActive ? "foreground" : "foregroundMuted"}
               />
             </>
@@ -72,6 +72,7 @@ export function SidebarNavIconButton({
 }
 
 const SELECTED_STATE = { selected: true } as const;
+const NAV_ICON_SIZE = { touch: "md", pointer: "md" } as const;
 
 const styles = StyleSheet.create((theme) => ({
   iconButton: {

@@ -42,18 +42,21 @@ export const ViewportToolbar = React.memo(function ViewportToolbar({
       label: t("message.diagram.zoomIn"),
       onPress: onZoomIn,
       disabled: scale >= maxScale,
+      testID: "zoomable-viewport-zoom-in",
     },
     {
       icon: ZoomOut,
       label: t("message.diagram.zoomOut"),
       onPress: onZoomOut,
       disabled: scale <= minScale,
+      testID: "zoomable-viewport-zoom-out",
     },
     {
       icon: Scan,
       label: t("message.diagram.resetZoom"),
       onPress: onReset,
       disabled: scale === 1,
+      testID: "zoomable-viewport-reset",
     },
     ...actions.map((action) => ({ ...action, disabled: false })),
   ];
@@ -94,9 +97,12 @@ function ViewportToolbarButton({
         // Disabled chrome sets opacity after the hidden style, so a disabled zoom button
         // would stay on screen while the enabled close button disappears.
         disabled: visible && disabled,
-        style: [visible ? styles.button : styles.buttonHidden, styles.buttonFrame],
+        style: [
+          visible ? styles.button : styles.buttonHidden,
+          compact ? styles.buttonFrameCompact : styles.buttonFrameWide,
+        ],
       }),
-    [disabled, visible],
+    [compact, disabled, visible],
   );
   return (
     <Pressable
@@ -132,9 +138,13 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     pointerEvents: "box-none",
   },
-  buttonFrame: {
-    width: { xs: 64, md: 40 },
-    height: { xs: 64, md: 40 },
+  buttonFrameCompact: {
+    width: 64,
+    height: 64,
+  },
+  buttonFrameWide: {
+    width: 40,
+    height: 40,
   },
   button: {
     backgroundColor: theme.colors.surface2,

@@ -11,6 +11,7 @@ import {
 import type { Goal } from "@/clawmuse-status/goals/types";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { GoalEvidenceBadge } from "./goal-evidence-badge";
 import { formatTimeAgo } from "@/utils/time";
 
@@ -66,10 +67,12 @@ function bodyLine(goal: Goal, t: TFunction): string {
  */
 export const GoalRow = memo(function GoalRow({ goal, onPress, inBoard = false }: GoalRowProps) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const handlePress = useCallback(() => onPress(goal), [goal, onPress]);
+  const marginStyle = isCompact ? styles.cardStandaloneCompact : styles.cardStandaloneWide;
   return (
     <PressHighlight
-      style={[styles.card, inBoard ? styles.cardInBoard : styles.cardStandalone]}
+      style={[styles.card, inBoard ? styles.cardInBoard : marginStyle]}
       highlightStyle={styles.cardHighlight}
       onPress={handlePress}
       accessibilityRole="button"
@@ -104,8 +107,11 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
     gap: theme.spacing[1],
   },
-  cardStandalone: {
-    marginHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
+  cardStandaloneCompact: {
+    marginHorizontal: theme.spacing[3],
+  },
+  cardStandaloneWide: {
+    marginHorizontal: theme.spacing[6],
   },
   cardInBoard: {
     marginHorizontal: 0,

@@ -1,3 +1,4 @@
+import { ActionScope } from "@/actions";
 import { navigateMenuKeyboard } from "./keyboard-navigation";
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { Modal } from "@/components/ui/modal";
@@ -17,8 +18,8 @@ import { useTranslation } from "react-i18next";
 import {
   Platform,
   Pressable,
-  View,
   useWindowDimensions,
+  View,
   type PointerEvent,
   type StyleProp,
   type ViewStyle,
@@ -26,8 +27,9 @@ import {
 import { FadeIn, Keyframe, runOnJS } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { FloatingScrollView, FloatingSurface } from "@/components/ui/floating";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
-import type { KeyboardFocusScope } from "@/keyboard/actions";
+import type { KeyboardFocusScope } from "@/keyboard";
 import { getOverlayRoot, OverlayLayerProvider, useOverlayLayer } from "@/lib/overlay-root";
 import {
   computePosition,
@@ -131,19 +133,19 @@ export function useAnchoredPosition({
   const [actualPlacement, setActualPlacement] = useState<Placement>(side);
   const heldSideRef = useRef<Placement | null>(null);
 
+  const viewportMaxHeight = Math.max(screenHeight - 16 - SURFACE_BORDER_WIDTH * 2, 0);
+  const resolvedMaxHeight =
+    typeof maxHeight === "number" ? Math.min(maxHeight, viewportMaxHeight) : viewportMaxHeight;
+
   const visibleContentSize = useMemo(() => {
     if (!contentSize) return null;
-    if (!scrollable) return contentSize;
-
-    const viewportMaxHeight = Math.max(screenHeight - 16 - SURFACE_BORDER_WIDTH * 2, 0);
-    const resolvedMaxHeight =
-      typeof maxHeight === "number" ? Math.min(maxHeight, viewportMaxHeight) : viewportMaxHeight;
+    if (!scrollable && typeof maxHeight !== "number") return contentSize;
 
     return {
       width: contentSize.width,
       height: Math.min(contentSize.height, resolvedMaxHeight),
     };
-  }, [contentSize, scrollable, maxHeight, screenHeight]);
+  }, [contentSize, scrollable, maxHeight, resolvedMaxHeight]);
 
   useEffect(() => {
     if (!open) {
@@ -183,6 +185,7 @@ export function useAnchoredPosition({
       cancelled = true;
       cancelAnimationFrame(frame);
     };
+    // A resize moves the anchor and changes the display area, so both measurements repeat.
   }, [anchorRect, anchorRef, open, screenWidth, screenHeight]);
 
   useEffect(() => {
@@ -212,11 +215,11 @@ export function useAnchoredPosition({
   }, [
     triggerRect,
     visibleContentSize,
+    screenWidth,
+    screenHeight,
     side,
     align,
     offset,
-    screenWidth,
-    screenHeight,
     flipHorizontal,
   ]);
 
@@ -236,8 +239,9 @@ export function useAnchoredPosition({
     actualPlacement,
     contentSize,
     visibleContentSize,
+    resolvedMaxHeight,
     onContentLayout,
-    triggerRect,
+    screenWidth,
   };
 }
 
@@ -272,6 +276,76 @@ export interface AnchoredSurfaceProps {
   children: ReactElement;
 }
 
+function buildAnchoredFrameStyle({
+  fullWidth,
+  horizontalPadding,
+  width,
+  minWidth,
+  maxWidth,
+  screenWidth,
+  hasBoundedHeight,
+  resolvedMaxHeight,
+  surfacePositionStyle,
+  actualPlacement,
+  align,
+}: {
+  fullWidth: boolean;
+  horizontalPadding: number;
+  width?: number;
+  minWidth: number;
+  maxWidth?: number;
+  screenWidth: number;
+  hasBoundedHeight: boolean;
+  resolvedMaxHeight: number | undefined;
+  surfacePositionStyle: ViewStyle;
+  actualPlacement: Placement;
+  align: Alignment;
+}): StyleProp<ViewStyle> {
+  const resolvedWidthStyle: ViewStyle = fullWidth
+    ? { width: screenWidth - horizontalPadding * 2 }
+    : fitSurfaceWidth({ width, minWidth, maxWidth }, screenWidth);
+  return [
+    resolvedWidthStyle,
+    hasBoundedHeight ? { maxHeight: resolvedMaxHeight } : null,
+    surfacePositionStyle,
+    {
+      ...(fullWidth ? { left: horizontalPadding } : null),
+      transformOrigin: getTransformOrigin(actualPlacement, align),
+    },
+  ];
+}
+
+function buildSurfaceExiting(placed: boolean, onExited?: () => void) {
+  if (!placed || isWeb || !onExited) return undefined;
+  return contentExiting.withCallback((finished) => {
+    "worklet";
+    if (finished) {
+      runOnJS(onExited)();
+    }
+  });
+}
+
+function useFocusFirstMenuItemOnPlace({
+  open,
+  placed,
+  surfaceNativeID,
+}: {
+  open: boolean;
+  placed: boolean;
+  surfaceNativeID: string;
+}): void {
+  useEffect(() => {
+    if (!isWeb || !open || !placed || typeof document === "undefined") return undefined;
+    const frame = requestAnimationFrame(() => {
+      document
+        .getElementById(surfaceNativeID)
+        ?.querySelector<HTMLElement>('[data-menu-item="true"]:not([data-menu-disabled="true"])')
+        ?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, placed, surfaceNativeID]);
+}
+
 /**
  * One floating menu surface, positioned against an anchor. The root menu renders one of these
  * against its trigger; every open submenu renders another against the row that opened it.
@@ -302,19 +376,25 @@ export function AnchoredSurface({
 }: AnchoredSurfaceProps): ReactElement | null {
   const { t } = useTranslation();
   const surfaceNativeID = useId();
-  const { width: screenWidth } = useWindowDimensions();
-  const { position, actualPlacement, visibleContentSize, onContentLayout, triggerRect } =
-    useAnchoredPosition({
-      open,
-      anchorRect,
-      anchorRef,
-      side,
-      align,
-      offset,
-      scrollable,
-      maxHeight,
-      flipHorizontal,
-    });
+  const {
+    position,
+    actualPlacement,
+    visibleContentSize,
+    resolvedMaxHeight,
+    onContentLayout,
+    screenWidth,
+  } = useAnchoredPosition({
+    open,
+    anchorRect,
+    anchorRef,
+    side,
+    align,
+    offset,
+    scrollable,
+    maxHeight,
+    flipHorizontal,
+  });
+  const hasBoundedHeight = !scrollable && typeof maxHeight === "number";
 
   // The surface is placed once both measurements land. Until then it sits off-screen so it can
   // be measured, and it must not animate: an entering animation that ran there would be over
@@ -326,44 +406,38 @@ export function AnchoredSurface({
   const surfaceKey = isWeb || placed ? "placed" : "measuring";
 
   useWebContentEntering({ placed, surfaceNativeID });
-
-  useEffect(() => {
-    if (!isWeb || !open || !placed || typeof document === "undefined") return undefined;
-    const frame = requestAnimationFrame(() => {
-      document
-        .getElementById(surfaceNativeID)
-        ?.querySelector<HTMLElement>('[data-menu-item="true"]:not([data-menu-disabled="true"])')
-        ?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, placed, surfaceNativeID]);
+  useFocusFirstMenuItemOnPlace({ open, placed, surfaceNativeID });
 
   const frame = useMemo(() => surfaceFrameStyles(position), [position]);
-  const frameStyle = useMemo<StyleProp<ViewStyle>>(() => {
-    const resolvedWidthStyle: ViewStyle = fullWidth
-      ? { width: screenWidth - horizontalPadding * 2 }
-      : fitSurfaceWidth({ width, minWidth, maxWidth }, screenWidth);
-    return [
-      resolvedWidthStyle,
+  const frameStyle = useMemo(
+    () =>
+      buildAnchoredFrameStyle({
+        fullWidth,
+        horizontalPadding,
+        width,
+        minWidth,
+        maxWidth,
+        screenWidth,
+        hasBoundedHeight,
+        resolvedMaxHeight,
+        surfacePositionStyle: frame.surface,
+        actualPlacement,
+        align,
+      }),
+    [
+      fullWidth,
+      horizontalPadding,
+      width,
+      minWidth,
+      maxWidth,
+      screenWidth,
+      hasBoundedHeight,
+      resolvedMaxHeight,
       frame.surface,
-      {
-        ...(fullWidth ? { left: horizontalPadding } : null),
-        ...(!triggerRect ? { opacity: 0 } : null),
-        transformOrigin: getTransformOrigin(actualPlacement, align),
-      },
-    ];
-  }, [
-    fullWidth,
-    horizontalPadding,
-    width,
-    minWidth,
-    maxWidth,
-    frame.surface,
-    actualPlacement,
-    align,
-    screenWidth,
-    triggerRect,
-  ]);
+      actualPlacement,
+      align,
+    ],
+  );
 
   const scrollViewportStyle = useMemo(
     () => [visibleContentSize ? { height: visibleContentSize.height } : null],
@@ -377,6 +451,12 @@ export function AnchoredSurface({
     [keyboardFocusScope],
   );
 
+  const isCompact = useIsCompactFormFactor();
+  const contentStyle = useMemo(
+    () => [styles.content, isCompact ? styles.contentCompact : styles.contentWide],
+    [isCompact],
+  );
+
   if (!open) return null;
 
   const measured = (
@@ -385,6 +465,7 @@ export function AnchoredSurface({
       onLayout={onContentLayout}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
+      style={hasBoundedHeight ? styles.boundedContent : undefined}
     >
       {children}
     </View>
@@ -410,19 +491,10 @@ export function AnchoredSurface({
           nativeID={surfaceNativeID}
           testID={testID}
           dataSet={surfaceDataSet}
-          style={styles.content}
+          style={contentStyle}
           frameStyle={frameStyle}
           entering={placed ? nativeContentEntering : undefined}
-          exiting={
-            !placed || isWeb || !onExited
-              ? undefined
-              : contentExiting.withCallback((finished) => {
-                  "worklet";
-                  if (finished) {
-                    runOnJS(onExited)();
-                  }
-                })
-          }
+          exiting={buildSurfaceExiting(placed, onExited)}
         >
           {scrollable ? (
             <FloatingScrollView
@@ -473,7 +545,8 @@ export function MenuOverlay({
     },
     [onClose],
   );
-  const setOverlayScope = useOverlayRegistration({
+  const overlayHandle = useOverlayRegistration({
+    name: "paseo/menu",
     keys: ["Escape"],
     active: visible,
     layer: floatingLayer,
@@ -489,7 +562,7 @@ export function MenuOverlay({
         {...{
           onContextMenu: (event: { preventDefault?: () => void }) => event.preventDefault?.(),
         }}
-        ref={setOverlayScope}
+        ref={overlayHandle.ref}
         collapsable={false}
         style={[
           styles.overlay,
@@ -497,7 +570,7 @@ export function MenuOverlay({
           isWeb ? { zIndex: floatingLayer } : null,
         ]}
       >
-        {children}
+        <ActionScope activation={overlayHandle.actionScope}>{children}</ActionScope>
       </View>
     </OverlayLayerProvider>
   );
@@ -538,8 +611,18 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
     borderWidth: SURFACE_BORDER_WIDTH,
     borderColor: theme.colors.borderAccent,
-    borderRadius: { xs: 28, md: theme.borderRadius.xl },
     overflow: "hidden",
     ...theme.shadow.md,
+  },
+  contentCompact: {
+    borderRadius: 28,
+  },
+  contentWide: {
+    borderRadius: theme.borderRadius.xl,
+  },
+  boundedContent: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 0,
   },
 }));

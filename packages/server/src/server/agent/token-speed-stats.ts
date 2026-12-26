@@ -30,28 +30,61 @@ export class TokenSpeedStats {
     this.turnCounted = false;
   }
 
-  decorate(speed: AgentTokenSpeed | undefined): AgentTokenSpeed | undefined {
+  decorate(
+    speed: AgentTokenSpeed | undefined,
+    options?: { turnEnded?: boolean },
+  ): AgentTokenSpeed | undefined {
     if (!speed) return undefined;
-    if (speed.streaming) {
-      // Not every provider announces turn starts; a fresh reading after a finished turn, or a
-      // clock that went back to the start, is a new turn.
-      if (this.turnCounted || speed.elapsedMs < this.lastElapsedMs) this.beginTurn();
-      this.lastElapsedMs = speed.elapsedMs;
-      if (speed.rate > 0) {
-        this.peak = Math.max(this.peak ?? 0, speed.rate);
-        this.low = Math.min(this.low ?? Number.POSITIVE_INFINITY, speed.rate);
-      }
-    } else if (!this.turnCounted) {
-      this.sessionTokens += speed.tokens;
-      this.sessionElapsedMs += speed.elapsedMs;
-      this.turnCounted = true;
+    const turnEnded = options?.turnEnded;
+    if (speed.streaming && turnEnded !== true) {
+      this.recordStreamingReading(speed);
+    } else {
+      this.recordSettledOrPausedReading(speed, turnEnded);
     }
+    const streaming = turnEnded === true ? false : speed.streaming;
     return {
       ...speed,
+      streaming,
+      ...(streaming ? {} : { rate: speed.average }),
       ...(this.peak !== undefined ? { peak: this.peak } : {}),
       ...(this.low !== undefined ? { low: this.low } : {}),
       sessionTokens: this.sessionTokens,
       sessionElapsedMs: this.sessionElapsedMs,
     };
+  }
+
+  private recordPeak(candidate: number | undefined): void {
+    if (candidate !== undefined && candidate > 0) {
+      this.peak = Math.max(this.peak ?? 0, candidate);
+    }
+  }
+
+  private recordStreamingReading(speed: AgentTokenSpeed): void {
+    // Not every provider announces turn starts; a fresh reading after a finished turn, or a
+    // clock that went back to the start, is a new turn.
+    if (this.turnCounted || speed.elapsedMs < this.lastElapsedMs) this.beginTurn();
+    this.lastElapsedMs = speed.elapsedMs;
+    if (speed.rate > 0) {
+      this.recordPeak(speed.rate);
+      this.low = Math.min(this.low ?? Number.POSITIVE_INFINITY, speed.rate);
+    }
+    this.recordPeak(speed.peak);
+  }
+
+  private recordSettledOrPausedReading(
+    speed: AgentTokenSpeed,
+    turnEnded: boolean | undefined,
+  ): void {
+    this.recordPeak(speed.peak);
+    // Mid-turn tool/approval pauses emit `streaming: false` with `turnEnded: false`. Never
+    // commit those into session totals or mark the turn counted, otherwise resuming the next
+    // request would wipe peak/low and double-count the turn at completion.
+    const shouldCommitTurn = turnEnded === true || (turnEnded === undefined && !speed.streaming);
+    if (!shouldCommitTurn || this.turnCounted) return;
+    if (speed.tokens > 0 && speed.elapsedMs > 0 && speed.average > 0) {
+      this.sessionTokens += speed.tokens;
+      this.sessionElapsedMs += speed.elapsedMs;
+    }
+    this.turnCounted = true;
   }
 }

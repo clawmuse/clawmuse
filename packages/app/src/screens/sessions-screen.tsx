@@ -13,6 +13,7 @@ import { AgentList } from "@/components/agent-list";
 import { SearchField } from "@/components/ui/search-field";
 import { HostFilter } from "@/components/hosts/host-filter";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { type AgentHistoryHostError, useAgentHistory } from "@/hooks/use-agent-history";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useImportSession } from "@/hooks/use-import-session";
@@ -22,7 +23,6 @@ import {
   useVisibleHosts,
 } from "@/runtime/host-runtime";
 import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
-import { buildOpenProjectRoute } from "@/utils/host-routes";
 
 /** Long enough that a typed word is one request, short enough to feel live. */
 const SEARCH_DEBOUNCE_MS = 200;
@@ -41,8 +41,14 @@ function SessionHostErrorsBanner({
   errors: AgentHistoryHostError[];
   t: TFunction;
 }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
   return (
-    <View style={styles.errorsBannerWrap}>
+    <View
+      style={[
+        styles.errorsBannerWrap,
+        isCompact ? styles.horizontalPaddingCompact : styles.horizontalPaddingWide,
+      ]}
+    >
       <View style={styles.errorsBanner} testID="sessions-host-errors">
         {errors.map((error) => (
           <Text key={error.serverId} style={styles.errorsBannerText}>
@@ -61,8 +67,14 @@ function SessionsOfflineBanner({
   onRetry: () => void;
   t: TFunction;
 }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
   return (
-    <View style={styles.errorsBannerWrap}>
+    <View
+      style={[
+        styles.errorsBannerWrap,
+        isCompact ? styles.horizontalPaddingCompact : styles.horizontalPaddingWide,
+      ]}
+    >
       <View style={styles.offlineBanner} testID="sessions-offline-banner">
         <Text style={styles.offlineBannerText}>{t("connectionResilience.list.offlineBanner")}</Text>
         <Button variant="ghost" size="sm" leftIcon={RefreshCcw} onPress={onRetry}>
@@ -276,7 +288,7 @@ function SessionsScreenContent() {
   const showLoadError = isError && agents.length === 0;
 
   const handleBack = useCallback(() => {
-    router.navigate(buildOpenProjectRoute());
+    router.navigate("/open-project");
   }, []);
 
   const handleClearSearch = useCallback(() => setSearchInput(""), []);
@@ -303,11 +315,17 @@ function SessionsScreenContent() {
     );
   }, [hasMore, isLoadingMore, isSearchTruncated, loadMore, t]);
 
+  const isCompact = useIsCompactFormFactor();
   return (
     <View style={styles.container}>
       <MenuHeader title={t("sessions.title")} />
       {showFilterRow ? (
-        <View style={styles.filterContainer}>
+        <View
+          style={[
+            styles.filterContainer,
+            isCompact ? styles.horizontalPaddingCompact : styles.horizontalPaddingWide,
+          ]}
+        >
           {isSearchSupported ? (
             <SearchField
               value={searchInput}
@@ -367,11 +385,13 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
-    paddingHorizontal: {
-      xs: theme.spacing[3],
-      md: theme.spacing[6],
-    },
     paddingTop: theme.spacing[4],
+  },
+  horizontalPaddingCompact: {
+    paddingHorizontal: theme.spacing[3],
+  },
+  horizontalPaddingWide: {
+    paddingHorizontal: theme.spacing[6],
   },
   emptyContainer: {
     flex: 1,
@@ -428,10 +448,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
   },
   errorsBannerWrap: {
-    paddingHorizontal: {
-      xs: theme.spacing[3],
-      md: theme.spacing[6],
-    },
     paddingTop: theme.spacing[3],
   },
   errorsBanner: {

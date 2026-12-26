@@ -6,7 +6,7 @@ import { cleanup, render } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SheetHeaderView } from "@/components/adaptive-modal-sheet";
-import { i18n } from "@/i18n/i18next";
+import { i18n, loadLocale } from "@/i18n/i18next";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 
 vi.mock("@/constants/platform", async (importOriginal) => {
@@ -94,9 +94,12 @@ afterEach(() => {
 });
 
 describe("ModelBrowser sheet", () => {
-  it("shows the all-models title and provider states in Chinese", () => {
+  it("shows the all-models title and provider states in Chinese", async () => {
+    await loadLocale("zh-CN");
+    const zhI18n = i18n.cloneInstance();
+    await zhI18n.changeLanguage("zh-CN");
     const view = render(
-      <I18nextProvider i18n={i18n.cloneInstance({ lng: "zh-CN" })}>
+      <I18nextProvider i18n={zhI18n}>
         <Harness />
       </I18nextProvider>,
     );

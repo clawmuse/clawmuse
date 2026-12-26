@@ -1,10 +1,37 @@
+// A cold CI runner transforms the whole web bundle (≈ 6,200 modules) on this request: 70–120 s
+// on GitHub's runners. The limit only catches a Metro that stopped making progress.
+export const COLD_BUNDLE_TIMEOUT_MS = 300_000;
+
+// Inline requires put the file pane, the terminal pane and other heavy screens in lazy chunks that
+// Metro transforms on first request (6-22 s on a CI runner). The entry bundle lists every chunk URL,
+// so warming them here keeps that cost out of the first test that opens each screen.
+const LAZY_CHUNK_URL = /"(\/[^"]*\.bundle\?[^"]*modulesOnly=true&runModule=false)"/g;
+
+/**
+ * @param {URL} url
+ * @param {number} [timeoutMs]
+ */
+async function fetchWarm(url, timeoutMs = COLD_BUNDLE_TIMEOUT_MS) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) {
+    throw new Error(`Metro bundle warmup failed for ${url.pathname}: HTTP ${response.status}`);
+  }
+  return response.text();
+}
+
 /**
  * @param {number} port
- * @param {number} timeoutMs Cold Electron bundles can take longer than browser bundles.
+ * @param {{ includeLazyChunks?: boolean; timeoutMs?: number } | number} [options]
  */
-export async function warmMetro(port, timeoutMs = 120_000) {
+export async function warmMetro(port, options = {}) {
+  const timeoutMs =
+    typeof options === "number" ? options : (options.timeoutMs ?? COLD_BUNDLE_TIMEOUT_MS);
+  const includeLazyChunks =
+    typeof options === "number" ? true : (options.includeLazyChunks ?? true);
   const origin = `http://127.0.0.1:${port}`;
-  const documentResponse = await fetch(origin, { signal: AbortSignal.timeout(timeoutMs) });
+  const documentResponse = await fetch(origin, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   if (!documentResponse.ok) {
     throw new Error(`Metro document warmup failed with HTTP ${documentResponse.status}`);
   }
@@ -18,12 +45,11 @@ export async function warmMetro(port, timeoutMs = 120_000) {
   for (const source of scriptSources) {
     const scriptUrl = new URL(source, origin);
     if (scriptUrl.origin !== origin) continue;
-    const response = await fetch(scriptUrl, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!response.ok) {
-      throw new Error(
-        `Metro bundle warmup failed for ${scriptUrl.pathname}: HTTP ${response.status}`,
-      );
+    const bundle = await fetchWarm(scriptUrl, timeoutMs);
+    if (!includeLazyChunks) continue;
+    const chunkPaths = new Set([...bundle.matchAll(LAZY_CHUNK_URL)].map((match) => match[1]));
+    for (const chunkPath of chunkPaths) {
+      await fetchWarm(new URL(chunkPath, origin), timeoutMs);
     }
-    await response.arrayBuffer();
   }
 }

@@ -251,8 +251,8 @@ describe("composer control layout", () => {
     expect(TOUCH).toMatchObject({
       controlSize: 36,
       glyphs: {
-        icon: { size: 20, strokeWidth: ICON_STROKE_WIDTH, tone: "foreground" },
-        label: { size: 20, strokeWidth: ICON_STROKE_WIDTH, tone: "muted" },
+        icon: { size: 20, strokeWidth: 1.75, tone: "foreground" },
+        label: { size: 20, strokeWidth: 1.75, tone: "muted" },
       },
       controlGap: 0,
       labelPadding: 8,

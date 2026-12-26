@@ -4,7 +4,8 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHostBadges } from "@/hosts/use-host-badges";
 
 /**
- * Which project the workspace belongs to, and which machine it runs on.
+ * Which project the workspace belongs to, and which machine it runs on. A workspace with no project
+ * shows only the machine.
  *
  * Compact gets both, on their own line under the workspace name: this header is the only thing on
  * screen that says where the workspace lives, because the sidebar that normally carries the host
@@ -17,26 +18,34 @@ export function WorkspaceHeaderProjectRow({
   isSubtitleDistinct,
   serverId,
 }: {
-  subtitle: string;
+  subtitle: string | null;
   isSubtitleDistinct: boolean;
   serverId: string;
 }) {
   const isCompact = useIsCompactFormFactor();
   const hostBadge = useHostBadges({ enabled: isCompact }).get(serverId) ?? null;
-  const showProject = isSubtitleDistinct || isCompact;
+  const showProject = subtitle !== null && (isSubtitleDistinct || isCompact);
   if (!showProject && !hostBadge) {
     return null;
   }
   return (
     <View style={styles.row}>
       {showProject ? (
-        <Text testID="workspace-header-subtitle" style={styles.project} numberOfLines={1}>
+        <Text
+          testID="workspace-header-subtitle"
+          style={[styles.project, isCompact ? styles.projectCompact : styles.projectWide]}
+          numberOfLines={1}
+        >
           {subtitle}
         </Text>
       ) : null}
       {showProject && hostBadge ? <Text style={styles.separator}>·</Text> : null}
       {hostBadge ? (
-        <Text style={styles.project} numberOfLines={1} accessibilityLabel={hostBadge.label}>
+        <Text
+          style={[styles.project, styles.host, isCompact && styles.projectCompact]}
+          numberOfLines={1}
+          accessibilityLabel={hostBadge.label}
+        >
           {hostBadge.label}
         </Text>
       ) : null}
@@ -60,6 +69,16 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.normal,
     flexShrink: 1,
     minWidth: 0,
+  },
+  projectCompact: {
+    fontSize: theme.fontSize.sm,
+  },
+  projectWide: {
+    fontSize: theme.fontSize.base,
+  },
+  host: {
+    flexShrink: 100,
+    minWidth: 12,
   },
   separator: {
     color: theme.colors.foregroundMuted,

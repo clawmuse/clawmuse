@@ -1,6 +1,12 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { describe, expect, it, vi } from "vitest";
+import { collectStaticImportGraph } from "../../../scripts/test-support/static-import-graph.mts";
 import { runDesktopStartup } from "./desktop-startup";
 import { parsePassthroughCliArgs } from "./daemon/cli/passthrough";
+
+const desktopSrcDir = path.dirname(fileURLToPath(import.meta.url));
 
 describe("desktop startup", () => {
   it("continues to GUI bootstrap after an NSIS update relaunch", async () => {
@@ -69,4 +75,36 @@ describe("desktop startup", () => {
     expect(runCliPassthroughIfRequested).not.toHaveBeenCalled();
     expect(calls).toEqual(["env", "gui"]);
   });
+
+  it("main entry does not statically pull heavy updater, tunnel, protocol, or zod graphs", async () => {
+    const repoRoot = path.resolve(desktopSrcDir, "../../..");
+    const result = await build({
+      absWorkingDir: repoRoot,
+      entryPoints: { main: path.join(desktopSrcDir, "main.ts") },
+      outdir: path.join(desktopSrcDir, "../.tmp-startup-boundary"),
+      bundle: true,
+      splitting: true,
+      format: "esm",
+      platform: "node",
+      target: "node22",
+      conditions: ["source"],
+      write: false,
+      metafile: true,
+      external: ["electron", "bufferutil", "utf-8-validate"],
+      logLevel: "silent",
+    });
+    const entryOutputKey = Object.keys(result.metafile.outputs).find((key) =>
+      key.replaceAll("\\", "/").endsWith("/main.js"),
+    );
+    if (!entryOutputKey) throw new Error("main.js output missing");
+    const graph = collectStaticImportGraph(result.metafile, entryOutputKey);
+    const forbidden = [...graph.inputs, ...graph.externals]
+      .map((entry) => entry.replaceAll("\\", "/"))
+      .filter((input) =>
+        /(?:^zod(?:\/|$)|node_modules\/zod\/|node_modules\/electron-updater\/|persisted-config\.[jt]s$|packages\/server\/(?:dist|src)\/server\/daemon-instance\.[jt]s$|daemon-control\.[jt]s$|@getpaseo\/server\/daemon-control|packages\/client\/|@getpaseo\/client\/|packages\/protocol\/.*\/messages\.[jt]s$|tunnel-transport\.[jt]s$)/.test(
+          input,
+        ),
+      );
+    expect(forbidden).toEqual([]);
+  }, 30_000);
 });

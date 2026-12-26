@@ -1,7 +1,7 @@
 import { createVoiceAssistantTaskHost } from "./voice-assistant-host.js";
 import { matchesTaskBriefing, parseTaskDecisionText } from "./task-review.js";
 import { createAgentArchiveReview, evaluateArchiveTask } from "../agent-archive-review.js";
-import { buildStoredAgentPayload } from "../../agent/agent-projections.js";
+import { AgentProjector } from "../../agent/agent-projections.js";
 import type { AgentSnapshotPayload } from "../../messages.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
@@ -956,21 +956,33 @@ test("barge-in cancels queued mutations after a slow read", async () => {
 });
 
 function taskHost() {
-  const base = buildStoredAgentPayload(
-    {
-      id: taskId,
-      provider: "codex",
-      cwd: "/project",
-      title: "Build",
-      createdAt: "2026-10-31T09:00:00Z",
-      updatedAt: "2026-10-31T10:00:00Z",
-      labels: {},
-      lastStatus: "closed",
-      config: null,
+  const projector = new AgentProjector({
+    agentManager: {
+      effectiveOptionsFor: (_provider, own) => own ?? {},
+      resolveCapabilitiesFor: () => null,
+      getAgentBackgroundWorkSummary: () => ({
+        activeChildAgents: 0,
+        runningBackgroundProcesses: 0,
+      }),
+      getAgentWaitingOn: () => 0,
+      getAgentLocalWaitingOn: () => 0,
     },
-    ["codex"],
-    (_provider, own) => own ?? {},
-  );
+    providerSnapshotManager: {
+      listRegisteredProviderIds: () => ["codex"],
+      peek: () => ({ modes: [] }) as never,
+    },
+  });
+  const base = projector.projectStored({
+    id: taskId,
+    provider: "codex",
+    cwd: "/project",
+    title: "Build",
+    createdAt: "2026-10-31T09:00:00Z",
+    updatedAt: "2026-10-31T10:00:00Z",
+    labels: {},
+    lastStatus: "closed",
+    config: null,
+  });
   let agents: AgentSnapshotPayload[] = [base];
   const archive = vi.fn(async (agentId: string) => ({
     agentId,

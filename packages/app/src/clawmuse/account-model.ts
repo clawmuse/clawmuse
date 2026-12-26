@@ -380,8 +380,7 @@ export class AccountModel {
     const offer = snapshot.state === "running" ? snapshot.offer : null;
     if (
       offer &&
-      (offer.pairing ||
-        offer.requiresAuthorization ||
+      ((offer.v === 2 && (offer.pairing || offer.requiresAuthorization)) ||
         !offer.relay.useTls ||
         !brand.relayEndpoints.some((endpoint) => endpoint === offer.relay.endpoint))
     )
@@ -487,11 +486,17 @@ export class AccountModel {
         )
           return;
         const device = this.state.devices.find((entry) => entry.serverId === serverId);
-        if (!device || device.offer.pairing) return;
-        const nextOffer: ConnectionOffer = {
-          ...device.offer,
-          relay: { endpoint: relay.endpoint, useTls: true },
-        };
+        if (!device || (device.offer.v === 2 && device.offer.pairing)) return;
+        const nextOffer: ConnectionOffer =
+          device.offer.v === 3
+            ? {
+                ...device.offer,
+                relay: { ...device.offer.relay, endpoint: relay.endpoint, useTls: true },
+              }
+            : {
+                ...device.offer,
+                relay: { endpoint: relay.endpoint, useTls: true },
+              };
         await this.request("/clawmuse/devices", { offer: nextOffer, label: device.label });
         this.publish({
           devices: this.state.devices.map((entry) =>
@@ -506,7 +511,7 @@ export class AccountModel {
       async () => {
         await this.ensureController();
         if (!this.state.account) throw new Error("请先登录 ClawMuse 账号。");
-        if (offer.pairing) throw new Error("配对邀请不能保存到账号设备目录。");
+        if (offer.v === 2 && offer.pairing) throw new Error("配对邀请不能保存到账号设备目录。");
         await this.request("/clawmuse/devices", { offer, label });
         await this.discover();
       },

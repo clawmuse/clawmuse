@@ -1,22 +1,26 @@
 import { densityText } from "@/styles/density";
 import {
+  isValidElement,
   useCallback,
   useMemo,
   useState,
   type PropsWithChildren,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   Pressable,
   Text,
   View,
+  type LayoutChangeEvent,
   type PressableStateCallbackType,
   type ViewStyle,
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Check, CheckCircle } from "@/components/icons/app-icons";
-import { AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
+import { bySizing } from "@/components/ui/control-sizing";
+import { EditingTextInput } from "@/components/ui/text-input";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isWeb } from "@/constants/platform";
@@ -73,10 +77,36 @@ export type ActionStatus = "idle" | "pending" | "success";
  *
  * It also carries the page's depth, so the two presentations cannot disagree about what a page is.
  */
-export function MenuPage({ depth, children }: PropsWithChildren<{ depth: number }>): ReactElement {
+function resolveMenuPageStyle(raw: boolean | "fill") {
+  if (raw === "fill") return styles.rawFillPage;
+  return raw ? styles.rawPage : styles.page;
+}
+
+export function MenuPage({
+  depth,
+  raw = false,
+  onContentEndLayout,
+  contentEndRef,
+  children,
+}: PropsWithChildren<{
+  depth: number;
+  raw?: boolean | "fill";
+  onContentEndLayout?: (event: LayoutChangeEvent) => void;
+  contentEndRef?: RefObject<View | null>;
+}>): ReactElement {
   return (
     <MenuDepthProvider value={depth}>
-      <View style={styles.page}>{children}</View>
+      <View style={resolveMenuPageStyle(raw)}>
+        {children}
+        {onContentEndLayout ? (
+          <View
+            ref={contentEndRef}
+            pointerEvents="none"
+            style={styles.rawEndMarker}
+            onLayout={onContentEndLayout}
+          />
+        ) : null}
+      </View>
     </MenuDepthProvider>
   );
 }
@@ -145,7 +175,7 @@ export function menuRowContentInset(theme: Theme): number {
  * (12pt padding, 32pt tall) and lands its text 4pt inside the labels above it, which is exactly
  * the misalignment a menu makes obvious.
  *
- * `AdaptiveTextInput` underneath, so a compact sheet gets `BottomSheetTextInput` and the keyboard
+ * `EditingTextInput` underneath, so a compact sheet gets `BottomSheetTextInput` and the keyboard
  * moves the sheet rather than covering it. That also means the compact presentation has to be a
  * sheet: `BottomSheetTextInput` outside a sheet has no context to read.
  */
@@ -175,7 +205,7 @@ export function MenuTextField({
   const fieldStyle = useMemo(() => [styles.field, focused ? styles.fieldFocused : null], [focused]);
   return (
     <View style={fieldStyle}>
-      <AdaptiveTextInput
+      <EditingTextInput
         initialValue={initialValue}
         onChangeText={onChangeText}
         onFocus={handleFocus}
@@ -285,6 +315,8 @@ export interface MenuItemProps {
   closeOnSelect?: boolean;
   testID?: string;
   tooltip?: string;
+  accessibilityLabel?: string;
+  "aria-busy"?: boolean;
 }
 
 export function MenuItem(props: PropsWithChildren<MenuItemProps>): ReactElement {
@@ -337,6 +369,8 @@ function MenuRow({
   closeOnSelect = true,
   testID,
   tooltip,
+  accessibilityLabel,
+  "aria-busy": ariaBusy,
   accessibilityRole,
 }: PropsWithChildren<
   MenuItemProps & { accessibilityRole: "menuitem" | "checkbox" }
@@ -409,6 +443,8 @@ function MenuRow({
       {...sheetKeyProps}
       testID={testID}
       accessibilityRole={accessibilityRole}
+      accessibilityLabel={accessibilityLabel}
+      aria-busy={ariaBusy}
       accessibilityState={accessibilityState}
       aria-checked={selected}
       // Popovers manage focus via arrow keys; compact sheets rely on the browser's Tab order.
@@ -424,16 +460,20 @@ function MenuRow({
         </View>
       ) : null}
       {leadingContent ? <View style={styles.leadingSlot(prominent)}>{leadingContent}</View> : null}
-      <View style={styles.itemContent}>
-        <Text numberOfLines={1} style={itemTextStyle}>
-          {label}
-        </Text>
-        {description && !isPending && !isSuccess ? (
-          <Text numberOfLines={2} style={styles.itemDescription}>
-            {description}
+      {isValidElement(label) ? (
+        <View style={styles.customItemContent}>{label}</View>
+      ) : (
+        <View style={styles.itemContent}>
+          <Text numberOfLines={1} style={itemTextStyle}>
+            {label}
           </Text>
-        ) : null}
-      </View>
+          {description && !isPending && !isSuccess ? (
+            <Text numberOfLines={2} style={styles.itemDescription}>
+              {description}
+            </Text>
+          ) : null}
+        </View>
+      )}
       {trailingContent ? <View style={styles.trailingSlot}>{trailingContent}</View> : null}
     </Pressable>
   );
@@ -456,6 +496,19 @@ const styles = StyleSheet.create((theme) => ({
   page: {
     paddingVertical: theme.spacing[1],
     gap: MENU_ROW_GAP,
+  },
+  rawPage: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 0,
+  },
+  rawFillPage: {
+    flex: 1,
+    minHeight: 0,
+  },
+  rawEndMarker: {
+    height: 0,
+    flexShrink: 0,
   },
   labelContainer: {
     paddingHorizontal: theme.spacing[3],
@@ -534,12 +587,12 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[2],
     paddingVertical: theme.spacing[1],
     borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.borderAccent,
     borderRadius: theme.borderRadius.md,
     backgroundColor: theme.colors.surface2,
   },
   fieldFocused: {
-    borderColor: theme.colors.borderAccent,
+    borderColor: theme.colors.borderFocus,
   },
   fieldInput: {
     flex: 1,
@@ -548,6 +601,8 @@ const styles = StyleSheet.create((theme) => ({
     lineHeight: Math.max(MENU_ITEM_LINE_HEIGHT, Math.round(theme.fontSize.base * 1.4)),
     paddingVertical: 0,
     paddingHorizontal: 0,
+    outlineWidth: 0,
+    outlineColor: "transparent",
   },
   itemProminent: {
     minHeight: 64,
@@ -577,10 +632,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   itemText: {
     ...densityText(theme, "label"),
-    lineHeight: {
-      xs: densityText(theme, "label").lineHeight.xs,
-      md: Math.max(MENU_ITEM_LINE_HEIGHT, Math.round(theme.fontSize.base * 1.4)),
-    },
+    lineHeight: bySizing({
+      touch: densityText(theme, "label").lineHeight.xs,
+      pointer: Math.max(MENU_ITEM_LINE_HEIGHT, Math.round(theme.fontSize.base * 1.4)),
+    }),
     color: theme.colors.foreground,
   },
   itemTextMuted: {
@@ -620,5 +675,11 @@ const styles = StyleSheet.create((theme) => ({
   itemContent: {
     flexShrink: 1,
     minWidth: 0,
+  },
+  customItemContent: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
   },
 }));

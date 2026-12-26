@@ -111,6 +111,47 @@ const zhCN: OpenProjectOnboardingResources = {
   },
 };
 
+const zhTW: OpenProjectOnboardingResources = {
+  title: "歡迎使用 ClawMuse",
+  subtitle: "讓 AI Agent 在你的電腦上寫程式，隨時用手機或電腦查看進度。",
+  heading: "開始使用",
+  progress: "已完成 {{done}}/{{total}}",
+  done: "已完成",
+  steps: {
+    providers: {
+      title: "連線 Agent",
+      description: "ClawMuse 會呼叫這台電腦上已安裝的 Claude Code、Codex 等",
+      ready_one: "{{count}} 個 Agent 可用",
+      ready: "{{count}} 個 Agent 可用",
+      ready_other: "{{count}} 個 Agent 可用",
+      action: "設定",
+    },
+    project: {
+      title: "新增專案",
+      description: "選一個程式碼資料夾，Agent 會在裡面工作",
+      ready_one: "已新增 {{count}} 個專案",
+      ready: "已新增 {{count}} 個專案",
+      ready_other: "已新增 {{count}} 個專案",
+      action: "新增專案",
+    },
+    task: {
+      title: "開始第一個任務",
+      description: "新增工作區，一句話告訴 Agent 要做什麼",
+      action: "新增工作區",
+    },
+  },
+  import: {
+    title: "已經在終端機裡用過 Claude Code 或 Codex？",
+    description: "匯入最近的對話，從上次停下的地方繼續。",
+    action: "匯入",
+  },
+  shortcuts: {
+    label: "快速鍵",
+    newWorkspace: "新增工作區",
+    search: "搜尋",
+  },
+};
+
 const ja: OpenProjectOnboardingResources = {
   title: "ClawMuse へようこそ",
   subtitle:
@@ -414,6 +455,7 @@ const ar: OpenProjectOnboardingResources = {
 export const openProjectOnboarding = {
   en: english,
   "zh-CN": zhCN,
+  "zh-TW": zhTW,
   ja,
   ko,
   es,

@@ -17,6 +17,7 @@ import { SidebarProjectEmptyState } from "./empty-states";
 const accountState = vi.hoisted(() => ({ account: { id: "alice" } as { id: string } | null }));
 vi.mock("@/clawmuse/account-provider", () => ({
   useClawMuseAccount: () => ({ state: accountState }),
+  useOptionalClawMuseAccountModel: () => ({ state: accountState }),
 }));
 
 function makeHost(serverId: string, label: string, endpoint?: string): HostProfile {

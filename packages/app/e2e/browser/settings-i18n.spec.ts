@@ -80,10 +80,10 @@ test("Settings language selector switches General labels", async ({ page }, test
   test.setTimeout(120_000);
 
   await gotoAppShell(page);
-  const accountButtons = page.getByTestId("clawmuse-open-account").filter({ hasText: /./ });
-  await expect(accountButtons).toHaveText(["Sign in to ClawMuse"]);
+  const accountButton = page.getByTestId("clawmuse-open-account").first();
+  await expect(accountButton).toHaveAccessibleName("Sign in to ClawMuse");
   await page.screenshot({ path: testInfo.outputPath("home-account-en.png") });
-  await page.getByTestId("clawmuse-open-account").first().click();
+  await accountButton.click();
   await expect(page.getByTestId("clawmuse-account-dialog")).toContainText("ClawMuse account");
   await expect(page.getByTestId("clawmuse-account")).toContainText("Email");
   await page.keyboard.press("Escape");
@@ -97,7 +97,7 @@ test("Settings language selector switches General labels", async ({ page }, test
   await page.getByRole("menuitem", { name: "简体中文 - Simplified Chinese", exact: true }).click();
 
   await expect(page.getByText("语言", { exact: true }).first()).toBeVisible();
-  await expect(accountButtons).toHaveText(["登录 ClawMuse"]);
+  await expect(accountButton).toHaveAttribute("aria-label", "登录 ClawMuse");
   await expect(page.getByTestId("clawmuse-account")).toContainText("ClawMuse 账号");
   await expect(page.getByTestId("clawmuse-account")).toContainText("邮箱");
   await page.screenshot({ path: testInfo.outputPath("account-zh.png") });
@@ -106,8 +106,30 @@ test("Settings language selector switches General labels", async ({ page }, test
   await page.getByRole("menuitem", { name: "English - 英语", exact: true }).click();
 
   await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
-  await expect(accountButtons).toHaveText(["Sign in to ClawMuse"]);
+  await expect(accountButton).toHaveAttribute("aria-label", "Sign in to ClawMuse");
   await expect(page.getByTestId("clawmuse-account")).toContainText("ClawMuse account");
+});
+
+test("Settings switches to Traditional Chinese and remembers it after reload", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  await gotoAppShell(page);
+  await openSettings(page);
+  await openSettingsSection(page, "general");
+  await page.getByRole("button", { name: "System", exact: true }).click();
+  await page.getByRole("menuitem", { name: "繁體中文 - Traditional Chinese", exact: true }).click();
+  await expect(page.getByText("語言", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "繁體中文", exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("settings-zh-TW.png") });
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "繁體中文", exact: true })).toBeVisible();
+  await expect(page.getByTestId("clawmuse-account")).toContainText("ClawMuse 帳號");
+  await expect(page.getByTestId("clawmuse-account")).toContainText("電子信箱");
+  await page.goto(buildSchedulesRoute());
+  await expect(page.getByTestId("schedules-empty")).toContainText("目前沒有執行中的排程");
+  await expect(page.getByTestId("schedules-empty-new")).toHaveText("新增排程");
 });
 
 test("Settings language selector switches to Korean", async ({ page }) => {
@@ -121,27 +143,16 @@ test("Settings language selector switches to Korean", async ({ page }) => {
   await page.getByRole("menuitem", { name: "한국어 - Korean", exact: true }).click();
 
   await expect(page.getByText("언어", { exact: true }).first()).toBeVisible();
-  await expect(page.getByTestId("clawmuse-open-account").filter({ hasText: /./ })).toHaveText([
+  await expect(page.getByTestId("clawmuse-open-account").first()).toHaveAttribute(
+    "aria-label",
     "ClawMuse 로그인",
-  ]);
+  );
   await expect(page.getByTestId("clawmuse-account")).toContainText("ClawMuse 계정");
 
   await page.getByRole("button", { name: "한국어", exact: true }).click();
   await page.getByRole("menuitem", { name: "English - 영어", exact: true }).click();
 
   await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
-});
-
-test("Compact home account entry uses the app language", async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await gotoAppShell(page);
-
-  const accountButton = page.getByTestId("clawmuse-open-account").filter({ visible: true });
-  await expect(accountButton).toBeVisible();
-  await expect(accountButton).toHaveText("Sign in to ClawMuse");
-  await page.screenshot({ path: testInfo.outputPath("home-account-compact.png") });
-  await accountButton.click();
-  await expect(page.getByTestId("clawmuse-account")).toBeVisible();
 });
 
 test("Schedules empty state and editor use Chinese on desktop and compact layouts", async ({
@@ -182,7 +193,9 @@ test("Schedules empty state and editor use Chinese on desktop and compact layout
     await page.getByTestId("schedule-cadence-preset-trigger").click();
     await page.getByTestId("schedule-cadence-preset-weekdays-9").click();
     await expect(page.getByTestId("cadence-cron-expression")).toHaveValue("0 9 * * 1-5");
-    await expect(page.getByTestId("schedule-cadence-preset-trigger")).toContainText("工作日 9:00");
+    await expect(page.getByTestId("schedule-cadence-preset-trigger")).toContainText(
+      "周一至周五 9:00",
+    );
     await page.getByTestId("cadence-cron-expression").fill("60 * * * *");
     await expect(page.getByText("分钟值无效", { exact: true })).toBeVisible();
     await expect(page.getByTestId("schedule-form-submit")).toBeDisabled();

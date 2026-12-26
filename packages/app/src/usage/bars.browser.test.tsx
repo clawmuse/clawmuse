@@ -50,7 +50,14 @@ it("translates mounted usage rows when the language changes", async () => {
           pinLabel=""
           pinTestID=""
         />
-        <UsageBalanceBar balance={balance} />
+        <UsageBalanceBar
+          balance={balance}
+          pinnable={false}
+          pinned={false}
+          onTogglePin={ignorePin}
+          pinLabel=""
+          pinTestID=""
+        />
       </>,
     ),
   );

@@ -4,9 +4,11 @@ import type { DaemonClient as InternalDaemonClient } from "@getpaseo/client/inte
 import { decodeWorkspaceIdFromPathSegment } from "@/utils/host-routes";
 import { connectDaemonClient, loadProtocolSchemas } from "./daemon-client-loader";
 import { daemonWsRoutePattern } from "./daemon-port";
+import { parseWsJsonFrame } from "./ws-frames";
 import { projectEquivalenceViewKey } from "./project-view-key";
 import { expectWorkspaceHeader } from "./workspace-ui";
 import { withProjectOwnership } from "./project-ownership";
+import { expectComposerText } from "./composer";
 
 type NewWorkspaceDaemonClient = Pick<
   InternalDaemonClient,
@@ -26,12 +28,14 @@ type NewWorkspaceDaemonClient = Pick<
   | "installDirectoryPlugin"
   | "installPluginSource"
   | "invokePluginRpc"
+  | "deleteWorkspaceLabel"
   | "disablePlugin"
   | "enablePlugin"
   | "inspectWorkspaceRecovery"
   | "listProjects"
   | "listPlugins"
   | "listTerminals"
+  | "listWorkspaceLabels"
   | "on"
   | "patchDaemonConfig"
   | "removeProject"
@@ -70,7 +74,7 @@ async function openedProjectFromWorkspace(
 ): Promise<OpenedProject> {
   const payload = await client.listProjects();
   const project = payload.projects.find((candidate) => candidate.projectId === workspace.projectId);
-  if (!project?.projectKey) {
+  if (!project?.projectKey || !workspace.projectId || !workspace.projectDisplayName) {
     throw new Error(`Project ${workspace.projectId} has no project key`);
   }
   return {
@@ -296,7 +300,7 @@ export async function fillNewWorkspaceDraft(page: Page, draft: string): Promise<
 }
 
 export async function expectNewWorkspaceDraft(page: Page, draft: string): Promise<void> {
-  await expect(page.getByRole("textbox", { name: "Message agent..." })).toHaveValue(draft);
+  await expectComposerText(page.getByRole("textbox", { name: "Message agent..." }), draft);
 }
 
 export async function selectNewWorkspaceHost(page: Page, hostLabel: string): Promise<void> {
@@ -304,7 +308,7 @@ export async function selectNewWorkspaceHost(page: Page, hostLabel: string): Pro
   await trigger.click();
   await page
     .getByTestId(/^new-workspace-host-picker-option-/)
-    .and(page.getByRole("button", { name: hostLabel, exact: true }))
+    .and(page.getByRole("option", { name: hostLabel, exact: true }))
     .click();
   await expect(trigger).toContainText(hostLabel);
 }
@@ -389,6 +393,21 @@ export async function submitNewWorkspaceDraft(page: Page): Promise<void> {
   await createButton.click();
 }
 
+export async function submitNewWorkspaceEmpty(page: Page): Promise<void> {
+  await page.getByTestId("new-workspace-launch-trigger").click();
+  const menu = page.getByTestId("new-workspace-launch-menu");
+  await expect(menu).toBeVisible({ timeout: 30_000 });
+  const option = page.getByTestId("new-workspace-launch-option-blank");
+  await expect(option).toBeVisible({ timeout: 30_000 });
+  await option.click();
+  await expect(menu).toHaveCount(0);
+  const submit = page
+    .locator('[data-testid="message-input-root"]:visible')
+    .getByTestId("new-workspace-launch-submit");
+  await expect(submit).toBeEnabled({ timeout: 30_000 });
+  await submit.click();
+}
+
 export async function openStartingRefPicker(page: Page): Promise<void> {
   const trigger = page.getByTestId("new-workspace-ref-picker-trigger");
   await expect(trigger).toBeVisible({ timeout: 30_000 });
@@ -419,7 +438,7 @@ export async function searchAndSelectBranchInPicker(page: Page, name: string): P
 // Ref picker rows are named for a user: "main, origin branch" is the upstream copy and
 // "main, local branch, 2 commits ahead of origin main" is the local one.
 export function startingRefRow(page: Page, accessibleName: string) {
-  return page.getByRole("button", { name: accessibleName, exact: true });
+  return page.getByRole("option", { name: accessibleName, exact: true });
 }
 
 export async function expectStartingRefRows(page: Page, accessibleNames: string[]): Promise<void> {
@@ -560,12 +579,7 @@ export async function assertNewWorkspaceSidebarAndHeader(
 type WebSocketMessage = string | Buffer;
 
 function parseWebSocketJson(message: WebSocketMessage): unknown {
-  const rawMessage = typeof message === "string" ? message : message.toString("utf8");
-  try {
-    return JSON.parse(rawMessage);
-  } catch {
-    return null;
-  }
+  return parseWsJsonFrame(message);
 }
 
 export async function loadSessionMessageReaders() {
@@ -746,8 +760,10 @@ export async function delayBrowserWorkspaceCreatedResponse(
 
 export interface BranchSuggestionsControl {
   release(): void;
-  waitForRequest(): Promise<void>;
-  waitForResponse(): Promise<void>;
+  /** Queues responses again until the next `release()`. */
+  hold(): void;
+  /** Resolves once, when the daemon first replies. A later `hold()` does not re-arm it. */
+  waitForFirstResponse(): Promise<void>;
 }
 
 /**
@@ -763,12 +779,8 @@ export async function watchBrowserBranchSuggestions(
   const daemonPortPattern = daemonWsRoutePattern();
   const delayedForwards: Array<() => void> = [];
   let releaseRequested = !options.hold;
-  let resolveRequest: (() => void) | null = null;
   let resolveResponse: (() => void) | null = null;
-  const requestSeen = new Promise<void>((resolve) => {
-    resolveRequest = resolve;
-  });
-  const responseSeen = new Promise<void>((resolve) => {
+  const firstResponseSeen = new Promise<void>((resolve) => {
     resolveResponse = resolve;
   });
 
@@ -776,10 +788,6 @@ export async function watchBrowserBranchSuggestions(
     const server = ws.connectToServer();
 
     ws.onMessage((message) => {
-      const sessionMessage = frames.client(message);
-      if (sessionMessage?.type === "branch_suggestions_request") {
-        resolveRequest?.();
-      }
       server.send(message);
     });
 
@@ -803,8 +811,10 @@ export async function watchBrowserBranchSuggestions(
         forward();
       }
     },
-    waitForRequest: () => requestSeen,
-    waitForResponse: () => responseSeen,
+    hold() {
+      releaseRequested = false;
+    },
+    waitForFirstResponse: () => firstResponseSeen,
   };
 }
 

@@ -22,7 +22,7 @@ const LABEL_LINE = 20;
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 export interface HostFilterProps {
-  hosts: HostPickerHost[];
+  hosts: readonly HostPickerHost[];
   selectedHost: string;
   onSelectHost: (serverId: string) => void;
   /**
@@ -34,8 +34,9 @@ export interface HostFilterProps {
    * Hang the trigger into the surrounding padding, for a trigger that leads a column such as a
    * modal body: its leading glyph's ink sits on the content rail and it adds only a label line to
    * the column, so the column's own gap sets the rhythm. The frame still grows outward on hover.
+   * `"end"` hangs a trigger that ends a row, so its chevron sits on the trailing rail.
    */
-  hang?: boolean;
+  hang?: boolean | "end";
   triggerTestID?: string;
   hostOptionTestID?: (serverId: string) => string;
 }
@@ -70,7 +71,12 @@ export function HostFilter({
   const handleFilterOpen = useCallback(() => setIsFilterOpen(true), []);
   const showsAllHosts = selectedHost === ALL_HOSTS_OPTION_ID;
   const slotStyle = useMemo(
-    () => [styles.triggerSlot, hang && styles.triggerSlotHang, hang && styles.glyphHang],
+    () => [
+      styles.triggerSlot,
+      hang && styles.triggerSlotHang,
+      hang === true && styles.glyphHang,
+      hang === "end" && styles.chevronHang,
+    ],
     [hang],
   );
 
@@ -149,6 +155,9 @@ const styles = StyleSheet.create((theme) => ({
   // Hangs the padding, so the leading glyph's box sits on the rail.
   glyphHang: {
     marginLeft: -theme.spacing[2],
+  },
+  chevronHang: {
+    marginRight: -theme.spacing[2],
   },
   // The Settings host trigger: a borderless row that fills on hover and press.
   trigger: {

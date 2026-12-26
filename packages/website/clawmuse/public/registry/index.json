@@ -100,20 +100,20 @@
       },
       "repository": {
         "url": "https://github.com/endvin/clawmuse-plugins",
-        "commit": "79cd9bf94dce9b6aeb2e05b7f9c5a813579e6e1b"
+        "commit": "119588e865ace4390010603726b72143a06ea55a"
       },
       "artifact": {
         "kind": "git",
         "remote": "https://github.com/endvin/clawmuse-plugins.git",
-        "commit": "79cd9bf94dce9b6aeb2e05b7f9c5a813579e6e1b",
+        "commit": "119588e865ace4390010603726b72143a06ea55a",
         "pluginPath": "usage-auto-resume"
       },
       "media": [
-        "https://raw.githubusercontent.com/endvin/clawmuse-plugins/79cd9bf94dce9b6aeb2e05b7f9c5a813579e6e1b/usage-auto-resume/assets/auto-resume.png"
+        "https://raw.githubusercontent.com/endvin/clawmuse-plugins/119588e865ace4390010603726b72143a06ea55a/usage-auto-resume/assets/auto-resume.png"
       ],
       "submittedAt": "2026-12-11T08:44:47Z",
-      "reviewedAt": "2026-12-18T02:04:55Z",
-      "updatedAt": "2026-12-18T02:04:55Z",
+      "reviewedAt": "2026-12-25T01:50:42Z",
+      "updatedAt": "2026-12-25T01:50:42Z",
       "publishedAt": "2026-12-11T08:44:47Z"
     },
     {
@@ -157,5 +157,5 @@
     }
   ],
   "featured": ["clawmuse/device-preview"],
-  "generatedAt": "2026-12-23T13:00:53Z"
+  "generatedAt": "2026-12-25T01:50:42Z"
 }

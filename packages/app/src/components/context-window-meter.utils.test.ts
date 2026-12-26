@@ -83,6 +83,34 @@ describe("buildTokenSpeedFigures", () => {
     });
     expect(figures).toMatchObject({ current: null, peak: null, low: null, sessionAverage: null });
   });
+
+  it("includes an active turn paused on tools in the session average while hiding current rate", () => {
+    const figures = buildTokenSpeedFigures(
+      {
+        rate: 50,
+        average: 50,
+        tokens: 500,
+        elapsedMs: 10_000,
+        streaming: false,
+        peak: 95,
+        low: 35,
+        sessionTokens: 1_500,
+        sessionElapsedMs: 30_000,
+      },
+      true,
+    );
+    expect(figures).toEqual({
+      current: null,
+      turnAverage: "50",
+      peak: "95",
+      low: "35",
+      turnTokens: "500",
+      turnElapsed: "10s",
+      sessionAverage: "50",
+      sessionTokens: "2k",
+      sessionElapsed: "40s",
+    });
+  });
 });
 
 describe("context window meter formatting", () => {

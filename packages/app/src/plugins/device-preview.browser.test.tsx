@@ -29,7 +29,8 @@ const props = {
   context: "workspace" as const,
   params: {},
   revision: 0,
-  tab: { id: "preview", state: undefined, setState() {}, setModified() {} },
+  openScreen() {},
+  tab: { id: "preview", state: undefined, setState() {}, setTitle() {}, setModified() {} },
 };
 let root: Root, container: HTMLDivElement, queries: QueryClient;
 beforeEach(() => {

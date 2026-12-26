@@ -14,15 +14,11 @@ export interface CadencePresetOption {
 export const CUSTOM_CRON_PRESET_ID = "custom";
 
 export const CADENCE_PRESET_OPTIONS: CadencePresetOption[] = [
-  {
-    id: "every-minute",
-    labelKey: "schedules.cadence.presets.every-minute",
-    expression: "* * * * *",
-  },
-  { id: "every-hour", labelKey: "schedules.cadence.presets.every-hour", expression: "0 * * * *" },
-  { id: "daily-9", labelKey: "schedules.cadence.presets.daily-9", expression: "0 9 * * *" },
-  { id: "weekdays-9", labelKey: "schedules.cadence.presets.weekdays-9", expression: "0 9 * * 1-5" },
-  { id: "mondays-9", labelKey: "schedules.cadence.presets.mondays-9", expression: "0 9 * * 1" },
+  { id: "every-minute", labelKey: "schedules.minute", expression: "* * * * *" },
+  { id: "every-hour", labelKey: "schedules.hour", expression: "0 * * * *" },
+  { id: "daily-9", labelKey: "schedules.dailyAtNine", expression: "0 9 * * *" },
+  { id: "weekdays-9", labelKey: "schedules.weekdaysAtNine", expression: "0 9 * * 1-5" },
+  { id: "mondays-9", labelKey: "schedules.mondaysAtNine", expression: "0 9 * * 1" },
 ];
 
 export function resolveCronPresetId(cadence: CronCadence): string {
@@ -40,9 +36,8 @@ export function resolveCronPresetDisplay(
   const preset = CADENCE_PRESET_OPTIONS.find(
     (option) => option.id === resolveCronPresetId(cadence),
   );
-  return { label: t(preset?.labelKey ?? "schedules.cadence.presets.custom") };
+  return { label: t(preset?.labelKey ?? "schedules.custom") };
 }
-
 export function normalizeScheduleFormCadence(
   cadence: ScheduleCadence,
   timezone: string,

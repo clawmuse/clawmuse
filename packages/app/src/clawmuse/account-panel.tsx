@@ -78,9 +78,14 @@ export function ClawMuseAccountPanel({
 
 function AccountUnavailableView({ showTitle }: { showTitle: boolean }) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   return (
     <View style={styles.panel} testID="clawmuse-account-update-required">
-      {showTitle ? <Text style={styles.panelTitle}>{t("clawmuseAccount.title")}</Text> : null}
+      {showTitle ? (
+        <Text style={[styles.panelTitle, isCompact ? styles.panelTitleCompact : null]}>
+          {t("clawmuseAccount.title")}
+        </Text>
+      ) : null}
       <View style={[settingsStyles.card, styles.cardBody]}>
         <Text style={styles.hint}>{t("clawmuseAccount.unavailable")}</Text>
       </View>
@@ -91,10 +96,13 @@ function AccountUnavailableView({ showTitle }: { showTitle: boolean }) {
 function AccountPanelBody({ showTitle }: { showTitle: boolean }) {
   const { t } = useTranslation();
   const { state } = useClawMuseAccount();
+  const isCompact = useIsCompactFormFactor();
   return (
     <View style={styles.bodyStack}>
       {showTitle && state.account ? (
-        <Text style={styles.panelTitle}>{t("clawmuseAccount.title")}</Text>
+        <Text style={[styles.panelTitle, isCompact ? styles.panelTitleCompact : null]}>
+          {t("clawmuseAccount.title")}
+        </Text>
       ) : null}
       {state.account && state.error ? <AccountErrorBanner message={state.error} /> : null}
       {state.account ? (
@@ -161,12 +169,20 @@ function SignedInAccountView({ email }: { email: string }) {
 function AccountDevicesSection() {
   const { t } = useTranslation();
   const { model, state } = useClawMuseAccount();
+  const isCompact = useIsCompactFormFactor();
   const showConnectLocal = shouldUseDesktopDaemon();
   return (
     <View style={styles.devicesGroup}>
       <View style={styles.devicesHeader}>
         <View style={styles.devicesTitleRow}>
-          <Text style={settingsStyles.sectionHeaderTitle}>{t("devices.title")}</Text>
+          <Text
+            style={[
+              settingsStyles.sectionHeaderTitle,
+              isCompact ? settingsStyles.sectionHeaderTitleCompact : null,
+            ]}
+          >
+            {t("devices.title")}
+          </Text>
           {state.devices.length > 0 ? (
             <Text style={styles.devicesCount}>{state.devices.length}</Text>
           ) : null}
@@ -205,7 +221,9 @@ function AccountDevicesSection() {
               bordered={index > 0}
               serverId={device.serverId}
               label={device.label}
-              requiresAuthorization={device.offer.requiresAuthorization === true}
+              requiresAuthorization={
+                device.offer.v === 2 && device.offer.requiresAuthorization === true
+              }
               accountAuthorization={device.accountAuthorization === true}
             />
           ))
@@ -246,7 +264,7 @@ function AccountAuthForm({ showCardTitle }: { showCardTitle: boolean }) {
     if (
       result.account &&
       result.devices.length === 1 &&
-      !result.devices[0]!.offer.requiresAuthorization &&
+      !(result.devices[0]!.offer.v === 2 && result.devices[0]!.offer.requiresAuthorization) &&
       !result.error
     ) {
       router.replace(buildHostRootRoute(result.devices[0]!.serverId));
@@ -720,7 +738,10 @@ const styles = StyleSheet.create((theme) => ({
   panelTitle: {
     color: theme.colors.foreground,
     ...densityText(theme, "title"),
-    fontWeight: { xs: theme.fontWeight.semibold, md: theme.fontWeight.medium },
+    fontWeight: theme.fontWeight.medium,
+  },
+  panelTitleCompact: {
+    fontWeight: theme.fontWeight.semibold,
   },
   cardBody: {
     padding: theme.spacing[4],

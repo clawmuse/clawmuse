@@ -8,6 +8,7 @@ import {
   normalizeAppSettings,
   type AppSettings,
 } from "@/hooks/use-settings/storage";
+import { resolveAppleSpeechLocale } from "./apple-speech-locale";
 import { isAppleVoiceInputSelected } from "./apple-input";
 
 export interface VoiceInputPreference {
@@ -32,7 +33,7 @@ export function useVoiceInputPreference(): VoiceInputPreference {
     const normalized = normalizeAppSettings(data);
     return {
       voiceInputSource: normalized.voiceInputSource,
-      appleSpeechLocale: normalized.appleSpeechLocale,
+      appleSpeechLocale: resolveAppleSpeechLocale(normalized),
       isAppleLocalDictation: isAppleVoiceInputSelected(normalized.voiceInputSource),
       isLoaded: data !== undefined,
     };
@@ -54,7 +55,7 @@ export async function resolveCurrentVoiceInputPreference(current: VoiceInputPref
   const stored = await loadAppSettingsFromStorage();
   return {
     voiceInputSource: stored.voiceInputSource,
-    appleSpeechLocale: stored.appleSpeechLocale,
+    appleSpeechLocale: resolveAppleSpeechLocale(stored),
     isAppleLocalDictation: isAppleVoiceInputSelected(stored.voiceInputSource),
   };
 }

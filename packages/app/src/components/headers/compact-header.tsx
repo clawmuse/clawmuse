@@ -6,6 +6,7 @@ import { ArrowLeft } from "@/components/icons/app-icons";
 import { CompactBackIcon } from "@/components/headers/compact-back-icon";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { GlassSurface } from "@/components/ui/glass-surface";
@@ -13,9 +14,15 @@ import {
   IconButtonChromeProvider,
   mutedIconColorMapping,
 } from "@/components/ui/icon-button-chrome";
-import { HEADER_INNER_HEIGHT, HEADER_TOP_PADDING_MOBILE } from "@/constants/layout";
+import {
+  HEADER_INNER_HEIGHT,
+  compactHeaderInnerHeight,
+  HEADER_TOP_PADDING_MOBILE,
+} from "@/constants/layout";
 import { compactChrome } from "@/constants/compact-chrome";
+import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import { densityText } from "@/styles/density";
+import { WindowChromeSafeArea } from "@/utils/desktop-window";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { useTopBand } from "@/window-layout";
 
@@ -37,12 +44,15 @@ interface CompactHeaderProps {
   loading?: boolean;
   /** Icon actions inherit the island chrome through the shared button primitives. */
   actions?: ReactNode;
+  testID?: string;
 }
 
 /**
- * The phone header keeps navigation and actions in separate islands. On iOS the system glass
- * owns each island's contour; the row stays transparent over the floating header's fade. In a
- * window's top band it takes the top bar's place.
+ * The phone header keeps navigation and actions in separate islands, with the title left-aligned
+ * between them. On iOS the system glass owns each island's contour; the row stays transparent
+ * over the floating header's fade. The mobile row height comes from the window font scale, the
+ * same value the shell layout reserves for it. In a window's top band it takes the top bar's
+ * place, and the column hosting it reserves any window-chrome corner it owns.
  */
 export function CompactHeader({
   navigation,
@@ -53,9 +63,10 @@ export function CompactHeader({
   subtitle,
   loading = false,
   actions,
+  testID,
 }: CompactHeaderProps) {
   const insets = useSafeAreaInsets();
-  // Reserve the system status bar once, with no extra gap above the controls.
+  const { fontScale } = useViewportSnapshot();
   const inTopBand = useTopBand() !== null;
   const usesTitlebarHeight = inTopBand || inDesktopTitlebar;
   const rootStyle = useMemo(
@@ -73,36 +84,44 @@ export function CompactHeader({
 
   return (
     <IconButtonChromeProvider value="header-island">
-      <View style={rootStyle}>
-        <View
-          style={[
-            usesTitlebarHeight ? styles.titlebarRow : styles.row,
-            inDesktopTitlebar && styles.desktopTitlebarDividerSpace,
-          ]}
-        >
-          <View style={styles.navigationIsland}>
-            <GlassSurface
-              style={[StyleSheet.absoluteFill, styles.island]}
-              pointerEvents="none"
-              isInteractive
-            />
-            {navigation === "menu" ? (
-              <SidebarMenuToggle compactBackAppearance={compactChrome.nativeGlass} />
-            ) : (
-              <BackButton onBack={onBack} />
-            )}
+      <TitlebarDragSurface style={styles.chromeContainer}>
+        <WindowChromeSafeArea placement="inline">
+          <View style={rootStyle} testID={testID}>
+            <View
+              style={[
+                usesTitlebarHeight
+                  ? styles.titlebarRow
+                  : [styles.row, { height: compactHeaderInnerHeight(fontScale) }],
+                inDesktopTitlebar && styles.desktopTitlebarDividerSpace,
+              ]}
+            >
+              <View style={styles.navigationIsland}>
+                <GlassSurface
+                  style={[StyleSheet.absoluteFill, styles.island]}
+                  pointerEvents="none"
+                  isInteractive
+                />
+                {navigation === "menu" ? (
+                  <SidebarMenuToggle compactBackAppearance={compactChrome.nativeGlass} />
+                ) : (
+                  <BackButton onBack={onBack} />
+                )}
+              </View>
+              <View style={styles.titleGroup}>
+                <CompactHeaderTitle
+                  loading={loading}
+                  title={title}
+                  titleTestID={titleTestID}
+                  subtitle={subtitle}
+                />
+              </View>
+              {actions ? (
+                <GlassSurface style={[styles.island, styles.actionsIsland]}>{actions}</GlassSurface>
+              ) : null}
+            </View>
           </View>
-          <View style={styles.titleGroup}>
-            <CompactHeaderTitle
-              loading={loading}
-              title={title}
-              titleTestID={titleTestID}
-              subtitle={subtitle}
-            />
-          </View>
-          {actions ? <GlassSurface style={styles.island}>{actions}</GlassSurface> : null}
-        </View>
-      </View>
+        </WindowChromeSafeArea>
+      </TitlebarDragSurface>
     </IconButtonChromeProvider>
   );
 }
@@ -112,7 +131,9 @@ function CompactHeaderTitle({
   title,
   titleTestID,
   subtitle,
-}: Pick<CompactHeaderProps, "title" | "titleTestID" | "subtitle"> & { loading: boolean }) {
+}: Pick<CompactHeaderProps, "title" | "titleTestID" | "subtitle"> & {
+  loading: boolean;
+}) {
   if (loading) {
     return <View style={styles.titleSkeleton} />;
   }
@@ -161,6 +182,9 @@ function BackButton({ onBack }: { onBack?: () => void }) {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  chromeContainer: {
+    position: "relative",
+  },
   root: {
     paddingHorizontal: compactChrome.horizontalInset,
   },
@@ -206,6 +230,12 @@ const styles = StyleSheet.create((theme) => ({
     height: compactChrome.controlSize,
     alignItems: "center",
     justifyContent: "center",
+  },
+  actionsIsland: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 1,
+    minWidth: 0,
   },
   title: {
     ...densityText(theme, "label"),

@@ -22,29 +22,49 @@ export interface StatusProbe {
   invalidate(launch: ProviderLaunch): void;
 }
 
-export type AntigravityModeId = "default" | "accept-edits" | "plan" | "full-access";
+export type AntigravityModeId = "default" | "accept-edits" | "auto" | "plan" | "full-access";
 
 export const DEFAULT_MODE: AntigravityModeId = "default";
 
+// Bump whenever mode metadata (permissionTier/icons/modes) changes so disk-cached catalogs refresh.
+const MODE_CATALOG_CACHE_VERSION = "mode-tiers:3";
+
+// ACP modes carry no permission tier, and constrained agents cannot launch an unclassified mode.
+// As of agy 1.5.25, plan only adds planning instructions: it asks before edits and commands like
+// default does and runs them once approved, so it is "safe" rather than the read-only "planning".
+// auto is "dangerous" because it writes files outside the workspace without asking, while staying
+// attended (isUnattended: false) with neutral display color so warning color remains reserved for
+// unattended full-access.
 export const modes: readonly ProviderMode[] = [
   {
     id: "default",
-    icon: "ShieldCheck",
+    icon: "Shield",
     colorTier: "safe",
+    permissionTier: "safe",
     label: "Default",
     description: "Asks for permission before running shell commands or editing files.",
   },
   {
     id: "accept-edits",
-    icon: "ShieldAlert",
+    icon: "ShieldPlus",
     colorTier: "moderate",
+    permissionTier: "moderate",
     label: "Accept edits",
     description: "Automatically approves file edits and asks before running shell commands.",
   },
   {
+    id: "auto",
+    icon: "ShieldAlert",
+    permissionTier: "dangerous",
+    isUnattended: false,
+    label: "Auto",
+    description: "Automatically executes actions within Antigravity's autonomous policy.",
+  },
+  {
     id: "plan",
-    icon: "ShieldCheck",
+    icon: "ShieldEllipsis",
     colorTier: "planning",
+    permissionTier: "safe",
     label: "Plan",
     description: "Plans carefully before executing a task.",
   },
@@ -52,11 +72,25 @@ export const modes: readonly ProviderMode[] = [
     id: "full-access",
     icon: "ShieldOff",
     colorTier: "dangerous",
+    permissionTier: "dangerous",
     label: "Full access",
     description: "Automatically approves all tool calls and shell commands without asking.",
     isUnattended: true,
   },
 ];
+
+export function antigravityLoadReplayEndsAtResponse(
+  agentInfo: Readonly<Record<string, unknown>> | null | undefined,
+): boolean {
+  if (agentInfo?.name !== "Antigravity ACP Server" || typeof agentInfo.version !== "string") {
+    return false;
+  }
+  // Accept optional semver prerelease/build suffix (e.g. 1.5.30-beta.1) as well as bare x.y.z.
+  const version = /^(\d+)\.(\d+)\.(\d+)(?:[-+].+)?$/.exec(agentInfo.version);
+  if (!version) return false;
+  const [, major, minor, patch] = version.map(Number);
+  return major! > 1 || (major === 1 && (minor! > 5 || (minor === 5 && patch! >= 15)));
+}
 
 export function launchCacheKey(launch: ProviderLaunch, credential?: unknown): string {
   const env = Object.entries(launch.env).sort(([left], [right]) => left.localeCompare(right));
@@ -64,8 +98,8 @@ export function launchCacheKey(launch: ProviderLaunch, credential?: unknown): st
     .update(
       JSON.stringify(
         credential === undefined
-          ? [launch.command, launch.args, env]
-          : [launch.command, launch.args, env, credential],
+          ? [MODE_CATALOG_CACHE_VERSION, launch.command, launch.args, env]
+          : [MODE_CATALOG_CACHE_VERSION, launch.command, launch.args, env, credential],
       ),
     )
     .digest("hex");

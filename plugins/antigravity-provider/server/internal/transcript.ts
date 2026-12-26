@@ -20,6 +20,7 @@ export interface TranscriptStep {
   inputTokens?: number;
   cacheReadTokens?: number;
   outputTokens?: number;
+  thoughtTokens?: number;
   toolCalls: TranscriptToolCall[];
 }
 
@@ -367,6 +368,8 @@ function assignOptionalStepFields(step: TranscriptStep, obj: Record<string, unkn
   if (typeof obj.input_tokens === "number") step.inputTokens = obj.input_tokens;
   if (typeof obj.cache_read_tokens === "number") step.cacheReadTokens = obj.cache_read_tokens;
   if (typeof obj.output_tokens === "number") step.outputTokens = obj.output_tokens;
+  if (typeof obj.thought_tokens === "number") step.thoughtTokens = obj.thought_tokens;
+  else if (typeof obj.reasoning_tokens === "number") step.thoughtTokens = obj.reasoning_tokens;
 }
 
 const STRING_PRESERVED_ARG_KEYS = new Set([

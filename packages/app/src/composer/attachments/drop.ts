@@ -1,11 +1,11 @@
 import {
-  getMimeTypeFromPath,
   isRasterImageFile,
   isRasterImagePath,
   resolveRasterImageMimeType,
 } from "@/attachments/file-types";
+import { readDesktopFileBytes } from "@/attachments/read-desktop-file-bytes";
 import {
-  readDesktopFileBytes,
+  selectedFileFromDesktopPath,
   selectedFileFromWebFile,
   type SelectedFile,
 } from "@/attachments/selected-file";
@@ -13,7 +13,7 @@ import type { DroppedItem } from "@/components/file-drop/types";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 
 interface DroppedAttachmentsRuntime {
-  readDesktopFileBytes(path: string): Promise<Uint8Array>;
+  readDesktopFileBytes(path: string, maxBytes: number | null): Promise<Uint8Array>;
 }
 
 const defaultRuntime: DroppedAttachmentsRuntime = {
@@ -46,15 +46,10 @@ export function droppedItemsToSelectedFiles(
       continue;
     }
 
-    if (isRasterImagePath(item.path)) {
+    if (item.isDirectory || isRasterImagePath(item.path)) {
       continue;
     }
-    const path = item.path;
-    files.push({
-      fileName: fileNameFromPath(path),
-      mimeType: getMimeTypeFromPath(path),
-      readBytes: () => runtime.readDesktopFileBytes(path),
-    });
+    files.push(selectedFileFromDesktopPath(item.path, runtime.readDesktopFileBytes));
   }
 
   return files;

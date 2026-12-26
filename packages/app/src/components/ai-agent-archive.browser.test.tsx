@@ -8,7 +8,7 @@ import type { AgentArchiveReview, MutableDaemonConfig } from "@getpaseo/protocol
 import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { i18n } from "@/i18n/i18next";
-import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { AiAgentArchiveButton, AiAgentArchiveSheet } from "./ai-agent-archive";
 
 interface MockHostSession {
@@ -102,6 +102,7 @@ vi.mock("@/stores/session-store", () => {
 });
 
 vi.mock("@/stores/navigation-active-workspace-store", () => ({
+  navigateToWorkspace: vi.fn(),
   useActiveWorkspaceSelection: () => null,
   useLastWorkspaceSelection: () => fixture.lastWorkspace,
 }));
@@ -144,9 +145,13 @@ vi.mock("@/utils/navigate-to-agent", () => ({
   navigateToAgent: fixture.navigate,
 }));
 
-vi.mock("expo-router", () => ({
-  router: { push: fixture.push },
-}));
+vi.mock("expo-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("expo-router")>();
+  return {
+    ...actual,
+    router: { ...actual.router, push: fixture.push },
+  };
+});
 
 let root: Root;
 let container: HTMLDivElement;
@@ -245,9 +250,9 @@ function mount() {
   act(() =>
     root.render(
       <QueryClientProvider client={client}>
-        <KeyboardActionDispatcherProvider>
+        <CoreRegistriesProvider>
           <AiAgentArchiveSheet onClose={close} />
-        </KeyboardActionDispatcherProvider>
+        </CoreRegistriesProvider>
       </QueryClientProvider>,
     ),
   );
@@ -837,9 +842,11 @@ it("minimizes the sheet without stopping an in-flight batch and restores preserv
 
   act(() =>
     root.render(
-      <QueryClientProvider client={client}>
-        <AiAgentArchiveButton />
-      </QueryClientProvider>,
+      <CoreRegistriesProvider>
+        <QueryClientProvider client={client}>
+          <AiAgentArchiveButton />
+        </QueryClientProvider>
+      </CoreRegistriesProvider>,
     ),
   );
 

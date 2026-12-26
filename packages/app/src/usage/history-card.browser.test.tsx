@@ -1,9 +1,10 @@
 import React, { act, useMemo, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { within } from "@testing-library/dom";
 import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createRegistriesRoot } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
 import type { UsageDisplay } from "./display";
 import { UsageHistoryCard } from "./history-card";
@@ -51,7 +52,7 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
   container = document.createElement("div");
   document.body.appendChild(container);
-  root = createRoot(container);
+  root = createRegistriesRoot(container);
 });
 afterEach(async () => {
   act(() => root.unmount());

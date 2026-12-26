@@ -54,6 +54,7 @@ export interface SherpaSileroVadSessionConfig {
   bufferSizeInSeconds?: number;
   confirmMs?: number;
   silenceMs?: number;
+  loadNative?: () => Pick<ReturnType<typeof loadSherpaOnnxNode>, "Vad" | "CircularBuffer">;
 }
 
 type VadPhase =
@@ -79,6 +80,7 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
   constructor(params: {
     logger: { debug: (...args: unknown[]) => void };
     config?: SherpaSileroVadSessionConfig;
+    loadNative?: () => Pick<ReturnType<typeof loadSherpaOnnxNode>, "Vad" | "CircularBuffer">;
   }) {
     super();
     this.logger = params.logger;
@@ -105,7 +107,11 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
       "[VAD] Initializing Silero VAD session",
     );
 
-    const sherpa = loadSherpaOnnxNode() as unknown as SherpaVadModule;
+    const sherpa = (
+      config.loadNative ??
+      params.loadNative ??
+      loadSherpaOnnxNode
+    )() as unknown as SherpaVadModule;
     this.vad = new sherpa.Vad(
       {
         sileroVad: {

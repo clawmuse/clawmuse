@@ -14,6 +14,11 @@ import type { HubRelationshipManagement } from "../../hub/relationship-controlle
 import type { SessionOutboundMessage } from "../../messages.js";
 import type { DaemonConfigReloadResult } from "../../daemon-config-store.js";
 import type { RegionalRelaySelection } from "../../regional-relay.js";
+import {
+  OWNER_PERMISSIONS,
+  PermissionCeilingError,
+  type DaemonPermission,
+} from "../../authorization/index.js";
 
 const tempDirs: string[] = [];
 
@@ -41,8 +46,11 @@ function makeSubsystem(overrides: {
   serverId?: string;
   daemonVersion?: string;
   daemonRuntimeConfig?: DaemonRuntimeConfig;
-  listProviderAvailability?: () => Promise<ProviderAvailability[]>;
+  listProviderAvailability?: (options?: {
+    forceRefresh?: boolean;
+  }) => Promise<ProviderAvailability[]>;
   getWebSocketRuntimeMetrics?: () => DaemonWebSocketRuntimeDiagnosticSnapshot | null;
+  getPermissions?: () => readonly DaemonPermission[];
   hubRelationships?: HubRelationshipManagement;
   reloadConfig?: () => Promise<DaemonConfigReloadResult>;
   probeRelayEndpoints?: () => Promise<RegionalRelaySelection>;
@@ -63,9 +71,11 @@ function makeSubsystem(overrides: {
     daemonRuntimeConfig: overrides.daemonRuntimeConfig,
     listAgents: () => [],
     listProjects: async () => [],
-    listWorkspaces: async () => [],
+    countWorkspaces: async () => 0,
+    listActiveWorkspaces: async () => [],
     listProviderAvailability: overrides.listProviderAvailability ?? (async () => []),
     getWebSocketRuntimeMetrics: overrides.getWebSocketRuntimeMetrics,
+    getPermissions: overrides.getPermissions ?? (() => OWNER_PERMISSIONS),
     hubRelationships: overrides.hubRelationships,
     reloadConfig:
       overrides.reloadConfig ??
@@ -179,11 +189,14 @@ describe("DaemonSession", () => {
         connect: async () => {
           throw new Error("Hub rejected enrollment (401)");
         },
+        updatePermissions: async () => {
+          throw new PermissionCeilingError(["hub.execute"]);
+        },
         status: () => ({
           state: "not_connected",
           daemonId: null,
           hubOrigin: null,
-          scopes: [],
+          permissions: [],
           connectedAt: null,
           lastError: null,
         }),
@@ -198,6 +211,13 @@ describe("DaemonSession", () => {
       requestId: "connect-1",
       hubUrl: "https://hub.test",
       token: "token",
+      permissions: [],
+    });
+    await subsystem.handleHubRelationshipRequest({
+      type: "hub.management.daemon.permissions.update.request",
+      requestId: "update-1",
+      grant: ["hub.execute"],
+      revoke: [],
     });
     await subsystem.handleHubRelationshipRequest({
       type: "hub.management.daemon.disconnect.request",
@@ -218,6 +238,15 @@ describe("DaemonSession", () => {
       {
         type: "rpc_error",
         payload: {
+          requestId: "update-1",
+          requestType: "hub.management.daemon.permissions.update.request",
+          error: "Caller lacks permission to grant: hub.execute",
+          code: "access_denied",
+        },
+      },
+      {
+        type: "rpc_error",
+        payload: {
           requestId: "disconnect-1",
           requestType: "hub.management.daemon.disconnect.request",
           error: "Hub revocation failed (503)",
@@ -225,6 +254,57 @@ describe("DaemonSession", () => {
         },
       },
     ]);
+  });
+
+  test("Hub relationship requests pass live callerPermissions from getPermissions", async () => {
+    let currentPermissions: DaemonPermission[] = [
+      "tunnel.manage",
+      "access.manage",
+      "workspace.read",
+    ];
+    const connectCalls: Array<readonly DaemonPermission[]> = [];
+    const updateCalls: Array<readonly DaemonPermission[]> = [];
+    const status = {
+      state: "connected" as const,
+      daemonId: "daemon-1",
+      hubOrigin: "https://hub.test",
+      permissions: ["workspace.read"] as DaemonPermission[],
+      connectedAt: "2026-12-10T00:00:00.000Z",
+      lastError: null,
+    };
+    const { subsystem } = makeSubsystem({
+      getPermissions: () => currentPermissions,
+      hubRelationships: {
+        connect: async (input) => {
+          connectCalls.push(input.callerPermissions());
+          return status;
+        },
+        updatePermissions: async (input) => {
+          updateCalls.push(input.callerPermissions());
+          return status;
+        },
+        status: () => status,
+        disconnect: async () => ({ status }),
+      },
+    });
+
+    await subsystem.handleHubRelationshipRequest({
+      type: "hub.management.daemon.connect.request",
+      requestId: "connect-live",
+      hubUrl: "https://hub.test",
+      token: "token",
+      permissions: ["workspace.read"],
+    });
+    currentPermissions = ["access.manage", "daemon.read"];
+    await subsystem.handleHubRelationshipRequest({
+      type: "hub.management.daemon.permissions.update.request",
+      requestId: "update-live",
+      grant: ["daemon.read"],
+      revoke: [],
+    });
+
+    expect(connectCalls).toEqual([["tunnel.manage", "access.manage", "workspace.read"]]);
+    expect(updateCalls).toEqual([["access.manage", "daemon.read"]]);
   });
 
   test("status reports identity, runtime config, and providers with errors normalized to null", async () => {
@@ -260,6 +340,28 @@ describe("DaemonSession", () => {
         },
       },
     ]);
+  });
+
+  test("status forwards forceRefresh to listProviderAvailability", async () => {
+    const calls: Array<{ forceRefresh?: boolean } | undefined> = [];
+    const { subsystem } = makeSubsystem({
+      listProviderAvailability: async (options) => {
+        calls.push(options);
+        return [];
+      },
+    });
+
+    await subsystem.handleGetStatusRequest({
+      type: "daemon.get_status.request",
+      requestId: "s-cached",
+    });
+    await subsystem.handleGetStatusRequest({
+      type: "daemon.get_status.request",
+      requestId: "s-fresh",
+      forceRefresh: true,
+    });
+
+    expect(calls).toEqual([undefined, { forceRefresh: true }]);
   });
 
   test("status falls back to null fields and an empty provider list when listing rejects", async () => {

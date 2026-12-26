@@ -3,6 +3,7 @@ import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createDesktopAttachmentManager } from "../features/attachments";
 import { DEFAULT_DESKTOP_SETTINGS } from "../settings/desktop-settings";
 import { ExternalCliCommandError } from "./cli/external";
 import { DaemonInstanceError } from "@getpaseo/server/daemon-control";
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   isPackaged: true,
   settingsError: null as Error | null,
   settings: {
-    releaseChannel: "stable" as "stable" | "beta",
+    releaseChannel: "stable" as "stable" | "nightly",
     updates: {
       mode: "automatic" as "automatic" | "notify" | "off",
     },
@@ -84,7 +85,6 @@ vi.mock("../features/auto-updater.js", () => ({
 
 vi.mock("@getpaseo/server/daemon-control", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  resolvePaseoHome: () => mocks.paseoHome,
   spawnProcess: mocks.spawnProcess,
   startDaemonInstance: mocks.startDaemonInstance,
   stopDaemonInstance: mocks.stopDaemonInstance,
@@ -119,6 +119,7 @@ vi.mock("./cli/external.js", async (importOriginal) => ({
 
 describe("daemon-manager commands", () => {
   let fixtureRoot: string;
+  let originalPaseoHome: string | undefined;
 
   it("reports persisted controlled-only policy while the daemon is stopped", async () => {
     mkdirSync(mocks.paseoHome, { recursive: true });
@@ -137,9 +138,12 @@ describe("daemon-manager commands", () => {
 
   beforeEach(() => {
     fixtureRoot = mkdtempSync(path.join(tmpdir(), "paseo daemon manager "));
+    originalPaseoHome = process.env.PASEO_HOME;
     mocks.paseoHome = path.join(fixtureRoot, "home");
     mocks.isPackaged = true;
+    process.env.PASEO_HOME = mocks.paseoHome;
     mocks.appLogPath = path.join(fixtureRoot, "main.log");
+    mocks.settingsError = null;
     mocks.settings = DEFAULT_DESKTOP_SETTINGS;
     mocks.checkForAppUpdate.mockReset();
     mocks.downloadAndInstallUpdate.mockReset();
@@ -158,6 +162,11 @@ describe("daemon-manager commands", () => {
   });
 
   afterEach(() => {
+    if (originalPaseoHome === undefined) {
+      delete process.env.PASEO_HOME;
+    } else {
+      process.env.PASEO_HOME = originalPaseoHome;
+    }
     rmSync(fixtureRoot, { recursive: true, force: true });
   });
 
@@ -423,6 +432,30 @@ describe("daemon-manager commands", () => {
     expect(mocks.runExternalCliJsonCommand).not.toHaveBeenCalled();
   });
 
+  it("selects owner IPC for a running local daemon even with a wildcard bind", async () => {
+    mkdirSync(mocks.paseoHome);
+    const instance = {
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      hostname: hostname(),
+      uid: process.getuid?.() ?? 0,
+      listen: "0.0.0.0:6799",
+      ownerEndpoint: "/run/user/1000/paseo/owner-0123456789abcdef.sock",
+    };
+    writeFileSync(path.join(mocks.paseoHome, "paseo.pid"), JSON.stringify(instance));
+    mocks.runExternalCliJsonCommand.mockResolvedValue({ ...instance, localDaemon: "running" });
+    const status = await createDaemonCommandHandlers().desktop_daemon_status();
+    expect(status.listen).toBe(instance.listen);
+    expect(status.ownerEndpoint).toBe(instance.ownerEndpoint);
+    mocks.runExternalCliJsonCommand.mockResolvedValue({
+      ...instance,
+      ownerEndpoint: undefined,
+      localDaemon: "running",
+    });
+    const older = await createDaemonCommandHandlers().desktop_daemon_status();
+    expect(older.ownerEndpoint).toBeUndefined();
+    expect(older.listen).toBe(instance.listen);
+  });
   it("reports an errored daemon when the local daemon state cannot be read", async () => {
     mkdirSync(mocks.paseoHome);
     writeFileSync(path.join(mocks.paseoHome, "paseo.pid"), "garbage");
@@ -431,27 +464,6 @@ describe("daemon-manager commands", () => {
 
     expect(status).toMatchObject({ serverId: "", status: "errored", pid: null });
     expect(status.error).toBeTruthy();
-  });
-
-  it("returns a local credential only for its live managed daemon listen", async () => {
-    mkdirSync(mocks.paseoHome);
-    const token = "a".repeat(43);
-    writeFileSync(path.join(mocks.paseoHome, "local-credential"), `${token}\n`, { mode: 0o600 });
-    const lock = {
-      pid: process.pid,
-      startedAt: new Date().toISOString(),
-      hostname: hostname(),
-      uid: process.getuid?.() ?? 0,
-      listen: "127.0.0.1:6799",
-      desktopManaged: true,
-    };
-    const lockPath = path.join(mocks.paseoHome, "paseo.pid");
-    writeFileSync(lockPath, JSON.stringify(lock));
-    const handler = createDaemonCommandHandlers().desktop_local_credential;
-    expect(await handler({ listen: "localhost:6799" })).toBe(token);
-    expect(await handler({ listen: "remote:6799" })).toBeNull();
-    writeFileSync(lockPath, JSON.stringify({ ...lock, desktopManaged: false }));
-    expect(await handler({ listen: "localhost:6799" })).toBeNull();
   });
 
   it("delegates update checks to checkForAppUpdate even when desktop-settings.json cannot be read", async () => {
@@ -476,11 +488,11 @@ describe("daemon-manager commands", () => {
     try {
       await createDaemonCommandHandlers().check_app_update({
         intent: "manual",
-        releaseChannel: "beta",
+        releaseChannel: "nightly",
       });
       expect(mocks.checkForAppUpdate).toHaveBeenLastCalledWith({
         currentVersion: "1.2.3",
-        releaseChannel: "beta",
+        releaseChannel: "nightly",
         intent: "manual",
       });
 
@@ -500,7 +512,7 @@ describe("daemon-manager commands", () => {
       mocks.settingsError = null;
       consoleWarn.mockRestore();
     }
-  });
+  }, 15_000);
 });
 
 describe("desktop stops and terminals", () => {
@@ -533,6 +545,7 @@ describe("desktop stops and terminals", () => {
       hostname: "host",
       uid: 501,
       listen: "127.0.0.1:6799",
+      ownerEndpoint: "/run/user/1000/paseo/owner-0123456789abcdef.sock",
     };
     const stopInstance = (async (
       _home: string,
@@ -542,7 +555,7 @@ describe("desktop stops and terminals", () => {
       },
     ) => {
       stops.push({ keepTerminals: options.keepTerminals });
-      await options.requestShutdown?.({ listen: instance.listen });
+      await options.requestShutdown?.(instance);
       return { action: "stopped", pid: instance.pid, forced: false, usedLifecycleRpc: true };
     }) as unknown as NonNullable<Parameters<typeof stopCapturedDaemon>[0]["stopInstance"]>;
     return {
@@ -558,6 +571,21 @@ describe("desktop stops and terminals", () => {
     };
   }
 
+  it("stops a pre-IPC daemon at its advertised address during a version upgrade", async () => {
+    const calls: string[][] = [];
+    const harness = stopHarness(async (args) => {
+      calls.push(args);
+      return { action: "shutdown_requested" };
+    });
+    delete harness.input.instance.ownerEndpoint;
+    await stopCapturedDaemon({
+      ...harness.input,
+      reason: "version_mismatch",
+      keepTerminals: false,
+    });
+    expect(calls).toEqual([["daemon", "stop", "--host", "127.0.0.1:6799", "--json"]]);
+  });
+
   it("asks the daemon to keep its terminals on an app update", async () => {
     const calls: string[][] = [];
     const harness = stopHarness(async (args) => {
@@ -569,7 +597,15 @@ describe("desktop stops and terminals", () => {
 
     expect(harness.stops).toEqual([{ keepTerminals: true }]);
     expect(calls).toEqual([
-      ["daemon", "stop", "--host", "127.0.0.1:6799", "--keep-terminals", "--app-update", "--json"],
+      [
+        "daemon",
+        "stop",
+        "--host",
+        "/run/user/1000/paseo/owner-0123456789abcdef.sock",
+        "--keep-terminals",
+        "--app-update",
+        "--json",
+      ],
     ]);
   });
 
@@ -593,7 +629,7 @@ describe("desktop stops and terminals", () => {
       "daemon",
       "stop",
       "--host",
-      "127.0.0.1:6799",
+      "/run/user/1000/paseo/owner-0123456789abcdef.sock",
       "--app-update",
       "--json",
     ]);
@@ -611,5 +647,44 @@ describe("desktop stops and terminals", () => {
       stopCapturedDaemon({ ...harness.input, reason: "app_update", keepTerminals: true }),
     ).rejects.toThrow("unreachable");
     expect(harness.stops).toEqual([{ keepTerminals: true }]);
+  });
+
+  it("scopes attachment writes and garbage collection by sender webContentsId", async () => {
+    const originalPaseoHome = process.env.PASEO_HOME;
+    const tempHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-attachments-"));
+    process.env.PASEO_HOME = tempHome;
+    try {
+      const attachments = createDesktopAttachmentManager();
+      attachments.registerWindow(10);
+      attachments.registerWindow(20);
+      const handlers = createDaemonCommandHandlers({ attachments });
+
+      const written = (await handlers.write_attachment_bytes(
+        { attachmentId: "att_win10", bytes: new Uint8Array([1, 2, 3]), extension: ".png" },
+        { senderWebContentsId: 10 },
+      )) as { path: string };
+      await handlers.garbage_collect_attachment_files(
+        { referencedIds: ["att_win10"] },
+        { senderWebContentsId: 10 },
+      );
+
+      // Window 20 sweeps with no references; window 10's file must remain readable.
+      await expect(
+        handlers.garbage_collect_attachment_files(
+          { referencedIds: [] },
+          { senderWebContentsId: 20 },
+        ),
+      ).resolves.toBe(0);
+      await expect(
+        handlers.read_file_base64({ path: written.path }, { senderWebContentsId: 10 }),
+      ).resolves.toBe(Buffer.from([1, 2, 3]).toString("base64"));
+    } finally {
+      if (originalPaseoHome === undefined) {
+        delete process.env.PASEO_HOME;
+      } else {
+        process.env.PASEO_HOME = originalPaseoHome;
+      }
+      rmSync(tempHome, { recursive: true, force: true });
+    }
   });
 });

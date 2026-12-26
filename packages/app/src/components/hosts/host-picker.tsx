@@ -11,11 +11,24 @@ import { Text, View } from "react-native";
 import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
 import { useClawMuseDeviceLabel } from "@/clawmuse/device-label";
 import { useOrderedHosts, type HostOrderDrop } from "@/hosts/host-order";
-import { Check, GripVertical, Plus, Server, Settings } from "lucide-react-native";
+import { Check, GripVertical, Plus, Server, Settings } from "@/components/icons/app-icons";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { HostStatusDot } from "@/components/host-status-dot";
-import { Combobox, SearchInput, type ComboboxProps } from "@/components/ui/combobox";
+import {
+  Combobox,
+  ComboboxTrailingAction,
+  SearchInput,
+  useComboboxOptionRowAccessibilityProps,
+  type ComboboxProps,
+} from "@/components/ui/combobox";
+import {
+  iconButtonChromeGlyphSize,
+  iconButtonChromeHang,
+  mutedIconColorMapping,
+} from "@/components/ui/icon-button-chrome";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { defaultHostAppearance, resolveHostIcon, type HostAppearance } from "@/hosts/appearance";
 import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
 import {
@@ -50,7 +63,11 @@ type RenderHostOption = NonNullable<ComboboxProps["renderOption"]>;
 const ThemedCheck = withUnistyles(Check);
 const ThemedPlus = withUnistyles(Plus);
 const ThemedServer = withUnistyles(Server);
+const ThemedSettings = withUnistyles(Settings);
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+// The cog hangs by how far its frame reaches past the glyph, so the glyph ends on the rows'
+// trailing rail and the frame does not grow the row.
+const MANAGE_HOSTS_HANG = iconButtonChromeHang("large");
 
 export interface HostPickerHost {
   serverId: string;
@@ -89,6 +106,7 @@ export function HostPickerOption({
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
   const isOffline = status === "offline" || status === "error";
+  const rowAccessibility = useComboboxOptionRowAccessibilityProps(selected);
 
   return (
     <View
@@ -97,11 +115,12 @@ export function HostPickerOption({
       onPointerLeave={handlePointerLeave}
     >
       <PressHighlight
+        {...rowAccessibility}
         testID={testID}
         onPress={onPress}
         highlightStyle={styles.rowHighlighted}
         style={[styles.hostRow, (hovered || active) && styles.rowHighlighted]}
-        accessibilityRole="button"
+        accessibilityRole={rowAccessibility ? undefined : "button"}
         accessibilityLabel={label}
       >
         <View style={styles.leadingRailSlot}>
@@ -209,6 +228,7 @@ function AllHostsOption({
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
   const label = t("sidebar.display.hostFilter.all");
+  const rowAccessibility = useComboboxOptionRowAccessibilityProps(selected);
 
   return (
     <View
@@ -217,11 +237,12 @@ function AllHostsOption({
       onPointerLeave={handlePointerLeave}
     >
       <PressHighlight
+        {...rowAccessibility}
         testID={testID}
         onPress={onPress}
         highlightStyle={styles.rowHighlighted}
         style={[styles.actionRow, (hovered || active) && styles.rowHighlighted]}
-        accessibilityRole="button"
+        accessibilityRole={rowAccessibility ? undefined : "button"}
         accessibilityLabel={label}
       >
         <View style={styles.leadingRailSlot}>
@@ -236,59 +257,91 @@ function AllHostsOption({
   );
 }
 
+function ManageHostsButton({ onPress }: { onPress: () => void }): ReactElement {
+  const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+
+  return (
+    <ComboboxTrailingAction style={styles.manageHostsSlot}>
+      <ToolbarButton
+        testID="host-picker-manage-hosts"
+        label={t("settings.manageHosts")}
+        onPress={onPress}
+        size="large"
+        compact={isCompact}
+        tooltipSide="top"
+        style={styles.manageHostsButton}
+      >
+        <ThemedSettings
+          size={iconButtonChromeGlyphSize("large", isCompact)}
+          uniProps={mutedIconColorMapping}
+        />
+      </ToolbarButton>
+    </ComboboxTrailingAction>
+  );
+}
+
 function ActionOptionRow({
   kind,
   active,
   showDivider,
   onPress,
   testID,
+  trailingAction,
 }: {
   kind: "add" | "enableBuiltInDaemon";
   active: boolean;
   showDivider: boolean;
   onPress: () => void;
   testID?: string;
+  /** A second button at the end of the row, outside the row's own pressable and hover. */
+  trailingAction?: ReactNode;
 }): ReactElement {
   const { t } = useTranslation();
   const [hovered, setHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
   const label = kind === "add" ? t("settings.addHost") : t("settings.enableBuiltInDaemon");
+  const rowAccessibility = useComboboxOptionRowAccessibilityProps(false);
 
   return (
     <View>
       {showDivider ? <View style={styles.actionSectionDivider} /> : null}
-      <View
-        style={styles.rowEnvelope}
-        onPointerEnter={handlePointerEnter}
-        onPointerLeave={handlePointerLeave}
-      >
-        <PressHighlight
-          testID={testID}
-          onPress={onPress}
-          highlightStyle={styles.rowHighlighted}
-          style={[styles.actionRow, (hovered || active) && styles.rowHighlighted]}
-          accessibilityRole="button"
-          accessibilityLabel={label}
+      <View style={styles.actionLine}>
+        <View
+          style={styles.actionLineMain}
+          onPointerEnter={handlePointerEnter}
+          onPointerLeave={handlePointerLeave}
         >
-          <View style={styles.leadingRailSlot}>
-            {kind === "add" ? (
-              <ThemedPlus size={LEADING_RAIL_SIZE} uniProps={mutedIconMapping} />
-            ) : (
-              <ThemedServer size={LEADING_RAIL_SIZE} uniProps={mutedIconMapping} />
-            )}
-          </View>
-          <Text style={styles.actionLabel} numberOfLines={1}>
-            {label}
-          </Text>
-        </PressHighlight>
+          <PressHighlight
+            {...rowAccessibility}
+            testID={testID}
+            onPress={onPress}
+            highlightStyle={styles.rowHighlighted}
+            style={[styles.actionRow, (hovered || active) && styles.rowHighlighted]}
+            accessibilityRole={rowAccessibility ? undefined : "button"}
+            accessibilityLabel={label}
+          >
+            <View style={styles.leadingRailSlot}>
+              {kind === "add" ? (
+                <ThemedPlus size={LEADING_RAIL_SIZE} uniProps={mutedIconMapping} />
+              ) : (
+                <ThemedServer size={LEADING_RAIL_SIZE} uniProps={mutedIconMapping} />
+              )}
+            </View>
+            <Text style={styles.actionLabel} numberOfLines={1}>
+              {label}
+            </Text>
+          </PressHighlight>
+        </View>
+        {trailingAction}
       </View>
     </View>
   );
 }
 
 export interface HostPickerProps {
-  hosts: HostPickerHost[];
+  hosts: readonly HostPickerHost[];
   value: string;
   onSelect: (id: string) => void;
   open: boolean;
@@ -298,6 +351,8 @@ export interface HostPickerProps {
   includeAllHost?: boolean;
   includeAddHost?: boolean;
   onAddHost?: () => void;
+  /** Adds a cog to the Add host row that closes the picker and calls this. */
+  onManageHosts?: () => void;
   includeEnableBuiltInDaemon?: boolean;
   onEnableBuiltInDaemon?: () => void;
   showActiveConnection?: boolean;
@@ -324,6 +379,7 @@ export function HostPicker({
   includeAllHost,
   includeAddHost,
   onAddHost,
+  onManageHosts,
   includeEnableBuiltInDaemon,
   onEnableBuiltInDaemon,
   searchable,
@@ -411,6 +467,16 @@ export function HostPicker({
     [onOpenChange, onOpenHostSettings],
   );
 
+  const handleManageHosts = useCallback(() => {
+    onOpenChange(false);
+    onManageHosts?.();
+  }, [onManageHosts, onOpenChange]);
+
+  const manageHostsAction = useMemo(
+    () => (onManageHosts ? <ManageHostsButton onPress={handleManageHosts} /> : null),
+    [handleManageHosts, onManageHosts],
+  );
+
   const renderOption = useCallback<RenderHostOption>(
     ({ option, selected, active, onPress }) => {
       if (option.id === ALL_HOSTS_OPTION_ID) {
@@ -431,6 +497,7 @@ export function HostPicker({
             showDivider={firstActionOptionId === ADD_HOST_OPTION_ID && orderedHosts.length > 0}
             onPress={onPress}
             testID={addHostTestID}
+            trailingAction={manageHostsAction}
           />
         );
       }
@@ -465,6 +532,7 @@ export function HostPicker({
       appearanceByServerId,
       firstActionOptionId,
       hostOptionTestID,
+      manageHostsAction,
       orderedHosts.length,
       onOpenHostSettings,
       openHostSettings,
@@ -623,7 +691,7 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.md,
   },
   rowHighlighted: {
-    backgroundColor: theme.colors.surface1,
+    backgroundColor: theme.colors.surfaceSelected,
   },
   hostBody: {
     flex: 1,
@@ -660,6 +728,22 @@ const styles = StyleSheet.create((theme) => ({
     height: theme.borderWidth[1],
     backgroundColor: theme.colors.border,
     marginVertical: theme.spacing[1],
+  },
+  actionLine: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  actionLineMain: {
+    flex: 1,
+    minWidth: 0,
+  },
+  // The row margin plus the row padding: where the latency labels above end.
+  manageHostsSlot: {
+    paddingLeft: theme.spacing[1],
+    paddingRight: theme.spacing[1] + theme.spacing[2],
+  },
+  manageHostsButton: {
+    margin: MANAGE_HOSTS_HANG,
   },
   actionRow: {
     flexDirection: "row",

@@ -19,7 +19,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { hostLabelColorStyle } from "@/hosts/host-badge";
 import type { HostColor } from "@/hosts/appearance";
 import { useHosts } from "@/runtime/host-runtime";
-import { builtinSidebarNavLabelKey } from "@/sidebar-nav/model";
+import { builtinSidebarNavLabelKey } from "@/sidebar-nav";
 import { hasUsageControls, UsageControls } from "./controls";
 import { useUsageDisplay, type UsageDisplay } from "./display";
 import { UsageHistoryCard, type HostDailyHistoryEntry } from "./history-card";

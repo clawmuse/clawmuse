@@ -1,14 +1,37 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import type { AgentPermissionRequest } from "./agent-sdk-types.js";
+import {
+  AGENT_MODE_PERMISSION_TIERS,
+  type AgentPermissionRequest,
+  type AgentProvider,
+} from "./agent-sdk-types.js";
 import type { AgentManager, ManagedAgent, WaitForAgentResult } from "./agent-manager.js";
 import { curateAgentActivity } from "./activity-curator.js";
 import { selectItemsByProjectedLimit } from "./timeline-projection.js";
 import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
 import { serializeAgentSnapshot } from "../messages.js";
+import { parseProviderModel } from "@getpaseo/protocol/provider-model";
 import { StoredScheduleSchema } from "@getpaseo/protocol/schedule/types";
-import type { AgentProvider } from "./agent-sdk-types.js";
+
+export const CreateAgentSettingsInputSchema = z
+  .object({
+    modeId: z.string().optional().describe("Session mode to configure before the first run."),
+    thinkingOptionId: z.string().optional().describe("Thinking option ID."),
+    features: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("Provider-specific feature values, for example { fast_mode: true } for Codex."),
+    systemPrompt: z
+      .string()
+      .optional()
+      .describe("Optional system prompt applied to the new agent."),
+  })
+  .strict();
+
+export function normalizeSystemPrompt(prompt?: string): string | undefined {
+  return prompt?.trim() || undefined;
+}
 
 export const AgentProviderEnum = z.string();
 
@@ -21,6 +44,8 @@ export const ProviderModeSchema = z
     description: z.string().nullish(),
     icon: z.string().nullish(),
     colorTier: z.string().nullish(),
+    permissionTier: z.enum(AGENT_MODE_PERMISSION_TIERS).nullish(),
+    isUnattended: z.boolean().nullish(),
   })
   .passthrough();
 
@@ -31,6 +56,8 @@ export const ProviderSummarySchema = z
     description: z.string().nullish(),
     enabled: z.boolean().optional().default(true),
     modes: z.array(ProviderModeSchema).nullish(),
+    status: z.string(),
+    error: z.string().optional(),
   })
   .passthrough();
 
@@ -68,22 +95,11 @@ export interface ResolvedProviderModel {
 export function resolveRequiredProviderModel(
   providerValue: string,
 ): Required<ResolvedProviderModel> {
-  const providerInput = providerValue.trim();
-  const slashIndex = providerInput.indexOf("/");
-  if (slashIndex <= 0 || slashIndex === providerInput.length - 1) {
-    throw new Error("provider must be provider/model, for example codex/gpt-5.4");
+  const parsed = parseProviderModel(providerValue);
+  if (!parsed?.model) {
+    throw new Error("provider must use the <provider>/<model> format");
   }
-
-  const provider = providerInput.slice(0, slashIndex).trim();
-  const model = providerInput.slice(slashIndex + 1).trim();
-  if (!provider || !model) {
-    throw new Error("provider must be provider/model, for example codex/gpt-5.4");
-  }
-
-  return {
-    provider: provider,
-    model,
-  };
+  return { provider: parsed.provider, model: parsed.model };
 }
 
 export interface AgentWaitWithTimeoutResult extends WaitForAgentResult {

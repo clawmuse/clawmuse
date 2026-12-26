@@ -16,7 +16,10 @@ export const settingsStyles = StyleSheet.create((theme) => ({
   sectionHeaderTitle: {
     color: theme.colors.foregroundMuted,
     ...densityText(theme, "footnote"),
-    fontWeight: { xs: theme.fontWeight.semibold, md: theme.fontWeight.normal },
+    fontWeight: theme.fontWeight.normal,
+  },
+  sectionHeaderTitleCompact: {
+    fontWeight: theme.fontWeight.semibold,
   },
   sectionHeaderLink: {
     alignItems: "center",

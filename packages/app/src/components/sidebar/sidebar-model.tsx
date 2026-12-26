@@ -1,13 +1,6 @@
 import { isNative } from "@/constants/platform";
 import { useTranslation } from "react-i18next";
-import React, {
-  createContext,
-  useContext,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  type ReactNode,
-} from "react";
+import React, { createContext, useContext, useDeferredValue, useMemo, type ReactNode } from "react";
 import {
   useSidebarWorkspacesList,
   type SidebarProjectEntry,
@@ -21,17 +14,15 @@ import {
   hasActiveSidebarLabelFilter,
   useSidebarViewStore,
   type SidebarGroupMode,
+  type SidebarLabelFilter,
 } from "@/stores/sidebar-view-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
-import { buildSidebarProjection } from "./sidebar-projection";
+import { buildSidebarProjection, type SidebarWorkspaceGroup } from "./sidebar-projection";
 import type { SidebarProjectIconTarget } from "@/utils/sidebar-project-row-model";
-import { filterWorkspacesByLabels, type SidebarWorkspaceGroup } from "./sidebar-labels";
+import { filterWorkspacesByLabels, resolveActiveLabelFilter } from "./sidebar-labels";
 import { filterWorkspacesByProjects, resolveActiveProjectFilters } from "./sidebar-project-filter";
-import {
-  hasAuthoritativeWorkspaceLabelCatalog,
-  useWorkspaceLabelProjection,
-} from "@/workspace-labels";
+import { useWorkspaceLabelProjection } from "@/workspace-labels";
 
 interface SidebarModel extends SidebarWorkspacesListResult {
   displayedHostFilters: readonly string[];
@@ -45,6 +36,8 @@ interface SidebarModel extends SidebarWorkspacesListResult {
   allProjects: SidebarProjectEntry[];
   /** The project filter as it is actually being applied — see `resolveActiveProjectFilters`. */
   resolvedProjectFilters: readonly string[];
+  /** The label filter as it is actually being applied — see `resolveActiveLabelFilter`. */
+  resolvedLabelFilter: SidebarLabelFilter;
   hasProjectsBeforeFilter: boolean;
   groupMode: SidebarGroupMode;
   workspaceGroups: SidebarWorkspaceGroup[];
@@ -81,8 +74,7 @@ export function SidebarModelProvider({
   const groupMode = useSidebarViewStore((state) => state.groupMode);
   const labelFilter = useSidebarViewStore((state) => state.labelFilter);
   const projectFilters = useSidebarViewStore((state) => state.projectFilters);
-  const reconcileLabelFilter = useSidebarViewStore((state) => state.reconcileLabelFilter);
-  const { hosts: labelHosts } = useWorkspaceLabelProjection();
+  const labelProjection = useWorkspaceLabelProjection();
   const collapsedProjectKeys = useSidebarCollapsedSectionsStore(
     (state) => state.collapsedProjectKeys,
   );
@@ -94,16 +86,7 @@ export function SidebarModelProvider({
   const toggleProjectCollapsed = useSidebarCollapsedSectionsStore(
     (state) => state.toggleProjectCollapsed,
   );
-  const availableLabelNames = useMemo(
-    () => labelHosts.flatMap((host) => host.labels.map((label) => label.name)),
-    [labelHosts],
-  );
-  const hasAuthoritativeLabelCatalog = hasAuthoritativeWorkspaceLabelCatalog(labelHosts);
-  useEffect(() => {
-    if (!hasAuthoritativeLabelCatalog) return;
-    reconcileLabelFilter(availableLabelNames);
-  }, [availableLabelNames, hasAuthoritativeLabelCatalog, reconcileLabelFilter]);
-  const hasActiveLabelFilter = hasActiveSidebarLabelFilter(labelFilter);
+  const hasStoredLabelFilter = hasActiveSidebarLabelFilter(labelFilter);
   const resolvedProjectFilters = useMemo(
     () =>
       resolveActiveProjectFilters(
@@ -119,11 +102,21 @@ export function SidebarModelProvider({
   // live session-store subscription over every workspace on every visible host, so widening this
   // for a filter that does not need it costs a retained-but-inactive sidebar real work.
   // Hardware keyboard navigation needs the same filtered targets while the sidebar is hidden.
-  const needsWorkspaceEntries = groupMode !== "project" || hasActiveLabelFilter;
+  const needsWorkspaceEntries = groupMode !== "project" || hasStoredLabelFilter;
   const workspaceEntriesByKey = useSidebarWorkspaceEntries(
     list.workspacePlacements,
     modelActive || needsWorkspaceEntries,
   );
+  const resolvedLabelFilter = useMemo(
+    () =>
+      resolveActiveLabelFilter({
+        filter: labelFilter,
+        projection: labelProjection,
+        workspaces: workspaceEntriesByKey.values(),
+      }),
+    [labelFilter, labelProjection, workspaceEntriesByKey],
+  );
+  const hasActiveLabelFilter = hasActiveSidebarLabelFilter(resolvedLabelFilter);
   const filteredWorkspaceEntriesByKey = useMemo(() => {
     const byProject = filterWorkspacesByProjects({
       workspaces: [...workspaceEntriesByKey.values()],
@@ -131,10 +124,10 @@ export function SidebarModelProvider({
     });
     const filtered = filterWorkspacesByLabels({
       workspaces: byProject.filter((workspace) => showBackground || !workspace.background),
-      ...labelFilter,
+      ...resolvedLabelFilter,
     });
     return new Map(filtered.map((workspace) => [workspace.workspaceKey, workspace]));
-  }, [showBackground, labelFilter, resolvedProjectFilters, workspaceEntriesByKey]);
+  }, [showBackground, resolvedLabelFilter, resolvedProjectFilters, workspaceEntriesByKey]);
   const visibleWorkspaceKeys = useMemo(
     () => new Set(filteredWorkspaceEntriesByKey.keys()),
     [filteredWorkspaceEntriesByKey],
@@ -168,10 +161,28 @@ export function SidebarModelProvider({
     list.projects,
     visibleWorkspaceKeys,
   ]);
-  const pinnedKeys = usePinnedSidebarKeys(filteredProjects);
+  const filteredUnownedWorkspaces = useMemo(() => {
+    if (hasActiveProjectFilter) return [];
+    if (!hasActiveLabelFilter && showBackground) return list.unownedWorkspaces;
+    return list.unownedWorkspaces.filter((workspace) =>
+      visibleWorkspaceKeys.has(workspace.workspaceKey),
+    );
+  }, [
+    hasActiveLabelFilter,
+    hasActiveProjectFilter,
+    list.unownedWorkspaces,
+    showBackground,
+    visibleWorkspaceKeys,
+  ]);
+  const pinnable = useMemo(
+    () => ({ projects: filteredProjects, unownedWorkspaces: filteredUnownedWorkspaces }),
+    [filteredProjects, filteredUnownedWorkspaces],
+  );
+  const pinnedKeys = usePinnedSidebarKeys(pinnable, { enabled: modelActive });
   const projectionInput = useMemo(
     () => ({
       projects: filteredProjects,
+      unownedWorkspaces: filteredUnownedWorkspaces,
       pinnedKeys,
       pinnedWorkspaceOrder,
       workspaceEntriesByKey: filteredWorkspaceEntriesByKey,
@@ -188,6 +199,7 @@ export function SidebarModelProvider({
       groupMode,
       list.projectNamesByViewKey,
       filteredProjects,
+      filteredUnownedWorkspaces,
       pinnedCollapsed,
       pinnedKeys,
       pinnedWorkspaceOrder,
@@ -201,9 +213,11 @@ export function SidebarModelProvider({
       ...list,
       displayedHostFilters,
       projects: filteredProjects,
+      unownedWorkspaces: filteredUnownedWorkspaces,
       allProjects: list.projects,
       resolvedProjectFilters,
-      hasProjectsBeforeFilter: list.projects.length > 0,
+      resolvedLabelFilter,
+      hasProjectsBeforeFilter: list.projects.length > 0 || list.unownedWorkspaces.length > 0,
       workspaceEntriesByKey: filteredWorkspaceEntriesByKey,
       groupMode,
       workspaceGroups: projection.workspaceGroups,
@@ -214,12 +228,14 @@ export function SidebarModelProvider({
       shortcutModel: projection.shortcutModel,
     }),
     [
+      resolvedLabelFilter,
       resolvedProjectFilters,
       collapsedProjectKeys,
       groupMode,
       list,
       displayedHostFilters,
       filteredProjects,
+      filteredUnownedWorkspaces,
       projection,
       toggleProjectCollapsed,
       filteredWorkspaceEntriesByKey,

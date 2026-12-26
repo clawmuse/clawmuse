@@ -5,6 +5,7 @@ import { View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Menu, PanelLeft } from "@/components/icons/app-icons";
 import { router } from "expo-router";
+import { WINDOW_NO_DRAG_DATASET } from "@/components/desktop/titlebar-drag-region";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,7 +28,8 @@ import {
 import { selectIsAgentListOpen, usePanelStore } from "@/stores/panel-store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { getShortcutOs } from "@/utils/shortcut-platform";
-import { useOwnsWindowChromeCorner } from "@/utils/desktop-window";
+import { useHasWindowChromeObstruction, useOwnsWindowChromeCorner } from "@/utils/desktop-window";
+import { useEffectiveOverlay, useLeadingPresentation } from "@/shell-layout/provider";
 import {
   extraMutedIconColorMapping,
   iconButtonChromeGlyphSize,
@@ -73,10 +75,12 @@ function SidebarMenuToggleButton({
   tooltipSide = "right",
   testID = "menu-button",
   nativeID = "menu-button",
+  dataSet,
 }: Omit<SidebarMenuToggleProps, "style"> & {
   isMobile: boolean;
   extraMutedIdleIcon?: boolean;
   resolvedStyle: StyleProp<ViewStyle>;
+  dataSet?: Record<string, string>;
 }) {
   const { t } = useTranslation();
   const isOpen = usePanelStore((state) => selectIsAgentListOpen(state, { isCompact: isMobile }));
@@ -112,6 +116,7 @@ function SidebarMenuToggleButton({
       tooltipSide={tooltipSide}
       testID={testID}
       nativeID={nativeID}
+      dataSet={dataSet}
       style={resolvedStyle}
       accessible
       accessibilityRole="button"
@@ -126,17 +131,35 @@ function SidebarMenuToggleButton({
 export function SidebarMenuToggle({ style, ...props }: SidebarMenuToggleProps = {}) {
   const isMobile = useIsCompactFormFactor();
   const ownsTopLeft = useOwnsWindowChromeCorner("top-left");
-  const resolvedStyle = useMemo(() => [styles.leadingToggle, style], [style]);
+  const hasTopLeftWindowControls = useHasWindowChromeObstruction("top-left");
+  const leftSidebarPresentation = useLeadingPresentation();
+  const isOverlayOpen = useEffectiveOverlay() === "leading";
+  const resolvedStyle = useMemo(
+    () => [isMobile ? styles.leadingToggleCompact : styles.leadingToggleWide, style],
+    [isMobile, style],
+  );
   const placeholderStyle = useMemo(
-    () => [headerIconSlotStyle.slot, resolvedStyle, styles.desktopControlsPlaceholder],
-    [resolvedStyle],
+    () => [
+      headerIconSlotStyle.slot,
+      resolvedStyle,
+      hasTopLeftWindowControls && styles.desktopControlsPlaceholder,
+    ],
+    [hasTopLeftWindowControls, resolvedStyle],
   );
 
   if (!isMobile && !ownsTopLeft) {
     return null;
   }
 
-  if (!isMobile) {
+  // Without left window controls, the sidebar's own top bar owns the toggle while docked or open.
+  if (!isMobile && !hasTopLeftWindowControls && leftSidebarPresentation === "dock") {
+    return null;
+  }
+
+  if (
+    !isMobile &&
+    (hasTopLeftWindowControls || (leftSidebarPresentation === "overlay" && isOverlayOpen))
+  ) {
     return (
       <View pointerEvents="none" style={placeholderStyle}>
         <View style={styles.desktopMenuIconSpace} />
@@ -144,14 +167,19 @@ export function SidebarMenuToggle({ style, ...props }: SidebarMenuToggleProps = 
     );
   }
 
-  return <SidebarMenuToggleButton {...props} isMobile resolvedStyle={resolvedStyle} />;
+  return <SidebarMenuToggleButton {...props} isMobile={isMobile} resolvedStyle={resolvedStyle} />;
 }
 
 export function WindowSidebarMenuToggle({ style, ...props }: SidebarMenuToggleProps = {}) {
   const resolvedStyle = useMemo(() => [windowControlStyles.button, style], [style]);
   return (
-    <View style={styles.windowControls}>
-      <SidebarMenuToggleButton {...props} isMobile={false} resolvedStyle={resolvedStyle} />
+    <View style={styles.windowControls} dataSet={WINDOW_NO_DRAG_DATASET}>
+      <SidebarMenuToggleButton
+        {...props}
+        isMobile={false}
+        dataSet={WINDOW_NO_DRAG_DATASET}
+        resolvedStyle={resolvedStyle}
+      />
       <WindowApplicationMenu />
     </View>
   );
@@ -172,6 +200,7 @@ function WindowApplicationMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger
         style={triggerStyle}
+        dataSet={WINDOW_NO_DRAG_DATASET}
         testID="window-application-menu"
         accessibilityRole="button"
         accessibilityLabel={t("shell.menu.open")}
@@ -198,11 +227,11 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[1],
   },
-  leadingToggle: {
-    marginLeft: {
-      xs: 0,
-      md: -theme.spacing[2],
-    },
+  leadingToggleCompact: {
+    marginLeft: 0,
+  },
+  leadingToggleWide: {
+    marginLeft: -theme.spacing[2],
   },
   mobileMenuIcon: {
     width: MOBILE_MENU_LINE_WIDTH,

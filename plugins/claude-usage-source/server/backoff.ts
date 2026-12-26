@@ -9,6 +9,8 @@ import type { UsageReport } from "@getpaseo/plugin/server/usage";
  */
 export const FAILURE_BACKOFF_INITIAL_MS = 5 * 60_000;
 export const FAILURE_BACKOFF_MAX_MS = 30 * 60_000;
+export const TRANSIENT_ERROR_BACKOFF_INITIAL_MS = 30_000;
+export const TRANSIENT_ERROR_BACKOFF_MAX_MS = 2 * 60_000;
 export const MANUAL_REFRESH_COOLDOWN_MS = 15_000;
 const CLOCK_BACKWARD_TOLERANCE_MS = 60_000;
 
@@ -97,10 +99,16 @@ export class ClaudeUsageBackoffStore {
     options: { kind: "rate_limit" | "error"; hintWaitMs?: number | null } = { kind: "error" },
   ): { until: number; waitMs: number } {
     const slot = this.getOrCreate(slotKey);
+    const initialMs =
+      options.kind === "rate_limit"
+        ? FAILURE_BACKOFF_INITIAL_MS
+        : TRANSIENT_ERROR_BACKOFF_INITIAL_MS;
+    const maxMs =
+      options.kind === "rate_limit" ? FAILURE_BACKOFF_MAX_MS : TRANSIENT_ERROR_BACKOFF_MAX_MS;
     const nextMs =
-      slot.backoffMs > 0
-        ? Math.min(slot.backoffMs * 2, FAILURE_BACKOFF_MAX_MS)
-        : FAILURE_BACKOFF_INITIAL_MS;
+      slot.backoffMs > 0 && slot.lastErrorKind === options.kind
+        ? Math.min(slot.backoffMs * 2, maxMs)
+        : initialMs;
     const effectiveWaitMs =
       options.hintWaitMs && Number.isFinite(options.hintWaitMs) && options.hintWaitMs > nextMs
         ? Math.min(options.hintWaitMs, 60 * 60_000)
@@ -118,5 +126,8 @@ export class ClaudeUsageBackoffStore {
 }
 
 export function isRateLimitMessage(message: string): boolean {
-  return /\b429\b|rate[\s_-]*limit|too many requests|try again/i.test(message);
+  if (/\bno\s+rate_limits\b/i.test(message)) return false;
+  return /\b429\b|too many requests|try again|(?:^|[^a-z0-9_])rate[\s_-]*limit(?:ed)?(?:$|[\s:.,;!?)\]-])|rate[\s_-]*limit(?:s)?[\s_-]*(?:error|exceeded|reached|hit)/i.test(
+    message,
+  );
 }

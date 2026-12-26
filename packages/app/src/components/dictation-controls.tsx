@@ -36,7 +36,7 @@ export function DictationControls({
   onDiscard,
 }: DictationControlsProps) {
   const { t } = useTranslation();
-  const failed = status === "failed";
+  const failed = status.kind === "failed" || status.kind === "empty";
   return (
     <View
       style={styles.controls}

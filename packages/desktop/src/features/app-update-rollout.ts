@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { AppReleaseChannel, AppUpdateCheckIntent } from "./app-update-types.js";
 
-export type AppReleaseChannel = "stable" | "beta";
-export type AppUpdateCheckIntent = "automatic" | "manual";
+export type { AppReleaseChannel, AppUpdateCheckIntent };
 
 const HOUR_MS = 3_600_000;
 const CANARY_PERCENT = 5;
@@ -22,7 +22,7 @@ export const rolloutManifestSchema = z.object({
 
 /**
  * A paced release reaches automatic clients gradually. Every other release
- * (beta, `rolloutHours: 0`, or no usable `rolloutHours`) reaches them at once.
+ * (Nightly, `rolloutHours: 0`, or no usable `rolloutHours`) reaches them at once.
  */
 export function isPacedRelease(args: {
   channel: AppReleaseChannel;

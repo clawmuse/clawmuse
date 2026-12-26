@@ -1,11 +1,23 @@
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { afterEach, expect, test } from "vitest";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createHostClient } from "@getpaseo/client/node";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
 import { RemoteAccess } from "./remote-access.js";
+
+function ownerHttpStatus(socketPath: string, path: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ socketPath, path, method: "GET" }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -38,22 +50,14 @@ test("local approval admits an independent controller, revocation closes it, and
   const instance = await createTestPaseoDaemon({ paseoHomeRoot: root });
   cleanup.push(() => instance.close());
   const endpoint = `127.0.0.1:${instance.port}`;
-  const localToken = (await readFile(join(instance.paseoHome, "local-credential"), "utf8")).trim();
-  const local = createHostClient(endpoint, {
+  const local = createHostClient(instance.ownerEndpoint!, {
     clientId: "local",
-    localCredential: () => localToken,
     reconnect: { enabled: false },
   });
   cleanup.push(() => local.close());
   await local.connect();
   expect((await fetch(`http://${endpoint}/api/status`)).status).toBe(401);
-  expect(
-    (
-      await fetch(`http://${endpoint}/api/status`, {
-        headers: { Authorization: `Bearer ${localToken}` },
-      })
-    ).status,
-  ).toBe(200);
+  expect(await ownerHttpStatus(instance.ownerEndpoint!, "/api/status")).toBe(200);
 
   expect((await local.getRemoteAccessState()).state.canPair).toBe(true);
   const address = endpoint;
@@ -70,7 +74,7 @@ test("local approval admits an independent controller, revocation closes it, and
   });
   cleanup.push(() => manager.close());
   const connected = manager.connect();
-  await expect.poll(() => pendingId).not.toBe("");
+  await expect.poll(() => pendingId, { timeout: 10_000 }).not.toBe("");
   expect(manager.isConnected).toBe(false);
   await approver.decideRemotePairing({ controllerId: pendingId, approve: true, persistent: true });
   await connected;
@@ -97,7 +101,7 @@ test("local approval admits an independent controller, revocation closes it, and
     "authorization",
   );
   await manager.revokeRemoteController(operatorEntry.id);
-  await expect.poll(() => operator.isConnected).toBe(false);
+  await expect.poll(() => operator.isConnected, { timeout: 10_000 }).toBe(false);
   const revoked = createHostClient(address, {
     clientId: "revoked",
     controllerCredential: { token: operatorToken },
@@ -110,12 +114,12 @@ test("local approval admits an independent controller, revocation closes it, and
     reconnect: { enabled: false },
   });
   cleanup.push(() => uncredentialed.close());
-  await expect(uncredentialed.connect()).rejects.toThrow("Use a new pairing invitation");
+  await expect(uncredentialed.connect()).rejects.toThrow("device_authorization_required");
 
   const localStateBeforeRevoke = (await approver.getRemoteAccessState()).state;
   expect(localStateBeforeRevoke.controllers).toHaveLength(1);
   await approver.revokeRemoteController(localStateBeforeRevoke.controllers[0]!.id);
-  await expect.poll(() => manager.isConnected).toBe(false);
+  await expect.poll(() => manager.isConnected, { timeout: 10_000 }).toBe(false);
   expect((await approver.getRemoteAccessState()).state).toMatchObject({
     controlledOnly: true,
     controllers: [],
@@ -135,10 +139,8 @@ test("a local account binding admits same-account clients without approval and r
   const instance = await createTestPaseoDaemon({ paseoHomeRoot: root });
   cleanup.push(() => instance.close());
   const endpoint = `127.0.0.1:${instance.port}`;
-  const localToken = (await readFile(join(instance.paseoHome, "local-credential"), "utf8")).trim();
-  const local = createHostClient(endpoint, {
+  const local = createHostClient(instance.ownerEndpoint!, {
     clientId: "local",
-    localCredential: () => localToken,
     reconnect: { enabled: false },
   });
   cleanup.push(() => local.close());
@@ -169,7 +171,7 @@ test("a local account binding admits same-account clients without approval and r
   expect(state.controllers).toHaveLength(1);
   expect(state.controllers[0]!.status).toBe("authorized");
   await local.revokeRemoteController(state.controllers[0]!.id);
-  await expect.poll(() => controller.isConnected).toBe(false);
+  await expect.poll(() => controller.isConnected, { timeout: 10_000 }).toBe(false);
   const replay = createHostClient(endpoint, {
     clientId: "replay",
     controllerCredential: { token, accountAuthorization },

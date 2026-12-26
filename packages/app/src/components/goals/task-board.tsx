@@ -57,10 +57,11 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "flex-start",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
+    paddingHorizontal: theme.spacing[6],
   },
   compact: {
     flexDirection: "column",
+    paddingHorizontal: theme.spacing[3],
   },
   column: {
     flex: 1,

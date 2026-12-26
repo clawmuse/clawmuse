@@ -1,5 +1,6 @@
 import { SidebarWindowedRows } from "./sidebar-windowed-rows";
 import { useWorkspaceRowPress } from "../../../modules/paseo-press-feedback";
+import { bySizing } from "@/components/ui/control-sizing";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
 import {
   memo,
@@ -20,7 +21,7 @@ import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store"
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { type SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import type { StatusBucket } from "@/hooks/sidebar-status-view-model";
-import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-labels";
+import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-projection";
 import {
   SidebarFilterEmptyState,
   SidebarProjectEmptyState,
@@ -48,7 +49,7 @@ import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-ar
 import { sidebarWorkspaceProjectIconKey } from "@/utils/sidebar-project-row-model";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import {
   SidebarWorkspaceRowFrame,
@@ -76,8 +77,10 @@ import {
 } from "@/components/sidebar/sidebar-workspace-menu";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { SidebarGroupToggleRow } from "@/components/sidebar/sidebar-group-toggle-row";
-import { selectSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
-import { useLimitedSidebarGroup } from "@/components/sidebar/use-limited-sidebar-group";
+import {
+  selectSidebarGroupVisibility,
+  useLimitedSidebarGroup,
+} from "@/components/sidebar/sidebar-group-visibility";
 import {
   registerSidebarVisibleWorkspaceKeysReader,
   useIsSidebarSelectionMode,
@@ -162,7 +165,6 @@ export function SidebarStatusWorkspaceList({
   listFooterComponent,
   sidebarFilterEmpty = false,
   parentGestureRef,
-  dragGestureHostActive,
 }: StatusWorkspaceListProps) {
   const { t } = useTranslation();
   const activeWorkspaceSelection = useActiveWorkspaceSelection();
@@ -353,7 +355,6 @@ export function SidebarStatusWorkspaceList({
                 useDragHandle
                 nestable={platformIsNative}
                 simultaneousGestureRef={parentGestureRef}
-                gestureHostPresented={dragGestureHostActive}
               />
               {canTogglePinnedWorkspaces ? (
                 <SidebarGroupToggleRow
@@ -614,7 +615,7 @@ function StatusGroupRows({
 
 interface StatusRowProjectPresentation {
   hostBadge: HostBadgeModel | null;
-  projectName: string;
+  projectName: string | null;
   projectIconDataUri: string | null;
 }
 
@@ -654,6 +655,7 @@ export function resolveStatusGroupCountPresentation(input: {
     case "failed":
       return { kind: "pill", label, variant: "error" };
     case "running":
+    case "waiting":
       return { kind: "pill", label, variant: "running" };
     case "attention":
       return { kind: "pill", label, variant: "muted" };
@@ -765,6 +767,7 @@ function StatusGroupIcon({ bucket }: { bucket: StatusBucket }) {
     case "attention":
       return <ThemedCircleCheck uniProps={attentionGroupIconProps} />;
     case "running":
+    case "waiting":
       return <ThemedCircleDot uniProps={runningGroupIconProps} />;
     case "done":
       return <ThemedCircleCheck uniProps={mutedGroupIconProps} />;
@@ -788,7 +791,7 @@ const StatusWorkspaceRow = memo(function StatusWorkspaceRow({
 }: {
   workspace: SidebarWorkspaceEntry;
   hostBadge: HostBadgeModel | null;
-  projectName: string;
+  projectName: string | null;
   projectIconDataUri: string | null;
   shortcutNumber: number | null;
   showShortcutBadge: boolean;
@@ -855,7 +858,7 @@ function StatusWorkspaceRowWithMenu({
 }: {
   workspace: SidebarWorkspaceEntry;
   hostBadge: HostBadgeModel | null;
-  projectName: string;
+  projectName: string | null;
   projectIconDataUri: string | null;
   selected: boolean;
   shortcutNumber: number | null;
@@ -927,11 +930,12 @@ function StatusWorkspaceRowWithMenu({
   }, [onToggleWorkspacePin, workspace]);
   const onTogglePin = canPin ? handleTogglePin : undefined;
 
-  const archiveShortcutKeys = useShortcutKeys("archive-workspace");
+  const archiveShortcutKeys = useShortcutKeys("paseo/workspace.archive");
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
     useWorkspaceReadState({
       serverId: workspace.serverId,
       workspaceId: workspace.workspaceId,
+      statusBucket: workspace.statusBucket,
     });
   const handleMarkAsRead = useCallback(() => {
     void clearAttention().catch((error) => {
@@ -985,7 +989,7 @@ function StatusWorkspaceRowWithMenu({
 interface StatusWorkspaceRowInnerProps {
   workspace: SidebarWorkspaceEntry;
   hostBadge: HostBadgeModel | null;
-  projectName: string;
+  projectName: string | null;
   projectIconDataUri: string | null;
   selected: boolean;
   shortcutNumber: number | null;
@@ -1385,7 +1389,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: density.listRowPaddingVertical,
     paddingHorizontal: theme.spacing[2],
     borderRadius: theme.borderRadius.lg,
-    marginBottom: { xs: theme.spacing[0.5], md: theme.spacing[2] },
+    marginBottom: bySizing({ touch: theme.spacing[0.5], pointer: theme.spacing[2] }),
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",

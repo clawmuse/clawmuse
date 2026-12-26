@@ -17,6 +17,15 @@ const UNIT_MS: Record<IntervalUnit, number> = {
   days: MS_PER_DAY,
 };
 
+const DAY_LABEL_KEYS = [
+  "schedules.sunday",
+  "schedules.monday",
+  "schedules.tuesday",
+  "schedules.wednesday",
+  "schedules.thursday",
+  "schedules.friday",
+  "schedules.saturday",
+] as const;
 export function isNewAgentSchedule(schedule: ScheduleSummary): boolean {
   return schedule.target.type === "new-agent";
 }
@@ -108,21 +117,21 @@ export function describeCron(cadence: CronCadence, t: TFunction = i18n.t): strin
   const isWildcardDom = dayOfMonth === "*";
 
   if (minute === "*" && hour === "*" && isWildcardMonth && isWildcardDom && dayOfWeek === "*") {
-    return t("schedules.cadence.everyMinute");
+    return t("schedules.minute");
   }
 
   if (!isLiteralMinute || !isWildcardMonth || !isWildcardDom) {
     return null;
   }
 
-  // "Every hour" / "Every hour at :MM"
+  // every hour, or every hour at :MM
   if (hour === "*") {
     if (dayOfWeek !== "*") {
       return null;
     }
     return minuteNum === 0
-      ? t("schedules.cadence.everyHour")
-      : t("schedules.cadence.hourlyAt", { minute: pad2(minuteNum) });
+      ? t("schedules.hour")
+      : t("schedules.hourAt", { minute: pad2(minuteNum) });
   }
 
   if (!/^\d+$/.test(hour)) {
@@ -131,21 +140,22 @@ export function describeCron(cadence: CronCadence, t: TFunction = i18n.t): strin
   const time = `${pad2(Number.parseInt(hour, 10))}:${pad2(minuteNum)}`;
   const timezone = cadence.timezone ?? "UTC";
   const dayLabel = describeCronDay(dayOfWeek, t);
-  return dayLabel ? t("schedules.cadence.at", { day: dayLabel, time, timezone }) : null;
+  return dayLabel ? t("schedules.at", { day: dayLabel, time, timezone }) : null;
 }
 
 function describeCronDay(dayOfWeek: string, t: TFunction): string | null {
   if (dayOfWeek === "*") {
-    return t("schedules.cadence.days.daily");
+    return t("schedules.daily");
   }
   if (dayOfWeek === "1-5") {
-    return t("schedules.cadence.days.weekdays");
+    return t("schedules.weekdays");
   }
   if (dayOfWeek === "0,6" || dayOfWeek === "6,0") {
-    return t("schedules.cadence.days.weekends");
+    return t("schedules.weekends");
   }
   if (/^\d$/.test(dayOfWeek)) {
-    return t(`schedules.cadence.days.${dayOfWeek}`);
+    const day = DAY_LABEL_KEYS[Number.parseInt(dayOfWeek, 10)];
+    return day ? t(day) : null;
   }
   return null;
 }

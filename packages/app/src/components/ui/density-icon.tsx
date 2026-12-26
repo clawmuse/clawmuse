@@ -1,6 +1,6 @@
 import { useMemo, type ComponentType } from "react";
 import { withUnistyles } from "react-native-unistyles";
-import { densityIconSize, resolveDensity, type DensityIconSize } from "@/styles/density";
+import { densityIconSize, resolveDensity, type DensityIconSizes } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 
 type IconComponent = ComponentType<{ size: number; color: string; strokeWidth?: number }>;
@@ -34,8 +34,8 @@ export function DensityIcon({
   strokeWidth,
 }: {
   icon: IconComponent;
-  /** A named tier, or an explicit `{xs, md}` pair such as `density.navIconGlyph`. */
-  size: DensityIconSize | { xs: number; md: number };
+  /** A named tier, sizing pair, or explicit `{xs, md}` pair such as `density.navIconGlyph`. */
+  size: DensityIconSizes | { xs: number; md: number };
   /** Only for a glyph that reads larger than others at the same size. */
   sizeAdjustment?: number;
   color: IconColor;
@@ -44,8 +44,9 @@ export function DensityIcon({
   const uniProps = useMemo(
     () => (theme: Theme, rt: { breakpoint?: string }) => ({
       size:
-        (typeof size === "string" ? densityIconSize(rt, size) : resolveDensity(rt, size)) +
-        sizeAdjustment,
+        (typeof size === "object" && "xs" in size
+          ? resolveDensity(rt, size)
+          : densityIconSize(rt, size)) + sizeAdjustment,
       color: theme.colors[color],
     }),
     [size, sizeAdjustment, color],

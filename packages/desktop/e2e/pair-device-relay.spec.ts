@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { connect as connectNet } from "node:net";
 import { join } from "node:path";
+import { WebSocket } from "ws";
 import type { DaemonClient, DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import type { ConnectionOffer } from "@getpaseo/protocol/connection-offer";
+import { readOwnerEndpointFromHome } from "../../server/src/server/test-utils/owner-request";
 import { loadDaemonClientConstructor } from "../../app/e2e/support/helpers/daemon-client-loader";
 import { createNodeWebSocketFactory } from "../../app/e2e/support/helpers/node-ws-factory";
 import { expect, test } from "../../app/e2e/support/fixtures";
@@ -10,34 +13,27 @@ import {
   startIsolatedHostDaemon,
   type IsolatedHostDaemon,
 } from "../../app/e2e/support/helpers/isolated-host-daemon";
-import { connectDaemonClient } from "../../app/e2e/support/helpers/daemon-client-loader";
+import { reloadPreservingHostRegistry } from "../../app/e2e/support/helpers/hosts";
 import {
-  closePairDeviceModal,
-  declineRelay,
-  enableRelayAndExpectFailure,
-  enableRelayAndExpectOffer,
+  cancelPairOrInviteSheet,
+  closePairOrInviteSheet,
+  submitInvite,
+  enableRelayInPairOrInvite,
   expectDaemonPidUnchanged,
+  expectEnableRelayFailure,
   expectPairingOffer,
-  expectPairingDisconnected,
-  expectRelayUpdateRequired,
-  expectRelayConsent,
+  expectRelayOffInPairOrInvite,
+  expectNoAddressToShare,
+  expectHostHasNoInvitations,
+  observeDaemonConfigWrites,
+  openAccountFromHome,
   openCompactPairDeviceModal,
   openDevicesPage,
-  openPairDeviceModal,
-  openAccountFromHome,
-  openRelaySecurityDocs,
   observePairingOfferRequests,
+  openPairOrInviteSheet,
   prepareLocalPairingHost,
-  reloadAndOpenPairDevice,
-  retryRelayAndExpectFailure,
-  switchPairDeviceToHost,
+  selectDevicesHost,
 } from "../../app/e2e/support/helpers/pair-device";
-
-interface RelayConfigDaemonClient {
-  close(): Promise<void>;
-  connect(): Promise<void>;
-  patchDaemonConfig(config: { relay: { enabled: boolean } }): Promise<unknown>;
-}
 
 test.describe("local device relay pairing", () => {
   let relayOffDaemon: IsolatedHostDaemon;
@@ -80,19 +76,14 @@ test.describe("local device relay pairing", () => {
     ]);
   });
 
-  test("asks for consent and creates no QR when declined", async ({ page }) => {
+  test("offers to turn relay on and creates no invite when cancelled", async ({ page }) => {
     await prepareLocalPairingHost(page, relayOffDaemon);
-    await openPairDeviceModal(page);
-    await expectRelayConsent(page);
-    await declineRelay(page);
-    await openPairDeviceModal(page);
-    await expectRelayConsent(page);
-  });
-
-  test("opens relay security documentation through the desktop opener", async ({ page }) => {
-    await prepareLocalPairingHost(page, relayOffDaemon);
-    await openPairDeviceModal(page);
-    await openRelaySecurityDocs(page);
+    await openPairOrInviteSheet(page);
+    await expectRelayOffInPairOrInvite(page);
+    await cancelPairOrInviteSheet(page);
+    await expectHostHasNoInvitations(relayOffDaemon);
+    await openPairOrInviteSheet(page);
+    await expectRelayOffInPairOrInvite(page);
   });
 
   test("opens account connection from the home screen", async ({ page }) => {
@@ -103,22 +94,7 @@ test.describe("local device relay pairing", () => {
     await expect(modal.getByRole("button", { name: "Close", exact: true })).toBeVisible();
   });
 
-  test("shows an actionable error when the daemon disconnects", async ({ page }) => {
-    const daemon = await startIsolatedHostDaemon("pair-device-disconnect", {
-      mutableRelay: { enabled: false },
-    });
-    try {
-      await prepareLocalPairingHost(page, daemon);
-      await openPairDeviceModal(page);
-      await expectRelayConsent(page);
-      await daemon.close();
-      await expectPairingDisconnected(page);
-    } finally {
-      await daemon.close();
-    }
-  });
-
-  test("pairs a device through the selected remote host", async ({ page }) => {
+  test("invites through the selected remote host", async ({ page }) => {
     await prepareLocalPairingHost(page, relayOffDaemon, [
       {
         serverId: relayEnabledDaemon.serverId,
@@ -126,72 +102,63 @@ test.describe("local device relay pairing", () => {
         endpoint: `127.0.0.1:${relayEnabledDaemon.port}`,
       },
     ]);
-    await switchPairDeviceToHost(page, relayEnabledDaemon.serverId);
-    await openPairDeviceModal(page);
-    await expectPairingOffer(page);
+    await selectDevicesHost(page, relayEnabledDaemon.serverId);
+    await openPairOrInviteSheet(page);
+    await submitInvite(page);
+    await expectPairingOffer(page, relayEnabledDaemon);
+    await closePairOrInviteSheet(page);
   });
 
-  test("enables relay live and keeps the saved offer after reload", async ({ page }) => {
+  test("turns relay on live and invites again after reload", async ({ page }) => {
     const daemonPid = relayEnableDaemon.getPid();
     await prepareLocalPairingHost(page, relayEnableDaemon);
-    await openPairDeviceModal(page);
-    await enableRelayAndExpectOffer(page);
+    await openPairOrInviteSheet(page);
+    await enableRelayInPairOrInvite(page);
+    await submitInvite(page);
+    await expectPairingOffer(page, relayEnableDaemon);
     expectDaemonPidUnchanged(daemonPid, relayEnableDaemon.getPid());
-    await closePairDeviceModal(page);
-    await reloadAndOpenPairDevice(page);
-    await expectPairingOffer(page);
+    await closePairOrInviteSheet(page);
+    await reloadPreservingHostRegistry(page);
+    await openPairOrInviteSheet(page);
+    await submitInvite(page);
+    await expectPairingOffer(page, relayEnableDaemon);
+    await closePairOrInviteSheet(page);
   });
 
-  test("keeps consent actionable when a launch override rejects enable", async ({ page }) => {
+  test("keeps relay actionable when a launch override rejects enable", async ({ page }) => {
+    const configWrites = observeDaemonConfigWrites(page, relayOverrideDaemon);
     await prepareLocalPairingHost(page, relayOverrideDaemon);
-    await openPairDeviceModal(page);
-    await expectRelayConsent(page);
-    await enableRelayAndExpectFailure(page);
-    await retryRelayAndExpectFailure(page);
+    await openPairOrInviteSheet(page);
+    await expectRelayOffInPairOrInvite(page);
+    await expectEnableRelayFailure(page, configWrites);
+    await expectEnableRelayFailure(page, configWrites);
   });
 
-  test("keeps consent actionable when relay transport startup fails", async ({ page }) => {
+  test("keeps relay actionable when relay transport startup fails", async ({ page }) => {
+    const configWrites = observeDaemonConfigWrites(page, invalidRelayDaemon);
     await prepareLocalPairingHost(page, invalidRelayDaemon);
-    await openPairDeviceModal(page);
-    await expectRelayConsent(page);
-    await enableRelayAndExpectFailure(page, "Invalid host:port");
-    await retryRelayAndExpectFailure(page, "Invalid host:port");
+    await openPairOrInviteSheet(page);
+    await expectRelayOffInPairOrInvite(page);
+    await expectEnableRelayFailure(page, configWrites, "Invalid host:port");
+    await expectEnableRelayFailure(page, configWrites, "Invalid host:port");
   });
 
-  test("shows an offer immediately when relay is already enabled", async ({ page }) => {
+  test("invites immediately when relay is already enabled", async ({ page }) => {
     await prepareLocalPairingHost(page, relayEnabledDaemon);
-    await openPairDeviceModal(page);
-    await expectPairingOffer(page);
+    await openPairOrInviteSheet(page);
+    await submitInvite(page);
+    await expectPairingOffer(page, relayEnabledDaemon);
+    await closePairOrInviteSheet(page);
   });
 
-  test("refreshes the mounted offer when another client disables relay", async ({ page }) => {
-    const daemon = await startIsolatedHostDaemon("pair-device-live-config-push", {
-      mutableRelay: { enabled: true },
-    });
-    const client = await connectDaemonClient<RelayConfigDaemonClient>({
-      clientIdPrefix: "pair-device-live-config-push",
-      port: daemon.port,
-    });
-    try {
-      await prepareLocalPairingHost(page, daemon);
-      await openPairDeviceModal(page);
-      await expectPairingOffer(page);
-      await client.patchDaemonConfig({ relay: { enabled: false } });
-      await expectRelayConsent(page);
-    } finally {
-      await client.close();
-      await daemon.close();
-    }
-  });
-
-  test("asks for a host update when live relay config is unsupported", async ({
+  test("offers no invite when the host cannot report an address", async ({
     page,
     relayConfigOutdatedDaemon,
   }) => {
     const expectNoUnsupportedRequest = observePairingOfferRequests(page, relayConfigOutdatedDaemon);
     await prepareLocalPairingHost(page, relayConfigOutdatedDaemon);
-    await openPairDeviceModal(page);
-    await expectRelayUpdateRequired(page);
+    await openPairOrInviteSheet(page);
+    await expectNoAddressToShare(page);
     expectNoUnsupportedRequest();
   });
 });
@@ -205,52 +172,166 @@ test("initializes controlled-only relay pairing, shows save errors, and approves
     mutableRelay: { enabled: false },
   });
   const clients: DaemonClient[] = [];
+  const localSockets = new Map<string, WebSocket>();
   const configPath = join(daemon.paseoHome, "config.json");
   const originalConfig = await readFile(configPath, "utf8");
-  try {
-    // Supply the OS bridge only; all app RPCs use the real isolated daemon.
-    await page.exposeFunction("readRemoteAccessTestBridge", async (command: string) => {
-      if (command === "desktop_local_credential")
-        return (await readFile(join(daemon.paseoHome, "local-credential"), "utf8")).trim();
-      if (command === "desktop_daemon_status") {
-        let controlledOnly = false;
-        try {
-          controlledOnly =
-            JSON.parse(await readFile(join(daemon.paseoHome, "remote-access.json"), "utf8"))
-              .controlledOnly === true;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
-        return {
-          serverId: daemon.serverId,
-          status: "running",
-          listen: `127.0.0.1:${daemon.port}`,
-          home: daemon.paseoHome,
-          desktopManaged: true,
-          controlledOnly,
+  const ownerEndpoint = readOwnerEndpointFromHome(daemon.paseoHome);
+  if (!ownerEndpoint) throw new Error("Expected isolated daemon ownerEndpoint");
+  const emitLocalTransportEvent = (payload: Record<string, unknown>) => {
+    void page
+      .evaluate((event) => {
+        const w = window as unknown as {
+          __emitLocalTransportEvent?: (p: Record<string, unknown>) => void;
         };
-      }
-      if (command === "get_desktop_settings")
-        return {
-          releaseChannel: "stable",
-          daemon: { manageBuiltInDaemon: false, keepRunningAfterQuit: true },
-        };
-      return null;
+        w.__emitLocalTransportEvent?.(event);
+      }, payload)
+      .catch(() => undefined);
+  };
+  const readDaemonStatus = async () => {
+    let controlledOnly = false;
+    try {
+      controlledOnly =
+        JSON.parse(await readFile(join(daemon.paseoHome, "remote-access.json"), "utf8"))
+          .controlledOnly === true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return {
+      serverId: daemon.serverId,
+      status: "running",
+      listen: `127.0.0.1:${daemon.port}`,
+      ownerEndpoint,
+      hostname: null,
+      pid: daemon.getPid() ?? null,
+      home: daemon.paseoHome,
+      version: null,
+      desktopManaged: true,
+      ownedByDesktop: true,
+      controlledOnly,
+      error: null,
+    };
+  };
+  const openLocalTransport = (args?: Record<string, unknown>) => {
+    const sessionId = String(args?.sessionId ?? "");
+    const target = args?.target as { transportPath?: string } | undefined;
+    const socketPath = target?.transportPath ?? ownerEndpoint;
+    const ws = new WebSocket("ws://localhost/ws", {
+      createConnection: () => connectNet(socketPath),
     });
+    localSockets.set(sessionId, ws);
+    ws.on("open", () => emitLocalTransportEvent({ sessionId, kind: "open" }));
+    ws.on("message", (data, isBinary) => {
+      if (isBinary) {
+        const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+        emitLocalTransportEvent({
+          sessionId,
+          kind: "message",
+          binaryBase64: buf.toString("base64"),
+        });
+      } else {
+        emitLocalTransportEvent({ sessionId, kind: "message", text: data.toString() });
+      }
+    });
+    ws.on("close", (code, reason) => {
+      localSockets.delete(sessionId);
+      emitLocalTransportEvent({
+        sessionId,
+        kind: "close",
+        code,
+        reason: reason.toString(),
+      });
+    });
+    ws.on("error", (error) => {
+      emitLocalTransportEvent({
+        sessionId,
+        kind: "error",
+        error: error.message,
+      });
+    });
+  };
+  try {
+    // Supply the OS bridge only; all app RPCs use the real isolated daemon over private owner IPC.
+    await page.exposeFunction(
+      "readRemoteAccessTestBridge",
+      async (command: string, args?: Record<string, unknown>) => {
+        if (command === "desktop_daemon_status" || command === "start_desktop_daemon") {
+          return await readDaemonStatus();
+        }
+        if (command === "desktop_daemon_logs") {
+          return { logPath: "", contents: "" };
+        }
+        if (command === "get_desktop_settings") {
+          return {
+            releaseChannel: "stable",
+            daemon: { manageBuiltInDaemon: true, keepRunningAfterQuit: true },
+          };
+        }
+        if (command === "open_local_daemon_transport") {
+          openLocalTransport(args);
+          return null;
+        }
+        if (command === "send_local_daemon_transport_message") {
+          const sessionId = String(args?.sessionId ?? "");
+          const ws = localSockets.get(sessionId);
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            if (typeof args?.binaryBase64 === "string") {
+              ws.send(Buffer.from(args.binaryBase64, "base64"));
+            } else if (typeof args?.text === "string") {
+              ws.send(args.text);
+            }
+          }
+          return null;
+        }
+        if (command === "close_local_daemon_transport") {
+          const sessionId = String(args?.sessionId ?? "");
+          const ws = localSockets.get(sessionId);
+          localSockets.delete(sessionId);
+          ws?.close();
+          return null;
+        }
+        return null;
+      },
+    );
     await page.addInitScript(() => {
+      const listeners = new Map<string, Set<(payload: unknown) => void>>();
       const bridge = window as unknown as {
-        readRemoteAccessTestBridge: (command: string) => Promise<unknown>;
+        readRemoteAccessTestBridge: (
+          command: string,
+          args?: Record<string, unknown>,
+        ) => Promise<unknown>;
+        __emitLocalTransportEvent?: (payload: Record<string, unknown>) => void;
         paseoDesktop: unknown;
+      };
+      bridge.__emitLocalTransportEvent = (payload) => {
+        for (const listener of listeners.get("local-daemon-transport-event") ?? []) {
+          listener(payload);
+        }
       };
       bridge.paseoDesktop = {
         platform: "darwin",
-        invoke: (command: string) => bridge.readRemoteAccessTestBridge(command),
+        invoke: (command: string, args?: Record<string, unknown>) =>
+          bridge.readRemoteAccessTestBridge(command, args),
         getPendingOpenProject: async () => null,
-        events: { on: async () => () => undefined },
+        events: {
+          on: async (event: string, listener: (payload: unknown) => void) => {
+            let set = listeners.get(event);
+            if (!set) {
+              set = new Set();
+              listeners.set(event, set);
+            }
+            set.add(listener);
+            return () => {
+              set?.delete(listener);
+            };
+          },
+        },
         opener: { openUrl: async () => undefined },
       };
     });
-    await openDevicesPage(page, daemon);
+    await openDevicesPage(page, {
+      serverId: daemon.serverId,
+      endpoint: `unix://${ownerEndpoint}`,
+    });
     await page.setViewportSize({ width: 320, height: 568 });
     await openCompactPairDeviceModal(page);
     const section = page.getByTestId("remote-access-section");
@@ -329,6 +410,8 @@ test("initializes controlled-only relay pairing, shows save errors, and approves
       await context.close();
     }
   } finally {
+    for (const ws of localSockets.values()) ws.close();
+    localSockets.clear();
     for (const client of clients) await client.close();
     await daemon.close();
   }

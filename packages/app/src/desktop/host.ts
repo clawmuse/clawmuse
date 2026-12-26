@@ -4,6 +4,7 @@ import { getElectronHost } from "@/desktop/electron/host";
 import type { BrowserKeyboardPolicy } from "@/keyboard";
 import type { IdentityColorName } from "@/styles/identity-colors";
 import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
+import type { PaseoInternalLinkTarget } from "@getpaseo/protocol/internal-link";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 
 type BrowserAutomationExecuteRequest = Extract<
@@ -65,6 +66,8 @@ export interface DesktopNotificationBridge {
 
 export interface DesktopOpenerBridge {
   openUrl?: (url: string) => Promise<void>;
+  listAllowedProtocols?: () => Promise<string[]>;
+  resetAllowedProtocols?: () => Promise<void>;
 }
 
 export interface DesktopEditorTargetDescriptor {
@@ -96,6 +99,8 @@ export interface DesktopWebUtilsBridge {
 export interface DesktopMenuBridge {
   showContextMenu?: (input?: { kind?: "terminal"; hasSelection?: boolean }) => Promise<void>;
   setCapturingShortcut?: (capturing: boolean) => Promise<void>;
+  /** Answers an Edit menu command: whether an editor in the page took it. */
+  reportEditCommand?: (requestId: string, handled: boolean) => Promise<void>;
 }
 
 export interface DesktopWindowChromeUpdate {
@@ -131,7 +136,7 @@ export interface DesktopEventsBridge {
 }
 
 export interface DesktopAgentNavigationBridge {
-  ready?: () => Promise<{ serverId: string; agentId: string } | null>;
+  ready?: () => Promise<PaseoInternalLinkTarget | { serverId: string; agentId: string } | null>;
 }
 
 export type DesktopBrowserShortcutEvent =
@@ -266,6 +271,8 @@ export interface DesktopHostBridge {
     input: { op: "get" | "delete"; key: string } | { op: "set"; key: string; value: string },
   ) => Promise<string | null>;
   platform?: string;
+  deviceName?: string;
+  osVersion?: string;
   windowChromeMode?: string;
   /** "local" for a build made on its own machine. It is named apart from an installed release and never updates itself. */
   buildVariant?: string;

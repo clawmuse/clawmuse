@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 export const LIVE_ACTIVITY_EXTENSION_NAME = "ClawMuseAgentLiveActivityExtension";
-export const LOCALIZATIONS = ["en", "zh-Hans"];
+export const LOCALIZATIONS = ["en", "zh-Hans", "zh-Hant"];
 
 export function verifyIosSceneManifest(plist) {
   const manifest = plist.UIApplicationSceneManifest;

@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { ExternalLink, type ExternalLinkProps } from "@/components/ui/external-link";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { HeadingTrailing } from "./heading-trailing";
 import { SettingsInfoTip } from "./settings-info-tip";
 import { settingsStyles } from "@/styles/settings";
@@ -49,6 +50,7 @@ export function SettingsSection({
   flush,
   children,
 }: SettingsSectionProps) {
+  const isCompact = useIsCompactFormFactor();
   const sectionStyle = useMemo(
     () => [settingsStyles.section, flush ? styles.flush : null, style],
     [flush, style],
@@ -58,7 +60,14 @@ export function SettingsSection({
       <View style={styles.header}>
         <View style={styles.titleRow}>
           {leading}
-          <Text style={settingsStyles.sectionHeaderTitle}>{title}</Text>
+          <Text
+            style={[
+              settingsStyles.sectionHeaderTitle,
+              isCompact ? settingsStyles.sectionHeaderTitleCompact : null,
+            ]}
+          >
+            {title}
+          </Text>
           {info ? (
             <SettingsInfoTip
               title={title}

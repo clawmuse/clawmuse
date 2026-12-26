@@ -15,8 +15,10 @@ import {
 } from "@getpaseo/plugin/server/provider";
 import contribute from "../index.server.js";
 import { signalPlan } from "./internal/signals.js";
-import { createAntigravityProvider } from "./provider.js";
+import { antigravityLoadReplayEndsAtResponse, createAntigravityProvider } from "./provider.js";
 import { CredentialMonitor, readCredentialFile } from "./internal/credentials.js";
+import { MAX_SUBAGENT_DEPTH, SubagentManager } from "./internal/subagents.js";
+import { mapAcpToolCall, mapAcpToolCallTimeline } from "./internal/timeline.js";
 
 const temporary: string[] = [];
 const connections: ProviderConnection[] = [];
@@ -251,6 +253,21 @@ async function harness(env: Record<string, string> = {}) {
   function prompt(text: string) {
     return message([{ type: "text", text }]);
   }
+  async function steer(text: string, clientMessageId = `steer-${events.length}`, sessionId = "s") {
+    await connection.send({
+      type: "session.prompt",
+      sessionId,
+      prompt: {
+        clientMessageId,
+        delivery: "steer",
+        input: { type: "message", content: [{ type: "text", text }] },
+      },
+    });
+    return wait(
+      (event) =>
+        event.type === "session.prompt_result" && event.clientMessageId === clientMessageId,
+    );
+  }
   async function completed(clientMessageId: string) {
     const result = events.find(
       (event) =>
@@ -354,6 +371,7 @@ async function harness(env: Record<string, string> = {}) {
     request,
     open,
     prompt,
+    steer,
     message,
     completed,
     records,
@@ -590,6 +608,7 @@ it("starts via agy acp --stdio without full-access warnings, passes systemPrompt
     "prompt.message",
     "prompt.command",
     "prompt.image",
+    "prompt.steer",
     "session.can_stop_runtime",
     "session.activity",
     "session.configure",
@@ -1247,30 +1266,217 @@ it.each(["auth", "exit", "stderr"])(
   },
 );
 
-it("rejects mid-turn steering and reports a busy message without queueing a second native turn", async () => {
-  const h = await harness();
-  await h.open();
-  await h.prompt("HANG");
-  const second = await h.prompt("SECOND");
-  expect(
-    h.events.find(
-      (event) => event.type === "session.prompt_result" && event.clientMessageId === second,
-    ),
-  ).toMatchObject({
-    type: "session.prompt_result",
-    result: { type: "failed", error: { code: "TURN_ACTIVE" } },
+describe("mid-turn steering", () => {
+  it("reports busy for auto prompts during a turn and rejects steer when idle", async () => {
+    const h = await harness();
+    await h.open();
+
+    const idleSteer = await h.steer("IDLE_STEER", "steer-idle");
+    expect(idleSteer).toMatchObject({
+      type: "session.prompt_result",
+      result: { type: "failed", error: { code: "NO_ACTIVE_TURN" } },
+    });
+
+    await h.prompt("HANG");
+    const second = await h.prompt("SECOND");
+    expect(
+      h.events.find(
+        (event) => event.type === "session.prompt_result" && event.clientMessageId === second,
+      ),
+    ).toMatchObject({
+      type: "session.prompt_result",
+      result: { type: "failed", error: { code: "TURN_ACTIVE" } },
+    });
   });
-  await expect(
-    h.connection.send({
-      type: "session.prompt",
-      sessionId: "s",
-      prompt: {
-        clientMessageId: "steer",
-        delivery: "steer",
-        input: { type: "message", content: [{ type: "text", text: "x" }] },
-      },
-    }),
-  ).rejects.toThrow(/prompt.steer/);
+
+  it("steers an active turn without cancelling running tools and completes under the same turn", async () => {
+    const h = await harness();
+    await h.open();
+
+    const first = await h.prompt("STEER_ACTIVE_TOOL");
+    const firstResult = h.events.find(
+      (event) => event.type === "session.prompt_result" && event.clientMessageId === first,
+    );
+    expect(firstResult).toMatchObject({ type: "session.prompt_result", result: { type: "turn" } });
+    const turnId =
+      firstResult?.type === "session.prompt_result" && firstResult.result.type === "turn"
+        ? firstResult.result.turnId
+        : "";
+
+    await h.wait(
+      (event) =>
+        event.type === "timeline.item" &&
+        event.item.type === "tool_call" &&
+        event.item.callId === "steer-tool-1" &&
+        event.item.status === "running",
+    );
+
+    const steerResult = await h.steer("STEER_FOLLOWUP_COMPLETE", "steer-1");
+    expect(steerResult).toMatchObject({
+      type: "session.prompt_result",
+      clientMessageId: "steer-1",
+      result: { type: "steer", turnId },
+    });
+
+    await expect(h.completed(first)).resolves.toMatchObject({
+      type: "session.turn",
+      turnId,
+      state: "completed",
+    });
+
+    const toolUpdates = h.events.filter(
+      (event) =>
+        event.type === "timeline.item" &&
+        event.item.type === "tool_call" &&
+        event.item.callId === "steer-tool-1",
+    );
+    expect(
+      toolUpdates.map((event) =>
+        event.type === "timeline.item" && event.item.type === "tool_call"
+          ? event.item.status
+          : null,
+      ),
+    ).toEqual(["running", "completed"]);
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        type: "timeline.item",
+        item: expect.objectContaining({
+          type: "assistant_message",
+          text: "STEERED_REPLY:STEER_FOLLOWUP_COMPLETE",
+        }),
+      }),
+    );
+
+    const rpcs = (await h.records())
+      .map((entry: { rpc?: { method?: string } }) => entry.rpc?.method)
+      .filter(Boolean);
+    expect(rpcs).not.toContain("session/cancel");
+  });
+
+  it("queues extra steers with at most two prompts in flight and delivers them in submission order", async () => {
+    const h = await harness();
+    await h.open();
+
+    const first = await h.prompt("STEER_ACTIVE_TOOL");
+    await h.wait(
+      (event) =>
+        event.type === "timeline.item" &&
+        event.item.type === "tool_call" &&
+        event.item.callId === "steer-tool-1",
+    );
+
+    await h.steer("STEER_QUEUE_STEP:A", "A");
+    await h.steer("STEER_QUEUE_STEP:B", "B");
+    await h.steer("STEER_QUEUE_STEP:C:FINAL", "C");
+
+    await expect(h.completed(first)).resolves.toMatchObject({
+      type: "session.turn",
+      state: "completed",
+    });
+
+    const promptInputs = (await h.records())
+      .map((entry: { input?: { message?: { content?: string } } }) => entry.input?.message?.content)
+      .filter((content: string | undefined): content is string => Boolean(content));
+    expect(promptInputs).toEqual([
+      "STEER_ACTIVE_TOOL",
+      "STEER_QUEUE_STEP:A",
+      "STEER_QUEUE_STEP:B",
+      "STEER_QUEUE_STEP:C:FINAL",
+    ]);
+    expect(h.events.some((event) => event.type === "session.notice")).toBe(false);
+  });
+
+  it("cancels on Stop even if draining prompts return end_turn and notifies unsent steers", async () => {
+    const h = await harness();
+    await h.open();
+
+    const first = await h.prompt("STEER_ACTIVE_TOOL CANCEL_END_TURN");
+    await h.wait(
+      (event) =>
+        event.type === "timeline.item" &&
+        event.item.type === "tool_call" &&
+        event.item.callId === "steer-tool-1",
+    );
+
+    await h.steer("STEER_ACTIVE_TOOL CANCEL_END_TURN A", "A");
+    await h.steer("STEER_ACTIVE_TOOL CANCEL_END_TURN B", "B");
+
+    await h.request({ type: "session.interrupt", requestId: "stop-steer", sessionId: "s" });
+
+    await expect(h.completed(first)).resolves.toMatchObject({
+      type: "session.turn",
+      state: "canceled",
+    });
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        type: "session.notice",
+        notice: expect.objectContaining({
+          id: "acp:steer-error:B",
+          severity: "error",
+        }),
+      }),
+    );
+  });
+
+  it("notifies only a failed steer RPC and dispatches the next queued steer", async () => {
+    const h = await harness();
+    await h.open();
+
+    const first = await h.prompt("STEER_ACTIVE_TOOL");
+    await h.wait(
+      (event) =>
+        event.type === "timeline.item" &&
+        event.item.type === "tool_call" &&
+        event.item.callId === "steer-tool-1",
+    );
+
+    await h.steer("STEER_RPC_ERROR", "bad-steer");
+    await h.steer("STEER_FOLLOWUP_COMPLETE", "good-steer");
+
+    await expect(h.completed(first)).resolves.toMatchObject({
+      type: "session.turn",
+      state: "completed",
+    });
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        type: "session.notice",
+        notice: expect.objectContaining({
+          id: "acp:steer-error:bad-steer",
+          description: expect.stringContaining("steer rpc rejected"),
+        }),
+      }),
+    );
+  });
+
+  it("fails the turn and notifies unsent queued steers when a steer hits an executor error", async () => {
+    const h = await harness();
+    await h.open();
+
+    const first = await h.prompt("STEER_ACTIVE_TOOL");
+    await h.wait(
+      (event) =>
+        event.type === "timeline.item" &&
+        event.item.type === "tool_call" &&
+        event.item.callId === "steer-tool-1",
+    );
+
+    await h.steer("STEER_EXECUTOR_ERROR", "failing-steer");
+    await h.steer("STEER_FOLLOWUP_COMPLETE", "queued-after-fail");
+
+    await expect(h.completed(first)).resolves.toMatchObject({
+      type: "session.turn",
+      state: "failed",
+      error: { message: expect.stringContaining("model overloaded") },
+    });
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        type: "session.notice",
+        notice: expect.objectContaining({
+          id: "acp:steer-error:queued-after-fail",
+        }),
+      }),
+    );
+  });
 });
 
 describe("discovery", () => {
@@ -1327,22 +1533,33 @@ describe("discovery", () => {
       {
         id: "default",
         label: "Default",
-        icon: "ShieldCheck",
+        icon: "Shield",
         colorTier: "safe",
+        permissionTier: "safe",
         description: "Asks for permission before running shell commands or editing files.",
       },
       {
         id: "accept-edits",
         label: "Accept edits",
-        icon: "ShieldAlert",
+        icon: "ShieldPlus",
         colorTier: "moderate",
+        permissionTier: "moderate",
         description: "Automatically approves file edits and asks before running shell commands.",
+      },
+      {
+        id: "auto",
+        label: "Auto",
+        icon: "ShieldAlert",
+        permissionTier: "dangerous",
+        isUnattended: false,
+        description: "Automatically executes actions within Antigravity's autonomous policy.",
       },
       {
         id: "plan",
         label: "Plan",
-        icon: "ShieldCheck",
+        icon: "ShieldEllipsis",
         colorTier: "planning",
+        permissionTier: "safe",
         description: "Plans carefully before executing a task.",
       },
       {
@@ -1350,6 +1567,7 @@ describe("discovery", () => {
         label: "Full access",
         icon: "ShieldOff",
         colorTier: "dangerous",
+        permissionTier: "dangerous",
         isUnattended: true,
         description: "Automatically approves all tool calls and shell commands without asking.",
       },
@@ -1804,3 +2022,191 @@ it(
     ]);
   },
 );
+
+describe("ported upstream Antigravity enhancements", () => {
+  it("maps update_steps tool calls to Paseo todos and unwraps call_mcp_tool", () => {
+    const running = mapAcpToolCallTimeline({
+      toolCallId: "steps-1",
+      title: "update_steps",
+      status: "in_progress",
+      rawInput: { steps: [{ title: "Inspect", status: "in_progress" }] },
+    });
+    expect(running).toEqual([]);
+
+    const completed = mapAcpToolCallTimeline({
+      toolCallId: "steps-1",
+      title: "update_steps",
+      status: "completed",
+      rawInput: {
+        steps: [
+          { title: "Inspect", status: "done" },
+          { title: "Inspect", status: "in_progress" },
+          { title: "Skip me", status: "skipped" },
+          { title: "Broken", status: "failed" },
+          { title: "Next", status: "pending" },
+        ],
+      },
+    });
+    expect(completed).toEqual([
+      {
+        type: "todo",
+        id: "acp-plan",
+        items: [
+          { id: '["Inspect",1]', text: "Inspect", status: "completed", completed: true },
+          { id: '["Inspect",2]', text: "Inspect", status: "in_progress", completed: false },
+          { id: '["Skip me",1]', text: "Skip me (skipped)", status: "completed", completed: true },
+          { id: '["Broken",1]', text: "Broken (failed)", status: "pending", completed: false },
+          { id: '["Next",1]', text: "Next", status: "pending", completed: false },
+        ],
+      },
+    ]);
+
+    const failed = mapAcpToolCallTimeline({
+      toolCallId: "steps-2",
+      title: "update_steps",
+      status: "failed",
+      rawInput: { steps: [{ title: "Inspect", status: "done" }] },
+      rawOutput: { error: "Invalid plan" },
+    });
+    expect(failed).toMatchObject([
+      { type: "tool_call", callId: "steps-2", status: "failed", error: "Invalid plan" },
+    ]);
+
+    const wrappedMcp = mapAcpToolCall({
+      toolCallId: "mcp-1",
+      title: "call_mcp_tool",
+      status: "completed",
+      rawInput: { ServerName: "paseo", ToolName: "list_agents", Arguments: { limit: 5 } },
+      rawOutput: { agents: [] },
+    });
+    expect(wrappedMcp).toMatchObject({
+      type: "tool_call",
+      name: "paseo.list_agents",
+      mcp: { server: "paseo", tool: "list_agents" },
+      detail: { type: "unknown", input: { limit: 5 } },
+    });
+  });
+
+  it("memoizes agy --version by binary stat and retries after an empty answer", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "antigravity-version-retry-"));
+    temporary.push(dir);
+    const marker = path.join(dir, "probed");
+    const calls = path.join(dir, "calls.txt");
+    const script = path.join(dir, "flaky-agy.cjs");
+    await writeFile(
+      script,
+      `
+      const fs = require("node:fs");
+      fs.appendFileSync(${JSON.stringify(calls)}, "probe\\n");
+      if (!fs.existsSync(${JSON.stringify(marker)})) {
+        fs.writeFileSync(${JSON.stringify(marker)}, "1");
+        process.exit(0);
+      }
+      console.log("1.5.30");
+      `,
+    );
+    const launch = {
+      command: process.execPath,
+      args: [script, "acp"],
+      env: {},
+      resolved: true,
+    };
+    const p = createAntigravityProvider();
+    expect(await p.installation!.inspect({ launch })).toEqual({ status: "installed" });
+    expect(await p.installation!.inspect({ launch })).toEqual({
+      status: "installed",
+      version: "1.5.30",
+    });
+    // Subsequent inspection hits the stat-keyed cache without re-running the CLI.
+    expect(await p.installation!.inspect({ launch })).toEqual({
+      status: "installed",
+      version: "1.5.30",
+    });
+    expect((await readFile(calls, "utf8")).trim().split("\n")).toHaveLength(2);
+  });
+
+  it("detects when Antigravity ACP load replay ends at the session/load response", () => {
+    expect(
+      antigravityLoadReplayEndsAtResponse({ name: "Antigravity ACP Server", version: "1.5.14" }),
+    ).toBe(false);
+    expect(
+      antigravityLoadReplayEndsAtResponse({ name: "Antigravity ACP Server", version: "1.5.15" }),
+    ).toBe(true);
+    expect(
+      antigravityLoadReplayEndsAtResponse({
+        name: "Antigravity ACP Server",
+        version: "1.5.30-beta.1",
+      }),
+    ).toBe(true);
+    expect(antigravityLoadReplayEndsAtResponse({ name: "Other Server", version: "2.0.0" })).toBe(
+      false,
+    );
+    expect(antigravityLoadReplayEndsAtResponse(null)).toBe(false);
+  });
+
+  it("advertises subsession capability below MAX_SUBAGENT_DEPTH, blocks closed/killed parents, and closes bottom-up", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "antigravity-subagents-guard-"));
+    temporary.push(dir);
+    const emitted: ProviderEvent[] = [];
+    const manager = new SubagentManager("root", dir, dir, (event) => emitted.push(event));
+
+    let parentId = "root";
+    for (let depth = 1; depth <= MAX_SUBAGENT_DEPTH + 1; depth += 1) {
+      const childId = `child-${depth}`;
+      manager.registerLaunch(parentId, {
+        childSessionId: childId,
+        toolCallId: `call-${depth}`,
+        title: `Worker ${depth}`,
+        cwd: dir,
+      });
+      parentId = childId;
+    }
+
+    const opened = emitted.filter(
+      (event): event is Extract<ProviderEvent, { type: "session.opened" }> =>
+        event.type === "session.opened",
+    );
+    expect(opened.map((event) => event.sessionId)).toEqual(
+      Array.from({ length: MAX_SUBAGENT_DEPTH }, (_, i) => `child-${i + 1}`),
+    );
+    expect(opened[0]?.capabilities).toEqual(["session.subsession"]);
+    expect(opened[MAX_SUBAGENT_DEPTH - 2]?.capabilities).toEqual(["session.subsession"]);
+    expect(opened[MAX_SUBAGENT_DEPTH - 1]?.capabilities).toEqual([]);
+
+    // Killed parent must not spawn a late nested child.
+    manager.applyControlAction({ kind: "kill", conversationIds: ["child-1"] });
+    const countBeforeLateSpawn = emitted.length;
+    manager.registerLaunch("child-1", {
+      childSessionId: "late-nested",
+      toolCallId: "call-late",
+      cwd: dir,
+    });
+    expect(
+      emitted
+        .slice(countBeforeLateSpawn)
+        .some((event) => event.type === "session.opened" && event.sessionId === "late-nested"),
+    ).toBe(false);
+
+    // Teardown closes deepest children before their parents.
+    manager.close();
+    const closedIds = emitted
+      .filter(
+        (event): event is Extract<ProviderEvent, { type: "session.closed" }> =>
+          event.type === "session.closed",
+      )
+      .map((event) => event.sessionId);
+    expect(closedIds).toEqual(
+      Array.from({ length: MAX_SUBAGENT_DEPTH }, (_, i) => `child-${MAX_SUBAGENT_DEPTH - i}`),
+    );
+
+    // Closed manager never opens new children.
+    manager.registerLaunch("root", {
+      childSessionId: "after-close",
+      toolCallId: "call-after-close",
+      cwd: dir,
+    });
+    expect(
+      emitted.some((event) => event.type === "session.opened" && event.sessionId === "after-close"),
+    ).toBe(false);
+  });
+});

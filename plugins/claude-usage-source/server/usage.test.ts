@@ -2,12 +2,17 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
+import contribute from "../index.server.js";
 import { inputSchema, type UsageInput } from "../shared/input.js";
 import {
   ClaudeUsageBackoffStore,
   FAILURE_BACKOFF_INITIAL_MS,
   FAILURE_BACKOFF_MAX_MS,
+  isRateLimitMessage,
   MANUAL_REFRESH_COOLDOWN_MS,
+  TRANSIENT_ERROR_BACKOFF_INITIAL_MS,
+  TRANSIENT_ERROR_BACKOFF_MAX_MS,
 } from "./backoff.js";
 import {
   normalizeConfigDirKey,
@@ -80,6 +85,27 @@ afterEach(() => {
     const dir = tempDirs.pop()!;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("claude usage source registration", () => {
+  it("registers owner provider, locatorEnvKeys, and 15-minute cacheTtlMs", () => {
+    const registered: UsageSourceRegistration[] = [];
+    contribute({
+      registerUsageSource: (source: UsageSourceRegistration) => {
+        registered.push(source);
+      },
+    } as Parameters<typeof contribute>[0]);
+    expect(registered).toHaveLength(1);
+    expect(registered[0]).toMatchObject({
+      id: "claude",
+      label: "Claude",
+      icon: "icon.svg",
+      provider: "claude",
+      providers: ["claude"],
+      locatorEnvKeys: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
+      cacheTtlMs: 15 * 60_000,
+    });
+  });
 });
 
 describe("parseClaudeCliLoginStatus", () => {
@@ -250,9 +276,49 @@ describe("discover", () => {
       { CLAUDE_CODE_USE_FOUNDRY: "yes" },
       { ANTHROPIC_API_KEY: "sk-ant-test" },
       { ANTHROPIC_AUTH_TOKEN: "tok-test" },
+      { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-setup" },
     ]) {
       const accounts = await discover({ kind: "global" }, makeLookup({ env }));
       expect(accounts).toEqual([]);
+    }
+  });
+
+  it("suppresses wrapper binaries and isolating flags while keeping harmless stock claude flags", async () => {
+    for (const launch of [
+      { command: "claude", args: ["--chrome"], env: { HOME: "/fake-home" } },
+      {
+        command: "C:\\Users\\alice\\.local\\bin\\claude.exe",
+        args: ["--chrome", "--verbose"],
+        env: { HOME: "/fake-home" },
+      },
+      {
+        command: "/opt/claude-nightly/claude",
+        args: ["--model", "sonnet", "-p", "-c"],
+        env: { HOME: "/fake-home", ANTHROPIC_BASE_URL: "https://api.anthropic.com/" },
+      },
+    ]) {
+      const accounts = await discover({ kind: "global", launch }, makeLookup());
+      expect(accounts).toHaveLength(1);
+    }
+
+    for (const launch of [
+      { command: "/opt/homebrew/bin/teamcodex", args: ["run", "--"], env: { HOME: "/fake-home" } },
+      { command: "claude", args: ["--settings", "/tmp/alt.json"], env: { HOME: "/fake-home" } },
+      { command: "claude", args: ["--setting-sources=local"], env: { HOME: "/fake-home" } },
+      { command: "claude", args: ["--chrome", "--bare"], env: { HOME: "/fake-home" } },
+      {
+        command: "claude",
+        args: [],
+        env: { HOME: "/fake-home", ANTHROPIC_BASE_URL: "https://llm-proxy.example" },
+      },
+    ]) {
+      expect(await discover({ kind: "global", launch }, makeLookup())).toEqual([]);
+      expect(
+        await discover(
+          { kind: "session", provider: "claude", env: { HOME: "/fake-home" }, launch },
+          makeLookup(),
+        ),
+      ).toEqual([]);
     }
   });
 
@@ -330,6 +396,34 @@ describe("fetchUsage", () => {
     expect(report.details).toEqual([{ id: "extra_usage", label: "Extra usage", value: "Enabled" }]);
   });
 
+  it("prefers planDisplayName such as Ultra and falls back to subscriptionType + planTier when blank", async () => {
+    const ultraLookup = makeLookup({
+      status: makeStatus({
+        subscriptionType: "max",
+        planTier: "default_claude_max_20x",
+        planDisplayName: "Ultra",
+      }),
+    });
+    const [ultraAccount] = await discover({ kind: "global" }, ultraLookup);
+    expect(await fetchUsage(ultraAccount!.input as UsageInput, ultraLookup)).toMatchObject({
+      status: "available",
+      planLabel: "Ultra",
+    });
+
+    const blankLookup = makeLookup({
+      status: makeStatus({
+        subscriptionType: "max",
+        planTier: "default_claude_max_20x",
+        planDisplayName: "   ",
+      }),
+    });
+    const [blankAccount] = await discover({ kind: "global" }, blankLookup);
+    expect(await fetchUsage(blankAccount!.input as UsageInput, blankLookup)).toMatchObject({
+      status: "available",
+      planLabel: "Max 20x",
+    });
+  });
+
   it("reports Enterprise USD extra_usage balances and monthly spend fallback window", async () => {
     const lookup = makeLookup({
       rateLimits: {
@@ -351,6 +445,7 @@ describe("fetchUsage", () => {
       {
         id: "extra_usage_monthly",
         label: "Extra usage",
+        shortLabel: "extra",
         used: 25,
         remaining: 75,
         limit: 100,
@@ -517,6 +612,65 @@ describe("fetchUsage", () => {
       retryAt: new Date(now + FAILURE_BACKOFF_INITIAL_MS).toISOString(),
     });
     expect(calls).toBe(6);
+  });
+
+  it("does not misclassify missing rate_limits payload as 429 and uses short transient backoff", async () => {
+    expect(isRateLimitMessage("claude get_usage response has no rate_limits")).toBe(false);
+    expect(isRateLimitMessage("missing rate_limits in response")).toBe(false);
+    expect(isRateLimitMessage("claude get_usage timed out")).toBe(false);
+    expect(isRateLimitMessage("claude get_usage failed: Rate limited (429)")).toBe(true);
+    expect(isRateLimitMessage("claude get_usage failed: Rate limit exceeded")).toBe(true);
+    expect(isRateLimitMessage("Too Many Requests")).toBe(true);
+    expect(isRateLimitMessage("Please try again later")).toBe(true);
+
+    let now = Date.parse("2026-12-11T12:00:00Z");
+    let calls = 0;
+    const backoff = new ClaudeUsageBackoffStore();
+    const lookup = makeLookup({
+      now: () => now,
+      backoff,
+      readPlanUsage: async () => {
+        calls += 1;
+        throw new Error("claude get_usage response has no rate_limits");
+      },
+    });
+    const [account] = await discover({ kind: "global" }, lookup);
+    const input = account!.input as UsageInput;
+
+    // 1st transient failure -> 30s backoff (not 5m rate-limit backoff)
+    expect(await fetchUsage(input, lookup)).toEqual({
+      status: "error",
+      error: "Claude usage temporarily unavailable.",
+      retryAt: new Date(now + TRANSIENT_ERROR_BACKOFF_INITIAL_MS).toISOString(),
+    });
+    expect(calls).toBe(1);
+
+    // 2nd transient failure -> 60s backoff
+    now += TRANSIENT_ERROR_BACKOFF_INITIAL_MS;
+    expect(await fetchUsage(input, lookup)).toEqual({
+      status: "error",
+      error: "Claude usage temporarily unavailable.",
+      retryAt: new Date(now + TRANSIENT_ERROR_BACKOFF_INITIAL_MS * 2).toISOString(),
+    });
+    expect(calls).toBe(2);
+
+    // 3rd transient failure -> capped at 2m backoff
+    now += TRANSIENT_ERROR_BACKOFF_INITIAL_MS * 2;
+    expect(await fetchUsage(input, lookup)).toEqual({
+      status: "error",
+      error: "Claude usage temporarily unavailable.",
+      retryAt: new Date(now + TRANSIENT_ERROR_BACKOFF_MAX_MS).toISOString(),
+    });
+    expect(calls).toBe(3);
+
+    // 4th transient failure -> remains capped at 2m
+    now += TRANSIENT_ERROR_BACKOFF_MAX_MS;
+    expect(await fetchUsage(input, lookup)).toEqual({
+      status: "error",
+      error: "Claude usage temporarily unavailable.",
+      retryAt: new Date(now + TRANSIENT_ERROR_BACKOFF_MAX_MS).toISOString(),
+    });
+    expect(calls).toBe(4);
   });
 
   it("coalesces rapid refreshes within the 15s manual cooldown window", async () => {

@@ -135,18 +135,21 @@ describe("ClawMuse Live Activity product contract", () => {
     expect(readTarget("CindyUsageWidgets.swift")).toContain(".accessoryInline");
   });
 
-  it("exposes all three useful alert counts and both localizations", () => {
+  it("exposes all three useful alert counts in every localization", () => {
+    const traditional = readTarget("zh-Hant.lproj/Localizable.strings");
     const chinese = readTarget("zh-Hans.lproj/Localizable.strings");
     const english = readTarget("en.lproj/Localizable.strings");
     const island = readTarget("ClawMuseAgentDynamicIslandViews.swift");
     const widget = readTarget("ClawMuseAgentLiveActivityWidget.swift");
     const counts = readTarget("ClawMuseAgentUsageMeterView.swift");
 
-    // Every key exists in both tables, or a locale silently falls back mid-screen.
+    // Every key exists in every table, or a locale silently falls back mid-screen.
     expect(localizationKeys(english)).toEqual(localizationKeys(chinese));
+    expect(localizationKeys(english)).toEqual(localizationKeys(traditional));
+    expect(traditional).toContain("ClawMuse 遠端任務");
     expect(localizationKeys(chinese).every((key) => key.startsWith("CLAWMUSE_"))).toBe(true);
 
-    for (const strings of [chinese, english]) {
+    for (const strings of [chinese, traditional, english]) {
       expect(strings).toMatch(/"CLAWMUSE_STATUS_NEEDS_ACTION_BODY" = "[^"]*%1\$@[^"]*"/);
       expect(strings).toMatch(/"CLAWMUSE_STATUS_COMPLETED_BODY" = "[^"]*%2\$@[^"]*"/);
       expect(strings).toMatch(/"CLAWMUSE_STATUS_MIXED_BODY" = "[^"]*%1\$@[^"]*%2\$@[^"]*"/);

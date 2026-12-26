@@ -22,6 +22,7 @@ test("pairs turn output with model time, leaving tool runs out", () => {
     tokens: 300,
     elapsedMs: 6_000,
     streaming: false,
+    peak: 50,
   });
 });
 
@@ -110,6 +111,7 @@ test("excludes overlapping tool runs and tolerates duplicate lifecycle channels"
     rate: 50,
     average: 50,
     streaming: false,
+    peak: 50,
   });
 });
 

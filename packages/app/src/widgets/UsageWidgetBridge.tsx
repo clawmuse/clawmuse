@@ -12,7 +12,7 @@ import type { ClawMuseStatusUsage } from "@/clawmuse-status/summary";
 import { useClawMuseStatusSummary } from "@/clawmuse-status/use-summary";
 import { useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
-import { useUsageHostId } from "@/usage/hosts";
+import { useSidebarUsageHost } from "@/usage/hosts";
 import type { UsageHost } from "@/usage/model";
 import { useHostsUsage, useUsageHosts } from "@/usage/queries";
 import type { UsageView } from "@/usage/types";
@@ -210,7 +210,7 @@ function IosUsageWidgetBridge() {
   const { i18n } = useTranslation();
   const hasPairedHosts = useHosts().length > 0;
   const usageHosts = useUsageHosts();
-  const usageHostId = useUsageHostId();
+  const { serverId: usageHostId } = useSidebarUsageHost();
   const { views, refreshHost } = useHostsUsage(usageHosts);
   const statusSummary = useClawMuseStatusSummary();
   const sessions = useSessionStore((state) => state.sessions);

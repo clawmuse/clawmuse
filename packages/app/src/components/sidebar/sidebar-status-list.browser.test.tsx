@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getByText } from "@testing-library/dom";
-import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-labels";
+import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-projection";
 import type { StatusBucket } from "@/hooks/sidebar-status-view-model";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { i18n as testI18n } from "@/i18n/i18next";
@@ -51,6 +51,10 @@ function makeWorkspaceEntry(index: number, bucket: StatusBucket): SidebarWorkspa
     archiveUnpushedCommitCount: null,
     scripts: [],
     hasRunningScripts: false,
+    createdAt: null,
+    lastUserMessageAt: null,
+    waitingOn: 0,
+    heartbeatCount: 0,
   };
 }
 

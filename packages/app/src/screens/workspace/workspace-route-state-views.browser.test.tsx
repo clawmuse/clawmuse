@@ -39,7 +39,7 @@ describe("workspace route host failure surfaces", () => {
       onRetryHost,
       onManageHost,
       onDismissMissingWorkspace: vi.fn(),
-      onRecoverWorkspace: vi.fn(),
+      onUnarchiveWorkspace: vi.fn(),
       onRetryRecoveryInspection: vi.fn(),
     };
 
@@ -55,7 +55,6 @@ describe("workspace route host failure surfaces", () => {
     act(() =>
       root.render(
         <>
-          {renderWorkspaceRouteGate({ serverId: "host-test", state: reconnectingState, actions })}
           {renderWorkspaceReconnectNotice({
             state: reconnectingState,
             onRetryHost,
@@ -94,6 +93,7 @@ describe("workspace route host failure surfaces", () => {
         <>
           {renderWorkspaceRouteGate({
             serverId: "host-test",
+            isRouteFocused: true,
             state: {
               kind: "unreachable",
               hostName: "Office Mac",

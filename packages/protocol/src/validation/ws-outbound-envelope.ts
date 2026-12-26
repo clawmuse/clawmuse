@@ -8,6 +8,7 @@ import {
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
   WorkspaceDescriptorPayloadSchema,
+  WSHelloChallengeMessageSchema,
   WSHelloRejectedMessageSchema,
   WSPongMessageSchema,
 } from "../messages.js";
@@ -32,7 +33,7 @@ export const legacySchemaTransformDefaults = new Map<unknown, Record<string, unk
 ]);
 
 const [firstSessionTag, ...otherSessionTags] = sessionOutboundMessageOptions.map((option) =>
-  z.object({ type: option.shape.type }),
+  z.looseObject({ type: option.shape.type }),
 );
 
 // WSOutboundMessageSchema with every session message reduced to its tag. It reports the same
@@ -46,5 +47,6 @@ export const WSOutboundEnvelopeSchema = z.discriminatedUnion("type", [
     type: z.literal("session"),
     message: z.discriminatedUnion("type", [firstSessionTag, ...otherSessionTags]),
   }),
+  WSHelloChallengeMessageSchema,
   WSHelloRejectedMessageSchema,
 ]);

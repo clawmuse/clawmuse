@@ -4,9 +4,10 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import {
   composeWorkspaceStructure,
-  createWorkspaceStructureProjectsSelector,
+  createWorkspaceStructureSelector,
   selectHasHydratedWorkspaces,
   selectHydratedWorkspaceServerIds,
+  selectSettledCachedDirectoryServerIds,
   selectWorkspaceDirectoryServerIds,
   selectHasWorkspaces,
   selectProjectOrder,
@@ -83,6 +84,14 @@ export function useWorkspaceDirectoryServerIds(serverIds: string[]): string[] {
   );
 }
 
+export function useSettledCachedDirectoryServerIds(serverIds: string[]): string[] {
+  return useStoreWithEqualityFn(
+    useSessionStore,
+    (state) => selectSettledCachedDirectoryServerIds(state, serverIds),
+    workspaceEqualityFns.deep,
+  );
+}
+
 export function useWorkspaceDirectory(
   serverId: string | null,
   workspaceId: string | null,
@@ -102,21 +111,21 @@ export function useWorkspaceStructure(
   // Keep just the "All" selector alongside the current filter. A host switch
   // should not discard its merged directory, or keep every filter combination.
   const selectAll = useMemo(
-    () => allServerIds && createWorkspaceStructureProjectsSelector(allServerIds, workspaceSort),
+    () => allServerIds && createWorkspaceStructureSelector(allServerIds, workspaceSort),
     [allServerIds, workspaceSort],
   );
-  const selectProjects = useMemo(
+  const selectStructure = useMemo(
     () =>
       selectAll &&
       allServerIds?.length === serverIds.length &&
       serverIds.every((id, index) => id === allServerIds[index])
         ? selectAll
-        : createWorkspaceStructureProjectsSelector(serverIds, workspaceSort),
+        : createWorkspaceStructureSelector(serverIds, workspaceSort),
     [serverIds, workspaceSort, allServerIds, selectAll],
   );
-  const projects = useStoreWithEqualityFn(
+  const structure = useStoreWithEqualityFn(
     useSessionStore,
-    selectProjects,
+    selectStructure,
     workspaceEqualityFns.deep,
   );
   const projectOrder = useStoreWithEqualityFn(
@@ -130,11 +139,11 @@ export function useWorkspaceStructure(
   return useMemo(
     () =>
       composeWorkspaceStructure({
-        projects,
+        structure,
         projectOrder,
         workspaceOrderByProject,
       }),
-    [projectOrder, projects, workspaceOrderByProject],
+    [projectOrder, structure, workspaceOrderByProject],
   );
 }
 

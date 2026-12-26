@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/floating-action-button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import {
   getHostRuntimeStore,
@@ -106,12 +107,16 @@ interface RepoChipsProps {
 
 function RepoChips({ repos, selectedRepoKey, onSelect }: RepoChipsProps): ReactElement {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
       style={styles.chipsScroll}
-      contentContainerStyle={styles.chips}
+      contentContainerStyle={[
+        styles.chips,
+        isCompact ? styles.horizontalInsetCompact : styles.horizontalInsetWide,
+      ]}
     >
       <RepoChip
         repoKey={null}
@@ -298,9 +303,11 @@ function GoalsUnavailableNotice({
   retryButton: ReactNode;
 }): ReactElement {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  const insetStyle = isCompact ? styles.horizontalInsetCompact : styles.horizontalInsetWide;
   if (reason === "host_needs_update") {
     return (
-      <View style={styles.inset}>
+      <View style={insetStyle}>
         <Alert
           variant="warning"
           title={t("clawmuseStatus.goals.tasks.hostNeedsUpdateTitle")}
@@ -313,7 +320,7 @@ function GoalsUnavailableNotice({
   }
   if (reason === "no_hosts") {
     return (
-      <View style={styles.inset}>
+      <View style={insetStyle}>
         <Alert
           title={t("clawmuseStatus.goals.tasks.noHostsTitle")}
           description={t("clawmuseStatus.goals.tasks.noHostsHint")}
@@ -344,6 +351,7 @@ function GoalsEmptyState({
   retryButton: ReactNode;
 }): ReactElement {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   if (filter !== "all") {
     return (
       <View style={styles.centered}>
@@ -353,7 +361,13 @@ function GoalsEmptyState({
   }
 
   return (
-    <View style={styles.onboardingCard} testID="goals-onboarding-card">
+    <View
+      style={[
+        styles.onboardingCard,
+        isCompact ? styles.onboardingCardCompact : styles.onboardingCardWide,
+      ]}
+      testID="goals-onboarding-card"
+    >
       <Text style={styles.onboardingTitle}>{t("clawmuseStatus.goals.tasks.onboardingTitle")}</Text>
       <Text style={styles.onboardingSteps}>{t("clawmuseStatus.goals.tasks.onboardingSteps")}</Text>
       {hasRepos ? (
@@ -434,12 +448,13 @@ function GoalsScrollBody({
   retryButton: ReactNode;
 }): ReactElement | null {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   if (unavailable) {
     return <GoalsUnavailableNotice reason={unavailableReason} retryButton={retryButton} />;
   }
   if (status === "error") {
     return (
-      <View style={styles.inset}>
+      <View style={isCompact ? styles.horizontalInsetCompact : styles.horizontalInsetWide}>
         <Alert
           variant="error"
           title={t("clawmuseStatus.goals.loadFailed", { message: error ?? "" })}
@@ -599,6 +614,7 @@ function GoalsScreenContent(): ReactElement {
     ),
     [refreshing, reload],
   );
+  const isCompact = useIsCompactFormFactor();
   const retryButton = useMemo(
     () => (
       <Button variant="outline" size="sm" onPress={reload}>
@@ -617,7 +633,10 @@ function GoalsScreenContent(): ReactElement {
       <ScrollView
         horizontal
         style={styles.filterScroll}
-        contentContainerStyle={styles.filterRow}
+        contentContainerStyle={[
+          styles.filterRow,
+          isCompact ? styles.horizontalInsetCompact : styles.horizontalInsetWide,
+        ]}
         showsHorizontalScrollIndicator={false}
       >
         <SegmentedControl
@@ -639,7 +658,10 @@ function GoalsScreenContent(): ReactElement {
       >
         {notificationError ? <Alert variant="error" title={notificationError} /> : null}
         {isNetworkOffline ? (
-          <View style={styles.inset} testID="goals-offline-notice">
+          <View
+            style={isCompact ? styles.horizontalInsetCompact : styles.horizontalInsetWide}
+            testID="goals-offline-notice"
+          >
             <Alert
               variant="warning"
               title={t("connectionResilience.list.offlineTitle")}
@@ -710,7 +732,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   filterScroll: { flexGrow: 0, flexShrink: 0 },
   filterRow: {
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
   },
   chipsScroll: {
@@ -720,7 +741,6 @@ const styles = StyleSheet.create((theme) => ({
   chips: {
     flexDirection: "row",
     gap: theme.spacing[2],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[3],
   },
   scroll: {
@@ -733,8 +753,11 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6] + FLOATING_ACTION_BUTTON_CLEARANCE,
   },
-  inset: {
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
+  horizontalInsetCompact: {
+    paddingHorizontal: theme.spacing[3],
+  },
+  horizontalInsetWide: {
+    paddingHorizontal: theme.spacing[6],
   },
   centered: {
     flex: 1,
@@ -749,13 +772,18 @@ const styles = StyleSheet.create((theme) => ({
     textAlign: "center",
   },
   onboardingCard: {
-    marginHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     padding: theme.spacing[6],
     borderRadius: theme.borderRadius.lg,
     borderWidth: 1,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface1,
     gap: theme.spacing[3],
+  },
+  onboardingCardCompact: {
+    marginHorizontal: theme.spacing[3],
+  },
+  onboardingCardWide: {
+    marginHorizontal: theme.spacing[6],
   },
   onboardingTitle: {
     color: theme.colors.foreground,

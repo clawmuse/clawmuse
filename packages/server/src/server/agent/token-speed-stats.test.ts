@@ -59,3 +59,39 @@ test("seeds the session from a persisted reading without recounting its turn", (
     sessionElapsedMs: 12_000,
   });
 });
+
+test("mid-turn tool pauses preserve peak/low and do not double-count session totals", () => {
+  const stats = new TokenSpeedStats();
+  stats.beginTurn();
+  stats.decorate(live(80, 80, 1_000), { turnEnded: false });
+  stats.decorate(live(120, 200, 2_000), { turnEnded: false });
+
+  // Tool call pauses generation: streaming is false mid-turn, session totals stay 0.
+  const paused = stats.decorate({ ...done(200, 2_000), peak: 135 }, { turnEnded: false });
+  expect(paused).toMatchObject({
+    streaming: false,
+    peak: 135,
+    low: 80,
+    sessionTokens: 0,
+    sessionElapsedMs: 0,
+  });
+
+  // Next LLM request resumes streaming: peak and low survive the pause.
+  const resumed = stats.decorate(live(90, 380, 4_000), { turnEnded: false });
+  expect(resumed).toMatchObject({
+    peak: 135,
+    low: 80,
+    sessionTokens: 0,
+    sessionElapsedMs: 0,
+  });
+
+  // Turn actually ends: committed to session totals exactly once.
+  const finished = stats.decorate(done(400, 4_000), { turnEnded: true });
+  expect(finished).toMatchObject({
+    streaming: false,
+    peak: 135,
+    low: 80,
+    sessionTokens: 400,
+    sessionElapsedMs: 4_000,
+  });
+});

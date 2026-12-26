@@ -6,7 +6,7 @@ import { ComboboxTrigger, type ComboboxTriggerState } from "@/components/ui/comb
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
 import { densityText } from "@/styles/density";
 import { Shortcut } from "@/components/ui/shortcut";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 
