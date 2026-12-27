@@ -179,6 +179,91 @@ it("queries the unified keyring account when a unified session marker exists", a
   expect(args.join(" ")).toContain("antigravity-unified");
 });
 
+it.runIf(process.platform === "darwin")(
+  "reports a login keychain excluded from the search list without retiring the session",
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agy-keychain-search-list-"));
+    dirs.push(root);
+    const geminiDir = path.join(root, ".gemini");
+    const dataDir = path.join(geminiDir, "antigravity-cli");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(path.join(geminiDir, "antigravity-unified-session"), "");
+
+    const loginKeychain = path.join(root, "Library/Keychains/login.keychain-db");
+    let loginKeychainInSearchList = true;
+    const read = vi.spyOn(pluginServer, "execCommand").mockImplementation(async (_file, args) => {
+      if (args?.includes(loginKeychain)) {
+        expect(args).not.toContain("-wa");
+        return { stdout: "item metadata", stderr: "" };
+      }
+      if (loginKeychainInSearchList) return { stdout: fixture(), stderr: "" };
+      throw Object.assign(new Error("item not found"), { code: 44 });
+    });
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const changed = vi.fn();
+    const monitor = new CredentialMonitor();
+    const watch = monitor.watch({ HOME: root, ANTIGRAVITY_EXECUTABLE_DATA_DIR: dataDir }, changed);
+    try {
+      expect(await watch.read()).toEqual(credentialIdentity(fixture()));
+      loginKeychainInSearchList = false;
+      expect(await watch.read()).toEqual({ status: "unavailable" });
+      await watch.read();
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        "[antigravity] macOS credential lookup",
+        '{"previous":"credential-found","observation":"login-keychain-outside-search-list"}',
+      );
+      expect(read).toHaveBeenCalledWith(
+        "/usr/bin/security",
+        ["find-generic-password", "-s", "gemini", "-a", "antigravity-unified", loginKeychain],
+        expect.any(Object),
+      );
+      loginKeychainInSearchList = true;
+      expect(await watch.read()).toEqual(credentialIdentity(fixture()));
+      expect(log).toHaveBeenLastCalledWith(
+        "[antigravity] macOS credential lookup",
+        '{"previous":"login-keychain-outside-search-list","observation":"credential-found"}',
+      );
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      watch.dispose();
+    }
+  },
+);
+
+it.runIf(process.platform === "darwin")(
+  "still detects genuine sign-out when the item is absent from the login keychain too",
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agy-keychain-signout-"));
+    dirs.push(root);
+    const geminiDir = path.join(root, ".gemini");
+    const dataDir = path.join(geminiDir, "antigravity-cli");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(path.join(geminiDir, "antigravity-unified-session"), "");
+
+    let signedIn = true;
+    vi.spyOn(pluginServer, "execCommand").mockImplementation(async (_file, args) => {
+      if (signedIn && args?.includes("-wa")) return { stdout: fixture(), stderr: "" };
+      throw Object.assign(new Error("item not found"), { code: 44 });
+    });
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const changed = vi.fn();
+    const monitor = new CredentialMonitor();
+    const watch = monitor.watch({ HOME: root, ANTIGRAVITY_EXECUTABLE_DATA_DIR: dataDir }, changed);
+    try {
+      expect(await watch.read()).toEqual(credentialIdentity(fixture()));
+      signedIn = false;
+      expect(await watch.read()).toEqual({ status: "signed-out" });
+      expect(changed).toHaveBeenCalledExactlyOnceWith({ status: "signed-out" });
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        "[antigravity] macOS credential lookup",
+        '{"previous":"credential-found","observation":"credential-missing"}',
+      );
+    } finally {
+      watch.dispose();
+    }
+  },
+);
+
 it("shares polls and keeps the last known identity through read errors, and disposes the final subscription", async () => {
   vi.useFakeTimers();
   let state = credentialIdentity(fixture());

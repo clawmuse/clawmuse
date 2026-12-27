@@ -45,6 +45,8 @@ export interface InviteAdmission {
 export interface InviteEndpoints {
   /** Null when the host would not say; no warning is shown then. */
   admission: InviteAdmission | null;
+  /** Only create invitations with answers from the current connection. */
+  current: boolean;
   /** The relay pairing URL, when relay is on. */
   relayPairingUrl: string | null;
   /** Relay is off and the caller may turn it on. */
@@ -353,7 +355,12 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
         connection,
         recipientRole(targetAccount, asksWho, role) === "collaborator",
       ),
-      canSubmit: phase.step === "form" && !loading && connection !== null && !relayIsOff,
+      canSubmit:
+        phase.step === "form" &&
+        !loading &&
+        current.endpoints?.current === true &&
+        connection !== null &&
+        !relayIsOff,
     };
   }
 

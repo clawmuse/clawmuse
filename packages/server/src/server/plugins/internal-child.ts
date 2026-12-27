@@ -1,6 +1,7 @@
+import { Console } from "node:console";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import type { PluginServerContribution } from "@getpaseo/plugin/server";
+import { evaluateBundle } from "./bundle-evaluator.js";
 import { createPluginWorker, type PluginWorkerChannel } from "./plugin-process.js";
 import type { PluginProcessMessage, PluginProcessRequest } from "./plugin-process-protocol.js";
 
@@ -13,7 +14,7 @@ export class InternalPluginChild extends EventEmitter {
   private readonly workerMessages = new Set<(message: PluginProcessRequest) => void>();
   private closing: Promise<void> | null = null;
 
-  constructor(contribute: PluginServerContribution) {
+  constructor(bundle: string) {
     super();
     const channel: PluginWorkerChannel = {
       send: (message: PluginProcessMessage, callback?: () => void) => {
@@ -29,7 +30,11 @@ export class InternalPluginChild extends EventEmitter {
       },
       disconnect: () => this.disconnect(),
     };
-    this.worker = createPluginWorker({ channel, contribute });
+    const pluginConsole = new Console({ stdout: this.stdout, stderr: this.stderr });
+    this.worker = createPluginWorker({
+      channel,
+      contribute: evaluateBundle(bundle, pluginConsole),
+    });
   }
 
   send(message: PluginProcessRequest, callback?: (error: Error | null) => void): boolean {

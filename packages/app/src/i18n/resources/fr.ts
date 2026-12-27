@@ -647,17 +647,18 @@ export const fr: TranslationResources = {
       noMicrophone: "Connectez un microphone, puis réessayez.",
       permissionDenied: "Autorisez l’accès au microphone, puis réessayez.",
       startFailed: "Impossible de lancer la dictée. Réessayez.",
-      paused: "Microphone interrompu. En attente de reprise…",
-      start: "Démarrer la dictée vocale",
       cancel: "Annuler la dictée",
+      discard: "Supprimer l’enregistrement",
       retry: "Relancer la dictée",
       insert: "Insérer la transcription",
       insertAndSend: "Insérer la transcription et envoyer",
-      failed: "Échec de la dictée : {{error}}",
-      failedRetry: "La dictée a échoué. Appuyez sur Réessayer.",
+      transcriptionFailed: "Échec de la transcription",
+      transcriptionFailedReason: "Échec de la transcription : {{reason}}",
+      recordingInterrupted: "Enregistrement interrompu",
+      recordingPaused: "Enregistrement en pause",
       empty: {
-        noAudio: "Aucun son n'a été enregistré. Une autre app utilise-t-elle le micro ?",
-        noTranscript: "Aucune transcription reçue. Appuyez sur Réessayer.",
+        noTranscript: "Aucune parole détectée",
+        noAudio: "Aucun son capté",
       },
     },
     contentTranslation: {
@@ -1008,6 +1009,8 @@ export const fr: TranslationResources = {
       fileUploaded: "Fichier envoyé",
       pasteFileFailed: "Impossible de coller le fichier : {{reason}}",
       uploadingFile: "Envoi du fichier…",
+      startFailedTitle: "Échec du démarrage du terminal",
+      directoryUnavailable: "Répertoire de l’espace de travail introuvable.",
     },
     sheet: {
       openAsTab: "Ouvrir dans un onglet",
@@ -1144,8 +1147,6 @@ export const fr: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "Le chemin de l’espace de travail n’est pas encore disponible",
         branchNameUnavailable: "Nom de la branche indisponible",
-        terminalQueued:
-          "Préparation de l’espace de travail, le terminal s’ouvrira dès qu’il sera prêt…",
         workspacePathCopiedLabel: "Chemin de l’espace de travail",
         branchNameCopiedLabel: "Nom de la branche",
       },
@@ -1713,9 +1714,6 @@ export const fr: TranslationResources = {
     plugins: {
       title: "Plugins",
     },
-    workspaces: {
-      title: "Espaces de travail",
-    },
     host: {
       noHost: "Aucun hôte",
       switchTitle: "Changer d’hôte",
@@ -2272,6 +2270,7 @@ export const fr: TranslationResources = {
     chooseModelForCommands: "Sélectionnez un modèle pour afficher les commandes",
   },
   loadOlderHistory: {
+    action: "Charger plus ancien",
     failed: "Impossible de charger l’historique plus ancien",
   },
   imageAttachmentPicker: {
@@ -3176,6 +3175,7 @@ export const fr: TranslationResources = {
   },
   turnSummary: {
     details: "Voir les détails du tour",
+    partial: "Partiel",
     sentBy: "Envoyé par {{name}}",
     showMore: "Afficher plus",
     showLess: "Afficher moins",

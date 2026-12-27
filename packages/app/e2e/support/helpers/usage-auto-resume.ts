@@ -4,6 +4,7 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { gotoAppShell } from "./app";
 import { buildAgentRoute, seedMockAgentWorkspace } from "./mock-agent";
 import { connectNewWorkspaceDaemonClient } from "./new-workspace";
+import { pluginPageRoute } from "./plugin-gallery";
 import { approveClientPluginsInUi } from "./plugin-execution-approval";
 
 const PLUGIN_ID = "usage-auto-resume";
@@ -22,9 +23,9 @@ async function verifyComposerIconButtons(page: Page, info: TestInfo) {
   await expect(queue).toHaveText("");
   await expect(archive).toHaveText("");
   await queue.hover();
-  await expect(page.getByRole("tooltip")).toContainText("Follow-up queue");
+  await expect(page.getByRole("tooltip", { name: "Follow-up queue", exact: true })).toBeVisible();
   await archive.hover();
-  await expect(page.getByRole("tooltip")).toContainText("Archive workspace");
+  await expect(page.getByRole("tooltip", { name: "Archive workspace", exact: true })).toBeVisible();
   await page.mouse.move(0, 0);
   await capture(page, info, "composer-icon-buttons");
 }
@@ -35,7 +36,7 @@ async function saveMessage(page: Page, text: string) {
   await page.getByRole("button", { name: "Queue", exact: true }).click();
   await expect(input).toHaveValue("");
   await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await expect(page.getByText("Paused · 1 items", { exact: true })).toBeVisible();
+  await expect(page.getByText("Paused · 1 item", { exact: true })).toBeVisible();
 }
 
 async function capture(page: Page, info: TestInfo, name: string) {
@@ -66,7 +67,7 @@ async function verifyFailedSave(page: Page, info: TestInfo, queuePath: string) {
   await page.getByRole("button", { name: "Retry save", exact: true }).click();
   await expect(input).toHaveValue("");
   await expect(page.getByText(RETRY_MESSAGE, { exact: true })).toHaveCount(1);
-  await expect(page.getByText("Paused · 1 items", { exact: true })).toBeVisible();
+  await expect(page.getByText("Paused · 1 item", { exact: true })).toBeVisible();
 }
 
 async function verifyCompactQueue(page: Page, info: TestInfo, queuePath: string) {
@@ -94,6 +95,9 @@ async function verifyCompactQueue(page: Page, info: TestInfo, queuePath: string)
   const input = page.getByRole("textbox", { name: "Follow-up text", exact: true });
   await input.scrollIntoViewIfNeeded();
   await expect(input).toBeInViewport();
+  const field = await input.boundingBox();
+  expect(field!.x).toBeGreaterThanOrEqual(12);
+  expect(field!.x + field!.width).toBeLessThanOrEqual(390 - 12);
   await input.fill("手机宽度下也能继续补充");
   await expect(input).toHaveValue("手机宽度下也能继续补充");
   const save = page.getByRole("button", { name: "Queue", exact: true });
@@ -132,6 +136,14 @@ export async function verifyUsageAutoResumeQueue(page: Page, info: TestInfo) {
     await gotoAppShell(page);
     await approveClientPluginsInUi(page, [PLUGIN_ID]);
     await page.goto(buildAgentRoute(agent.workspaceId, agent.agentId));
+    await expect(page.getByTestId("chat-archive-workspace")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Follow-up queue", exact: true })).toHaveCount(0);
+    await page.goto(pluginPageRoute(PLUGIN_ID));
+    const toggle = page.getByRole("switch", { name: "Show follow-up queue" });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await page.goto(buildAgentRoute(agent.workspaceId, agent.agentId));
     await verifyComposerIconButtons(page, info);
     await openQueue(page);
 
@@ -145,8 +157,22 @@ export async function verifyUsageAutoResumeQueue(page: Page, info: TestInfo) {
     });
 
     await test.step("a plugin reload retains the queue and the UI can remove it", async () => {
+      await page.goto(pluginPageRoute(PLUGIN_ID));
+      await expect(toggle).toBeChecked();
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+      await page.goto(buildAgentRoute(agent.workspaceId, agent.agentId));
+      await expect(page.getByTestId("chat-archive-workspace")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Follow-up queue", exact: true })).toHaveCount(
+        0,
+      );
+      const saved = JSON.parse(await readFile(queuePath, "utf8"));
+      expect(saved.queues[0].messages[0].text).toBe(FIRST_MESSAGE);
+      await page.goto(pluginPageRoute(PLUGIN_ID));
+      await toggle.click();
+      await expect(toggle).toBeChecked();
       await client.reloadPlugin(PLUGIN_ID);
-      await page.reload();
+      await page.goto(buildAgentRoute(agent.workspaceId, agent.agentId));
       await openQueue(page);
       await expect(page.getByText(FIRST_MESSAGE, { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Delete", exact: true }).click();

@@ -34,9 +34,12 @@ vi.mock("@getpaseo/expo-two-way-audio", () => {
       recording = initialized;
       return recording;
     }),
-    toggleRecording: vi.fn((active: boolean) => {
-      recording = active && initialized;
+    startRecording: vi.fn(() => {
+      recording = initialized;
       return recording;
+    }),
+    stopRecording: vi.fn(async () => {
+      recording = false;
     }),
     isRecording: vi.fn(() => recording),
     getMicrophonePermissionsAsync: vi.fn(async () => ({ granted: true })),

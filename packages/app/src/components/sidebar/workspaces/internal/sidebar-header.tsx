@@ -12,10 +12,6 @@ import Trash2 from "lucide-react-native/icons/trash";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
 import { NoProjectFolderIcon } from "@/components/icons/no-project-folder-icon";
 import { PieCircleIcon } from "@/components/icons/pie-circle-icon";
-import {
-  SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE,
-  SidebarDisplayPreferencesMenu,
-} from "@/components/sidebar/display-preferences/menu";
 import { ProjectLeadingVisual } from "@/components/sidebar/project-leading-visual";
 import {
   SidebarGroupChevron,
@@ -23,7 +19,11 @@ import {
   SidebarInlineChevron,
   sidebarGroupStyles,
 } from "@/components/sidebar/sidebar-group-header";
-import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
+import {
+  getSidebarBackdropStyle,
+  useSidebarSurface,
+  useSidebarSurfaceStyles,
+} from "@/components/sidebar-surface";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
@@ -38,7 +38,6 @@ import { controlSizingForLayout } from "@/components/ui/control-geometry";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { isHoverPointer } from "@/components/ui/menu/menu-pointer";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { getIsElectron, isWeb as platformIsWeb } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
@@ -97,25 +96,6 @@ const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
 
-function DisplayMenuAction() {
-  const { t } = useTranslation();
-  return (
-    <Tooltip delayDuration={300}>
-      <TooltipTrigger asChild>
-        <View style={styles.displayMenuRailSlot}>
-          <SidebarDisplayPreferencesMenu />
-        </View>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="center" offset={8}>
-        <Text style={styles.tooltipText}>{t("sidebar.display.trigger")}</Text>
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
-// One element for every render, so SidebarSectionHeader's `actions` prop keeps its identity.
-const displayMenuAction = <DisplayMenuAction />;
-
 function navigateToCreateTarget(
   target: CreateTarget,
   activeServerId: string | null,
@@ -152,7 +132,7 @@ export interface SidebarHeaderProps {
 /**
  * Generic header renderer for both section-level and group-level sidebar headers.
  * Switches solely on `header.level`, `header.mark`, `header.chevron`, `header.create`,
- * `header.displayMenu`, and `header.menu`.
+ * and `header.menu`.
  */
 export const SidebarHeader = memo(function SidebarHeader({
   header,
@@ -189,7 +169,6 @@ function SectionLevelHeader({
   peek: boolean;
   onToggleFold: (fold: Fold) => void;
 }) {
-  const isCompact = useIsCompactFormFactor();
   const handleToggle = useCallback(() => {
     onToggleFold(header.fold);
   }, [header.fold, onToggleFold]);
@@ -203,7 +182,6 @@ function SectionLevelHeader({
       showRule={header.showRule ?? true}
       peek={peek}
       chevron={header.chevron === "trailing" ? "trailing" : "afterTitle"}
-      actions={header.displayMenu && !isCompact ? displayMenuAction : undefined}
       testID={header.testID}
     />
   );
@@ -280,6 +258,8 @@ function GroupHeaderWithMenu({
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const sidebarSurface = useSidebarSurface();
+  const surfaceStyles = useSidebarSurfaceStyles();
   const localDaemonServerId = useLocalDaemonServerId();
   const projectPath = resolveProjectLocalPath(menu, localDaemonServerId);
   const settingsTarget = menu.hosts[0] ?? null;
@@ -324,21 +304,30 @@ function GroupHeaderWithMenu({
     if (open) setIsHovered(false);
   }, []);
 
-  const rowStyle = useMemo(
-    () => [
-      sidebarGroupStyles.header,
-      styles.groupHeaderWithMenu,
-      isDragging && styles.groupHeaderDragging,
-      isHovered && sidebarGroupStyles.headerHovered,
-    ],
-    [isDragging, isHovered],
-  );
+  const restingBackdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
+    isDragging,
+    selected: false,
+    isHovered,
+  });
   const backdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
     isDragging,
     isHighlighted,
     selected: false,
     isHovered,
   });
+  const fillStyle =
+    restingBackdrop === sidebarSurface ? undefined : getSidebarBackdropStyle(restingBackdrop);
+  const rowStyle = useMemo(
+    () => [
+      sidebarGroupStyles.header,
+      styles.groupHeaderWithMenu,
+      isDragging && styles.groupHeaderDragging,
+      fillStyle,
+    ],
+    [fillStyle, isDragging],
+  );
 
   return (
     <ContextMenu open={contextMenuOpen} onOpenChange={handleContextMenuOpenChange}>
@@ -354,7 +343,7 @@ function GroupHeaderWithMenu({
           accessibilityRole="button"
           aria-expanded={!header.collapsed}
           style={rowStyle}
-          highlightStyle={sidebarGroupStyles.headerPressed}
+          highlightStyle={surfaceStyles.selected}
           onHighlightChange={setIsHighlighted}
           onPressIn={interaction.handlePressIn}
           onTouchMove={interaction.handleTouchMove}
@@ -407,6 +396,8 @@ function PlainGroupHeader({
 }) {
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
+  const sidebarSurface = useSidebarSurface();
+  const surfaceStyles = useSidebarSurfaceStyles();
 
   const interaction = useLongPressDragInteraction({
     drag,
@@ -435,20 +426,25 @@ function PlainGroupHeader({
     if (isHoverPointer(event)) setIsHovered(false);
   }, []);
 
-  const rowStyle = useMemo(
-    () => [
-      sidebarGroupStyles.header,
-      isDragging && styles.groupHeaderDragging,
-      isHovered && sidebarGroupStyles.headerHovered,
-    ],
-    [isDragging, isHovered],
-  );
+  const restingBackdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
+    isDragging,
+    selected: false,
+    isHovered,
+  });
   const backdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
     isDragging,
     isHighlighted,
     selected: false,
     isHovered,
   });
+  const fillStyle =
+    restingBackdrop === sidebarSurface ? undefined : getSidebarBackdropStyle(restingBackdrop);
+  const rowStyle = useMemo(
+    () => [sidebarGroupStyles.header, isDragging && styles.groupHeaderDragging, fillStyle],
+    [fillStyle, isDragging],
+  );
   const hasExplicitLabel = header.label !== header.title;
   const accessibilityState = useMemo(
     () => (hasExplicitLabel ? { expanded: !header.collapsed } : undefined),
@@ -469,7 +465,7 @@ function PlainGroupHeader({
         accessibilityState={accessibilityState}
         aria-expanded={!header.collapsed}
         style={rowStyle}
-        highlightStyle={sidebarGroupStyles.headerPressed}
+        highlightStyle={surfaceStyles.selected}
         onHighlightChange={setIsHighlighted}
         onPressIn={drag ? interaction.handlePressIn : undefined}
         onTouchMove={drag ? interaction.handleTouchMove : undefined}
@@ -694,17 +690,11 @@ function ProjectMenuItems({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  displayMenuRailSlot: sectionActionSlot(SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE),
-  tooltipText: {
-    fontSize: theme.fontSize.base,
-    color: theme.colors.popoverForeground,
-  },
   groupHeaderWithMenu: {
     position: "relative",
     justifyContent: "space-between",
   },
   groupHeaderDragging: {
-    backgroundColor: theme.colors.surfaceSidebarSelected,
     borderWidth: 1,
     borderColor: theme.colors.border,
     transform: [{ scale: 1.02 }],

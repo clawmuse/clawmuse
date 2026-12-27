@@ -16,7 +16,7 @@ import {
   scheduledJobsSubscription,
   setAllEnabledRpc,
   setEnabledRpc,
-  type ScheduledJob,
+  type ScheduleSnapshot,
 } from "./shared/rpc";
 import { providerSettings } from "./shared/settings";
 
@@ -25,7 +25,7 @@ const TICK_MS = 30_000;
 export default function contribute(server: PluginServerContext & { readonly paseo?: PaseoApi }) {
   const settings = server.registerSettings(providerSettings);
   const watchers = new Set<{
-    push: (event: { jobs: ScheduledJob[] }) => Promise<void>;
+    push: (event: ScheduleSnapshot) => Promise<void>;
     paseo: Parameters<typeof discoverProviders>[0] & {
       agents: Parameters<ReturnType<typeof createResumer>["attach"]>[0]["agents"];
     };
@@ -43,8 +43,8 @@ export default function contribute(server: PluginServerContext & { readonly pase
         broadcastQueued = false;
         const active = [...watchers];
         if (!active.length) break;
-        const jobs = await resumer.listScheduled(active[0]!.paseo);
-        await Promise.allSettled(active.map((watcher) => watcher.push({ jobs })));
+        const snapshot = await scheduleSnapshot(active[0]!.paseo);
+        await Promise.allSettled(active.map((watcher) => watcher.push(snapshot)));
       } while (broadcastQueued);
     } catch (error) {
       console.error("[usage-auto-resume] could not push scheduled jobs update", String(error));
@@ -80,6 +80,11 @@ export default function contribute(server: PluginServerContext & { readonly pase
       });
     },
   });
+  async function scheduleSnapshot(paseo: Parameters<typeof resumer.listScheduled>[0]) {
+    const jobs = await resumer.listScheduled(paseo);
+    const current = await settings.read();
+    return { jobs, showQueue: current.status === "ready" && current.values.showQueue === true };
+  }
   const report = (error: unknown) =>
     console.error("[usage-auto-resume] hook failed", String(error));
   void resumer.start().catch(report);
@@ -87,7 +92,10 @@ export default function contribute(server: PluginServerContext & { readonly pase
   // Hooks return at once: detection reads the agent and usage, which must not hold up the daemon.
   const stops = [
     server.before("agent.session_open", ({ request }) => resumer.rememberSession(request)),
-    settings.subscribe(() => void resumer.reconcileProviders().catch(report)),
+    settings.subscribe(() => {
+      void resumer.reconcileProviders().catch(report);
+      void broadcastJobs();
+    }),
     server.on("agent.turn_started", (event, { paseo }) => {
       void resumer.attach(paseo);
       void resumer.onTurnStarted(event.agent.id, event.turnId, paseo).catch(report);
@@ -109,7 +117,7 @@ export default function contribute(server: PluginServerContext & { readonly pase
   // On older hosts, opening the screen can start checks before the first hook.
   server.handle(listScheduledRpc, async (_input, { paseo }) => {
     void resumer.attach(paseo);
-    return { jobs: await resumer.listScheduled(paseo) };
+    return scheduleSnapshot(paseo);
   });
   server.handle(scheduledJobsSubscription, (_input, { paseo, push, signal }) => {
     void resumer.attach(paseo);
@@ -122,9 +130,8 @@ export default function contribute(server: PluginServerContext & { readonly pase
       },
       { once: true },
     );
-    void resumer
-      .listScheduled(paseo)
-      .then((jobs) => (signal.aborted ? undefined : push({ jobs })))
+    void scheduleSnapshot(paseo)
+      .then((snapshot) => (signal.aborted ? undefined : push(snapshot)))
       .catch(report);
   });
   server.handle(listProvidersRpc, async (_input, { paseo }) => {

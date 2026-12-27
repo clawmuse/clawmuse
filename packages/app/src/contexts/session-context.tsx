@@ -526,8 +526,14 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const setAgentInitializing = createSetAgentInitializing(serverId, setInitializingAgents);
     const onStream = (message: SessionOutboundMessage) => {
       if (message.type !== "agent_stream") return;
-      const { agentId, event, timestamp, seq, epoch } = message.payload;
-      sync.applyStreamEvent(agentId, { event, seq, epoch, timestamp: new Date(timestamp) });
+      const { agentId, event, timestamp, seq, seqStart, epoch } = message.payload;
+      sync.applyStreamEvent(agentId, {
+        event,
+        seq,
+        seqStart,
+        epoch,
+        timestamp: new Date(timestamp),
+      });
 
       // NOTE: We don't update lastActivityAt on every stream event to prevent
       // cascading rerenders. The agent_update handler updates agent.lastActivityAt
@@ -570,15 +576,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           },
         });
         return observation;
-      },
-      readCursor: (agentId) => {
-        const timeline = selectAgentTimelineState(
-          useSessionStore.getState().sessions[serverId],
-          agentId,
-        );
-        return timeline.status === "synced" && timeline.range
-          ? { epoch: timeline.range.epoch, endSeq: timeline.range.endSeq }
-          : undefined;
       },
       fetchPage: (agentId, request, options) =>
         fetchWithAgentInitialization({

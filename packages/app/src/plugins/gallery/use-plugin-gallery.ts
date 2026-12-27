@@ -19,7 +19,7 @@ export interface PluginGallery {
   shown: readonly PluginHost[];
   /** Every plugin on every ready host, whatever the scope. */
   plugins: readonly PluginAcrossHosts[];
-  /** The same plugins by the directory listing they came from. */
+  /** The hosts where each directory listing is already installed or its runtime ID is taken. */
   byListing: ReadonlyMap<string, PluginAcrossHosts>;
   commands: PluginCommands;
 }

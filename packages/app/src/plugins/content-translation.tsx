@@ -1,6 +1,6 @@
 import { useMemo, useState, useCallback, type ComponentProps } from "react";
 import type { PluginContentTranslatorContribution } from "@getpaseo/plugin/client";
-import { useFetchQuery } from "@/data/query";
+import { useLocalQuery } from "@/data/query";
 import { Text, View } from "react-native";
 import { Button } from "@/components/ui/button";
 import { StyleSheet } from "react-native-unistyles";
@@ -79,7 +79,7 @@ function useContentTranslation(serverId: string | undefined, texts: string[]) {
     (candidate) => candidate.serverId === serverId && candidate.contentTranslators.length > 0,
   );
   const translator = plugin?.contentTranslators[0];
-  const result = useFetchQuery({
+  const result = useLocalQuery({
     dataShape: "value",
     immutableWhen: () => true,
     queryKey: [

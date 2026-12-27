@@ -2326,19 +2326,29 @@ function codexImageOutputFromResult(result: unknown): ProviderImageOutput | null
   };
 }
 
-async function mapCodexThreadImageItem(
-  normalizedType: string,
+// The file is input to Codex, often a temporary screenshot that won't survive replay.
+function mapCodexImageView(
+  item: Record<string, unknown>,
+  cwd: string | null,
+  inFlight = false,
+): ToolCallTimelineItem | null {
+  const callId = nonEmptyString(item.id ?? item.itemId);
+  const filePath = nonEmptyString(item.path);
+  if (!callId || !filePath) return null;
+  return {
+    type: "tool_call",
+    callId,
+    name: "view_image",
+    status: inFlight ? "running" : "completed",
+    error: null,
+    detail: { type: "read", filePath: normalizeCodexFilePath(filePath, cwd) ?? filePath },
+  };
+}
+
+async function mapCodexImageGeneration(
   normalizedItem: Record<string, unknown>,
 ): Promise<AgentTimelineItem | null> {
   const itemId = firstStringField(normalizedItem, ["id"]);
-  if (normalizedType === "imageView") {
-    return await renderProviderImageOutputAsAssistantMarkdown(
-      {
-        path: firstStringField(normalizedItem, ["path"]),
-      },
-      { toolCallId: itemId, imageIndex: 0 },
-    );
-  }
 
   if (normalizedItem.status === "failed") {
     return mapCodexToolCallEnvelope({
@@ -2394,8 +2404,11 @@ export async function threadItemToTimeline(
       ? { ...itemRecord, type: normalizedType }
       : itemRecord;
 
-  if (normalizedType === "imageView" || normalizedType === "imageGeneration") {
-    return await mapCodexThreadImageItem(normalizedType, normalizedItem);
+  if (normalizedType === "imageView") {
+    return mapCodexImageView(normalizedItem, cwd, options?.inFlight);
+  }
+  if (normalizedType === "imageGeneration") {
+    return await mapCodexImageGeneration(normalizedItem);
   }
   if (normalizedType && CODEX_TOOL_THREAD_ITEM_TYPES.has(normalizedType)) {
     return mapCodexToolCallFromThreadItem(normalizedItem, { cwd });

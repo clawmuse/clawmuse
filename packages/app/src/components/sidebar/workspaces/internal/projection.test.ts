@@ -136,7 +136,6 @@ function baseInput(overrides: Partial<ProjectionInput> = {}): ProjectionInput {
     workspaceSort: "created",
     workspaceSortSupported: true,
     pinnedCollapsed: false,
-    workspacesCollapsed: false,
     collapsedProjectKeys: new Set(),
     collapsedWorkspaceGroupKeys: new Set(),
     t: i18n.t,
@@ -147,7 +146,6 @@ function baseInput(overrides: Partial<ProjectionInput> = {}): ProjectionInput {
     allServerIds: ["srv"],
     connected: new Set(["srv"]),
     capabilities: new Map([["srv", { workspaceMultiplicity: true, projectlessWorkspaces: true }]]),
-    hasActiveFilter: false,
     sidebarFilterEmpty: false,
     isInitialLoad: false,
     ...overrides,
@@ -239,7 +237,7 @@ function makeWorkspaceCollection(items: ReturnType<typeof makeWorkspace>[]) {
 }
 
 describe("buildSidebarProjection (unified Phase 2 data model)", () => {
-  for (const groupMode of ["project", "status", "none"] as const) {
+  for (const groupMode of ["project", "status", "statusAndProject", "none"] as const) {
     it(`covers every rendered row with a projectIconTarget in ${groupMode} mode`, () => {
       const first = makeWorkspace("first", "running", ["Urgent"], "project");
       const second = makeWorkspace("second", "needs_input", ["Backend"], "other-project", {
@@ -281,7 +279,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
   }
 
   it("emits Pinned as the first section with pins reorder, and Workspaces below it in all modes", () => {
-    for (const groupMode of ["project", "status", "none"] as const) {
+    for (const groupMode of ["project", "status", "statusAndProject", "none"] as const) {
       const projection = buildSidebarProjection(baseInput({ groupMode }));
       expect(projection.sections.map((s) => s.key)).toEqual([
         "section:pinned",
@@ -298,10 +296,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
       expect(sectionRowIds(pinned)).toEqual(["pinned"]);
 
       const workspaces = projection.sections[1]!;
-      expect(workspaces.header?.testID).toBe("sidebar-workspaces-section-header");
-      expect(workspaces.header?.ruled).toBe(true);
-      expect(workspaces.header?.showRule).toBe(false);
-      expect(workspaces.header?.displayMenu).toBe(true);
+      expect(workspaces.header).toBeNull();
       expect(projection.scrollTestID).toBe(
         groupMode === "project"
           ? "sidebar-project-workspace-list-scroll"
@@ -312,6 +307,39 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         { serverId: "srv", workspaceId: "unpinned" },
       ]);
     }
+  });
+
+  it("shows status groups above projects and keeps shortcuts when a status is folded", () => {
+    const active = makeWorkspace("active", "running");
+    const done = makeWorkspace("idle", "done");
+    const { placements, entries } = makeWorkspaceCollection([done, active]);
+    const input = baseInput({
+      groupMode: "statusAndProject",
+      projects: [makeProject(placements)],
+      pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
+      workspaceEntriesByKey: entries,
+    });
+    const full = buildSidebarProjection(input);
+    const groups = childSectionsOf(findSection(full.sections, "section:workspaces"));
+    expect(sectionKeys(groups)).toEqual(["status:running", "status:done", "project:project"]);
+    expect(sectionRowIds(groups[2])).toEqual(["idle", "active"]);
+    expect(full.shortcuts.shortcutTargets.map((target) => target.workspaceId)).toEqual([
+      "active",
+      "idle",
+    ]);
+
+    const folded = { ...input, collapsedWorkspaceGroupKeys: new Set(["running"]) };
+    const next = buildSidebarProjection(folded, full);
+    expect(sectionRowIds(findSection(next.sections, "status:running"))).toEqual([]);
+    expect(sectionRowIds(findSection(next.sections, "project:project"))).toEqual([
+      "idle",
+      "active",
+    ]);
+    expect(next.shortcuts.shortcutTargets.map((target) => target.workspaceId)).toEqual([
+      "idle",
+      "active",
+    ]);
+    expect(buildSidebarShortcutsProjection(folded).shortcuts).toEqual(next.shortcuts);
   });
 
   it("retains project header and shows empty ghost create row when all its workspaces are pinned", () => {
@@ -341,31 +369,24 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
     ]);
   });
 
-  it("handles collapsed peeks at both section and group levels without numbering them in shortcuts", () => {
-    for (const groupMode of ["project", "status", "none"] as const) {
+  it("keeps shortcuts to the list when Pinned is folded and peeks its selected row", () => {
+    for (const groupMode of ["project", "status", "statusAndProject", "none"] as const) {
       const projection = buildSidebarProjection(
         baseInput({
           groupMode,
           pinnedCollapsed: true,
-          workspacesCollapsed: true,
         }),
       );
-      const activeKey = "srv:unpinned";
+      const activeKey = "srv:pinned";
       const pinned = findSection(projection.sections, "section:pinned")!;
       const resolvedPinned = resolveSidebarGroupVisibility(pinned.rows, activeKey);
-      expect(resolvedPinned.leading).toBeNull();
+      expect(resolvedPinned.leading?.key).toBe(activeKey);
       expect(resolvedPinned.items).toEqual([]);
-
-      const workspaces = findSection(projection.sections, "section:workspaces")!;
-      const resolvedWorkspaces = resolveSidebarGroupVisibility(workspaces.rows, activeKey);
-      expect(resolvedWorkspaces.leading?.key).toBe("srv:unpinned");
-      expect(resolvedWorkspaces.leading?.project?.name).toBe("Project");
-      expect(resolvedWorkspaces.items).toEqual([]);
-
-      // Visible keys include the peek for Shift range; shortcuts exclude folded sections.
-      expect(collectVisibleKeys(projection.sections, activeKey)).toEqual(["srv:unpinned"]);
-      expect(collectVisibleKeys(projection.sections, null)).toEqual([]);
-      expect(projection.shortcuts.shortcutTargets).toEqual([]);
+      expect(collectVisibleKeys(projection.sections, activeKey)).toContain(activeKey);
+      expect(collectVisibleKeys(projection.sections, null)).not.toContain(activeKey);
+      expect(projection.shortcuts.shortcutTargets).toEqual([
+        { serverId: "srv", workspaceId: "unpinned" },
+      ]);
     }
   });
 
@@ -686,12 +707,11 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
           unownedWorkspaces: [],
           pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
           workspaceEntriesByKey: new Map(),
-          hasActiveFilter: true,
           sidebarFilterEmpty: true,
         }),
       );
       const wsFiltered = findSection(filteredEmpty.sections, "section:workspaces")!;
-      expect(wsFiltered.header?.displayMenu).toBe(true);
+      expect(wsFiltered.header).toBeNull();
       expect(wsFiltered.body).toEqual([{ kind: "empty", view: "clearFilters" }]);
 
       const projectEmpty = buildSidebarProjection(
@@ -703,7 +723,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         }),
       );
       const wsProjectEmpty = findSection(projectEmpty.sections, "section:workspaces")!;
-      expect(wsProjectEmpty.header?.displayMenu).toBe(true);
+      expect(wsProjectEmpty.header).toBeNull();
       expect(wsProjectEmpty.body).toEqual([{ kind: "empty", view: "addOrImport" }]);
 
       const statusEmpty = buildSidebarProjection(
@@ -716,7 +736,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         }),
       );
       const wsStatusEmpty = findSection(statusEmpty.sections, "section:workspaces")!;
-      expect(wsStatusEmpty.header?.displayMenu).toBe(true);
+      expect(wsStatusEmpty.header).toBeNull();
       expect(wsStatusEmpty.body).toEqual([]);
     });
 
@@ -755,7 +775,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
     });
 
     it("matches buildSidebarShortcutsProjection with buildSidebarProjection across all modes", () => {
-      for (const groupMode of ["project", "status", "none"] as const) {
+      for (const groupMode of ["project", "status", "statusAndProject", "none"] as const) {
         const input = baseInput({ groupMode });
         const full = buildSidebarProjection(input);
         const light = buildSidebarShortcutsProjection(input);

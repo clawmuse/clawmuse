@@ -19,9 +19,8 @@ import {
 } from "../support/helpers/mock-agent";
 import {
   expectPhoneListOrder,
-  expectPhonePluginsFolded,
   openPhoneMoreSheet,
-  togglePhonePlugins,
+  openPhonePluginsSheet,
 } from "../support/helpers/phone-sidebar";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import {
@@ -58,7 +57,6 @@ import {
   sheet,
 } from "../support/helpers/sheet";
 import {
-  closeMobileAgentSidebar,
   closeMobileExplorer,
   closeSidebarDisplayPreferences,
   expectMobileAgentSidebarHidden,
@@ -67,7 +65,6 @@ import {
   openMobileAgentSidebar,
   openSidebarDisplayPage,
   pinWorkspaceFromSidebar,
-  selectSidebarGrouping,
   selectWorkspaceInSidebar,
 } from "../support/helpers/sidebar";
 import {
@@ -971,19 +968,6 @@ async function expectSubscriptionReleased(
   await expect.poll(() => released.has(subscriptionId)).toBe(true);
 }
 
-async function scrollPhoneNavToWorkspaces(
-  page: Page,
-  firstNavRow: Locator,
-  wsRow: Locator,
-): Promise<void> {
-  await expect(firstNavRow).toBeInViewport({ ratio: 1 });
-  await expect(wsRow).not.toBeInViewport();
-  await firstNavRow.hover();
-  await page.mouse.wheel(0, 5000);
-  await expect(wsRow).toBeInViewport({ ratio: 1 });
-  await expect(firstNavRow).not.toBeInViewport();
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1847,9 +1831,7 @@ test("sidebar showcase, grouped bot rows, dynamic observations, and phone layout
     await test.step("on a phone the footer item is a More row whose popover is a bottom sheet", async () => {
       await page.setViewportSize(COMPACT);
       await page.getByRole("button", { name: "Open menu", exact: true }).first().click();
-      const compactDeploys = headerRow(page, SHOWCASE_PLUGIN_ID, "deploys");
-      await compactDeploys.scrollIntoViewIfNeeded();
-      await expect(compactDeploys).toBeInViewport();
+      await expect(headerRow(page, SHOWCASE_PLUGIN_ID, "deploys")).toHaveCount(0);
       await openPhoneMoreSheet(page);
       const compactSync = footerItem(page, SHOWCASE_PLUGIN_ID, "sync");
       await expect(compactSync).toBeInViewport();
@@ -1866,9 +1848,7 @@ test("sidebar showcase, grouped bot rows, dynamic observations, and phone layout
   }
 });
 
-test("phone sidebar lists Plugins, Pinned, Workspaces, folds Plugins, and scrolls nav rows", async ({
-  page,
-}) => {
+test("phone sidebar keeps plugin shortcuts in a separate scrollable sheet", async ({ page }) => {
   test.setTimeout(180_000);
   const workspace = await seedWorkspace({ repoPrefix: "plugin-phone-sidebar-" });
   const plugins = await installSidebarPlugins();
@@ -1876,52 +1856,19 @@ test("phone sidebar lists Plugins, Pinned, Workspaces, folds Plugins, and scroll
     await gotoAppShell(page);
     await approveSidebarPluginsInUi(page);
     await pinWorkspaceFromSidebar(page, workspace.workspaceId);
-    await page.setViewportSize(COMPACT);
+    await page.setViewportSize({ width: 390, height: 420 });
     await openMobileAgentSidebar(page);
 
-    await test.step("list reads Plugins, Pinned, then Workspaces, and Plugins folds across reopen", async () => {
-      await expectPhoneListOrder(page, [
-        "sidebar-plugins-header",
-        "sidebar-plugins",
-        "sidebar-pinned-section-header",
-        "sidebar-workspaces-section-header",
-      ]);
-      await togglePhonePlugins(page);
-      await expectPhonePluginsFolded(page, true);
-      await expectPhoneListOrder(page, [
-        "sidebar-plugins-header",
-        "sidebar-pinned-section-header",
-        "sidebar-workspaces-section-header",
-      ]);
-      await closeMobileAgentSidebar(page);
-      await openMobileAgentSidebar(page);
-      await expectPhonePluginsFolded(page, true);
-      await togglePhonePlugins(page);
-      await expectPhonePluginsFolded(page, false);
-      await expect(botRow(page, "status")).toBeVisible();
-      await expect(botRow(page, "bot-1")).toBeInViewport();
+    await test.step("Pinned appears above projects without the plugin rows", async () => {
+      await expectPhoneListOrder(page, ["sidebar-pinned-section-header", "sidebar-project-list"]);
+      await expect(page.getByTestId("sidebar-plugins-header")).toHaveCount(0);
+      await expect(botRow(page, "status")).toHaveCount(0);
     });
 
-    await test.step("on a short phone the nav rows scroll with the workspace list across groupings", async () => {
-      await closeMobileAgentSidebar(page);
-      await page.setViewportSize({ width: 390, height: 420 });
-      await openMobileAgentSidebar(page);
-      const wsRow = visibleTestId(
-        page,
-        `sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`,
-      );
-      const firstNavRow = visibleTestId(page, "sidebar-plugins-header");
-
-      await scrollPhoneNavToWorkspaces(page, firstNavRow, wsRow);
-      await wsRow.click();
-      await expect(wsRow).not.toBeInViewport();
-      await openMobileAgentSidebar(page);
-      await expect(wsRow).toBeInViewport({ ratio: 1 });
-      await expect(firstNavRow).not.toBeInViewport();
-
-      await selectSidebarGrouping(page, "status");
-      await scrollPhoneNavToWorkspaces(page, firstNavRow, wsRow);
-
+    await test.step("the Plugins button opens a scrollable sheet with working plugin actions", async () => {
+      await openPhonePluginsSheet(page);
+      await page.getByTestId("sidebar-plugins-manage").scrollIntoViewIfNeeded();
+      await expect(page.getByTestId("sidebar-plugins-manage")).toBeInViewport();
       await botRow(page, "status").scrollIntoViewIfNeeded();
       await botRow(page, "status").click();
       await expect(page.getByText("Bot status details", { exact: true })).toBeVisible();

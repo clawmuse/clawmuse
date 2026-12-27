@@ -1,7 +1,6 @@
 // A tap on a sidebar section header's label folds the section, like a tap anywhere else on the bar.
 // Android ignores `pointerEvents` on a Text, so a label drawn over the bar's press target took the
-// touch and dropped it. Open the phone sidebar with Pinned, Workspaces and any Plugins expanded and
-// their headers on screen, then run:
+// touch and dropped it. Open the phone sidebar with Pinned expanded and its header visible.
 // ANDROID_SERIAL=emulator-5554 node packages/app/e2e/mobile/sidebar-section-header/android.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -11,13 +10,7 @@ const serial = process.env.ANDROID_SERIAL;
 assert.ok(serial, "Set ANDROID_SERIAL to the device owned by this test");
 const session = process.env.PASEO_DEVICE_SESSION ?? "sidebar-section-header";
 
-// Each header, and a node that is on screen only while its section is open. Plugins shows only
-// when a plugin adds sidebar items.
-const SECTIONS = [
-  { header: "sidebar-plugins-header", body: "sidebar-plugins", optional: true },
-  { header: "sidebar-pinned-section-header", body: "sidebar-pinned-list" },
-  { header: "sidebar-workspaces-section-header", body: "sidebar-project-list" },
-];
+const PINNED = { header: "sidebar-pinned-section-header", body: "sidebar-pinned-list" };
 
 const SNAPSHOT_ARGS = [
   "snapshot",
@@ -86,25 +79,17 @@ const TARGETS = {
   },
 };
 
-const initial = snapshot();
-const sections = SECTIONS.filter(
-  (section) => !section.optional || initial.some((node) => node.identifier === section.header),
-);
-
-// Fold every section, then open them again, so each header moves as the ones above it fold.
 for (const [target, locate] of Object.entries(TARGETS)) {
   for (const open of [false, true]) {
-    for (const section of sections) {
-      const nodes = snapshot();
-      assert.equal(
-        isOpen(nodes, section),
-        !open,
-        `${section.header} must start ${open ? "folded" : "open"}`,
-      );
-      const [x, y] = locate(nodes, section);
-      tap(x, y);
-      await expectOpen(section, open, `A tap on the ${target} of ${section.header}`);
-      console.log(`PASS: ${target} tap ${open ? "opens" : "folds"} ${section.header}`);
-    }
+    const nodes = snapshot();
+    assert.equal(
+      isOpen(nodes, PINNED),
+      !open,
+      `${PINNED.header} must start ${open ? "folded" : "open"}`,
+    );
+    const [x, y] = locate(nodes, PINNED);
+    tap(x, y);
+    await expectOpen(PINNED, open, `A tap on the ${target} of ${PINNED.header}`);
+    console.log(`PASS: ${target} tap ${open ? "opens" : "folds"} ${PINNED.header}`);
   }
 }

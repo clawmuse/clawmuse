@@ -967,17 +967,18 @@ export const en = {
       noMicrophone: "Connect a microphone and try again.",
       permissionDenied: "Allow microphone access and try again.",
       startFailed: "Could not start dictation. Try again.",
-      paused: "Microphone interrupted. Waiting to resume…",
-      start: "Start voice dictation",
       cancel: "Cancel dictation",
+      discard: "Discard recording",
       retry: "Retry dictation",
       insert: "Insert transcription",
       insertAndSend: "Insert transcription and send",
-      failed: "Dictation failed: {{error}}",
-      failedRetry: "Dictation failed. Tap retry.",
+      transcriptionFailed: "Transcription failed",
+      transcriptionFailedReason: "Transcription failed: {{reason}}",
+      recordingInterrupted: "Recording interrupted",
+      recordingPaused: "Recording paused",
       empty: {
-        noAudio: "No audio was recorded. Is another app using the microphone?",
-        noTranscript: "No transcription was returned. Tap retry to try again.",
+        noTranscript: "No speech detected",
+        noAudio: "No audio captured",
       },
     },
     contentTranslation: {
@@ -1327,6 +1328,8 @@ export const en = {
       fileUploaded: "File uploaded",
       pasteFileFailed: "Failed to paste file: {{reason}}",
       uploadingFile: "Uploading file…",
+      startFailedTitle: "Terminal failed to start",
+      directoryUnavailable: "Workspace directory not found.",
     },
     sheet: {
       openAsTab: "Open as tab",
@@ -1459,7 +1462,6 @@ export const en = {
       toasts: {
         workspacePathUnavailable: "Workspace path is not available yet",
         branchNameUnavailable: "Branch name not available",
-        terminalQueued: "Preparing workspace, opening terminal when ready...",
         workspacePathCopiedLabel: "Workspace path",
         branchNameCopiedLabel: "Branch name",
       },
@@ -2020,9 +2022,6 @@ export const en = {
     plugins: {
       title: "Plugins",
     },
-    workspaces: {
-      title: "Workspaces",
-    },
     host: {
       noHost: "No host",
       switchTitle: "Switch host",
@@ -2560,6 +2559,7 @@ export const en = {
     chooseModelForCommands: "Select a model to see commands",
   },
   loadOlderHistory: {
+    action: "Load earlier",
     failed: "Couldn't load older history",
   },
   imageAttachmentPicker: {
@@ -3446,6 +3446,7 @@ export const en = {
   },
   turnSummary: {
     details: "View turn details",
+    partial: "Partial",
     sentBy: "Sent by {{name}}",
     showMore: "Show more",
     showLess: "Show less",

@@ -17,6 +17,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { useTranslation } from "react-i18next";
 import { Archive } from "@/components/icons/app-icons";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
 import { useMobilePanelsRuntime } from "@/mobile-panels/provider";
 import { densityText } from "@/styles/density";
 import { ICON_SIZE, SPACING, type Theme } from "@/styles/theme";
@@ -73,6 +74,7 @@ export function WorkspaceArchiveSwipe({
 }) {
   const { t } = useTranslation();
   const active = useRetainedPanelActive();
+  const surfaceStyles = useSidebarSurfaceStyles();
   const { leftCloseGestureRef } = useMobilePanelsRuntime();
   const mountedRef = useRef(true);
   const width = useSharedValue(0);
@@ -322,7 +324,7 @@ export function WorkspaceArchiveSwipe({
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          <View style={styles.trayBase}>
+          <View style={[styles.trayBase, surfaceStyles.hover]}>
             <Animated.View style={[staticStyles.fill, armedFillStyle]}>
               <View style={styles.trayArmedFill} />
             </Animated.View>
@@ -335,7 +337,7 @@ export function WorkspaceArchiveSwipe({
           </View>
         </Animated.View>
         <Animated.View style={rowStyle}>
-          <View style={styles.rowSurface}>{children}</View>
+          <View style={[styles.rowSurface, surfaceStyles.base]}>{children}</View>
         </Animated.View>
       </View>
     </GestureDetector>
@@ -365,7 +367,6 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.lg,
   },
   rowSurface: {
-    backgroundColor: theme.colors.surfaceSidebar,
     borderRadius: theme.borderRadius.lg,
   },
   trayBase: {
@@ -376,7 +377,6 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.lg,
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSidebarHover,
     overflow: "hidden",
   },
   trayArmedFill: {

@@ -14,6 +14,16 @@ type DaemonConfig = Awaited<ReturnType<PaseoApi["config"]["get"]>>["config"];
 const migrate = (values: unknown, fromVersion: number) =>
   providerSettings.migrate!(values, fromVersion);
 
+test("the queue shortcut is opt-in on new and existing hosts", () => {
+  const existing = { disabledProviders: ["codex-reserve"] };
+  assert.ok(!DEFAULT_PROVIDER_SETTINGS.showQueue);
+  assert.ok(!ProviderSettingsSchema.parse(existing).showQueue);
+  const enabled = ProviderSettingsSchema.parse({ ...existing, showQueue: true });
+  assert.equal(enabled.showQueue, true);
+  assert.equal(isProviderOn("codex-reserve", enabled), false);
+  assert.equal(ProviderSettingsSchema.safeParse({ showQueue: "false" }).success, false);
+});
+
 test("every provider is on until it is turned off", () => {
   for (const id of ["claude", "claude-main", "codex", "codex-reserve", "antigravity"]) {
     assert.equal(isProviderOn(id, DEFAULT_PROVIDER_SETTINGS), true);

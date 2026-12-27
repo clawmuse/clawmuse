@@ -22,6 +22,7 @@ import {
   loadingSwitchContent,
   useSwitchDestination,
   useSwitchDestinationReport,
+  type FirstContent,
 } from "@/mobile-panels/switch-cover";
 import { useSettingsCoversWorkspace } from "@/navigation/settings-presentation/covers-workspace";
 import { useEnterToUnarchive } from "@/screens/workspace/use-enter-to-unarchive";
@@ -152,6 +153,12 @@ function getWorkspaceHostStateTitle(
   return t("workspace.route.cannotReachHost", { hostName: state.hostName });
 }
 
+export function resolveWorkspaceLoadingSwitchContent(
+  waitingFor: WorkspaceLoadingSource,
+): FirstContent {
+  return loadingSwitchContent(waitingFor === "cache" ? "cache" : "host");
+}
+
 /**
  * The one loading state of a workspace, from the route waiting for its workspace to the content
  * waiting for its tabs. The launch splash stays up while the cache can still deliver; after that
@@ -161,10 +168,7 @@ export function WorkspaceLoading({ waitingFor }: { waitingFor: WorkspaceLoadingS
   const { t } = useTranslation();
   const switchDestination = useSwitchDestination();
   useNativeSplashHold(waitingFor === "cache");
-  useSwitchDestinationReport(
-    switchDestination,
-    loadingSwitchContent(waitingFor === "cache" ? "cache" : "host"),
-  );
+  useSwitchDestinationReport(switchDestination, resolveWorkspaceLoadingSwitchContent(waitingFor));
   if (waitingFor === "cache") {
     return <LoadingState testID="workspace-loading" />;
   }

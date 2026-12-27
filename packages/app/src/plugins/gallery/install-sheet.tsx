@@ -169,7 +169,8 @@ function useInstallPlan(gallery: PluginGallery, target: InstallTarget) {
   const installable = targets[0] ?? TYPED_SOURCE;
   const single = targets.length === 1 ? targets[0] : undefined;
   const entry =
-    single && installed.find(({ id, listingId }) => [id, listingId].includes(single.subject));
+    single &&
+    (gallery.byListing.get(single.subject) ?? installed.find(({ id }) => id === single.subject));
   const [chosen, setChosen] = useState<readonly string[]>(
     () =>
       (target.kind === "plugins" && target.serverIds) ||

@@ -1,15 +1,27 @@
-import { createContext, useContext, useRef, type RefObject, useCallback, useMemo } from "react";
+import {
+  createContext,
+  useContext,
+  useRef,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+} from "react";
 import { Platform } from "react-native";
-import { Gesture, PointerType, type GestureType } from "react-native-gesture-handler";
+import { Gesture, PointerType, State, type GestureType } from "react-native-gesture-handler";
 import { useDerivedValue, useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import type { BackPressSource } from "@/components/ui/isolated-bottom-sheet-modal";
 import { isWeb } from "@/constants/platform";
 import { useHorizontalScrollOptional } from "@/contexts/horizontal-scroll-context";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
-import { useLeadingRegionLayout } from "@/shell-layout/provider";
-import { useViewportSnapshot } from "@/shell-layout/viewport-context";
-import { usePanelStore } from "@/stores/panel-store";
+import {
+  useLeadingRegionLayout,
+  useTrailingRegionLayout,
+  useViewportSnapshot,
+} from "@/shell-layout";
+import { selectPresentedMobilePanel, usePanelStore } from "@/stores/panel-store";
 import {
   canBeginMobilePanelGesture,
   getMobilePanelGesturePosition,
@@ -18,7 +30,11 @@ import {
   type MobilePanelCommit,
 } from "./model";
 import { useMobilePanelGestureRefs, useMobilePanelsRuntime } from "./provider";
-import { isTouchInBottomSafeArea, resolveMobilePanelGestureIntent } from "./gesture-intent";
+import {
+  isTouchInBottomSafeArea,
+  MOBILE_PANEL_OPEN_EDGE_WIDTH,
+  resolveMobilePanelGestureIntent,
+} from "./gesture-intent";
 
 /**
  * A horizontal scroller keeps the touches that start on it: no mobile panel opens or closes under
@@ -106,7 +122,16 @@ function useRevisionCommit(action: () => void) {
   );
 }
 
-export function useOpenAgentListGesture(enabled: boolean) {
+interface EdgeSwipe {
+  revision: number;
+  cancelledAt: number | null;
+}
+
+// Android cancels the app's touch when it takes over a swipe. Back arrives on release,
+// without an edge identifier. Expire abandoned swipes so a later Back key still navigates.
+const EDGE_BACK_TIMEOUT_MS = 1500;
+
+export function useOpenAgentListGesture(enabled: boolean, edgeBack?: BackPressSource) {
   const {
     beginGesture,
     cancelGesture,
@@ -129,6 +154,31 @@ export function useOpenAgentListGesture(enabled: boolean) {
   const showMobileAgentList = usePanelStore((state) => state.showMobileAgentList);
   const commit = useRevisionCommit(showMobileAgentList);
   const gate = useGestureGate(enabled);
+  const trackEdgeBack = enabled && edgeBack !== undefined;
+  const pendingBack = useSharedValue<EdgeSwipe | null>(null);
+
+  useEffect(() => {
+    if (!enabled || !edgeBack) return;
+    const unsubscribe = edgeBack.subscribe(() => {
+      const swipe = pendingBack.value;
+      if (!swipe || swipe.cancelledAt === null) return false;
+      pendingBack.value = null;
+      const state = usePanelStore.getState();
+      if (
+        Date.now() - swipe.cancelledAt > EDGE_BACK_TIMEOUT_MS ||
+        state.mobilePanel.revision !== swipe.revision ||
+        selectPresentedMobilePanel(state) !== "agent" ||
+        openGesturesBlocked.value
+      )
+        return false;
+      showMobileAgentList();
+      return true;
+    });
+    return () => {
+      unsubscribe();
+      pendingBack.value = null;
+    };
+  }, [edgeBack, enabled, openGesturesBlocked, pendingBack, showMobileAgentList]);
 
   return useMemo(
     () =>
@@ -137,6 +187,22 @@ export function useOpenAgentListGesture(enabled: boolean) {
         .enabled(hasTouchScreen)
         .manualActivation(true)
         .onTouchesDown((event, stateManager) => {
+          if (trackEdgeBack) {
+            const touch = event.changedTouches[0];
+            const leftEdge =
+              event.pointerType === PointerType.TOUCH &&
+              event.numberOfTouches === 1 &&
+              touch &&
+              touch.absoluteX <= MOBILE_PANEL_OPEN_EDGE_WIDTH;
+            const canOpen =
+              gate.value &&
+              !openGesturesBlocked.value &&
+              motionState.value.motionTarget === "agent";
+            pendingBack.value =
+              leftEdge && canOpen
+                ? { revision: motionState.value.revision, cancelledAt: null }
+                : null;
+          }
           if (isMobilePanelGestureCurrent(motionState.value, startedRevision.value)) {
             return;
           }
@@ -226,7 +292,13 @@ export function useOpenAgentListGesture(enabled: boolean) {
             scheduleOnRN(commit, result);
           }
         })
-        .onFinalize(() => {
+        .onFinalize((event) => {
+          if (trackEdgeBack && pendingBack.value) {
+            pendingBack.value =
+              event.state === State.CANCELLED && !openGesturesBlocked.value
+                ? { revision: pendingBack.value.revision, cancelledAt: Date.now() }
+                : null;
+          }
           // On iOS, RNGH 2.32 resets _lastState before UIKit delivers touchesCancelled, so
           // onEnd is skipped when an active pan is cancelled by a system gesture.
           cancelGesture(startedRevision.value);
@@ -245,11 +317,13 @@ export function useOpenAgentListGesture(enabled: boolean) {
       motionState,
       openFromEdgeOnly,
       openGesturesBlocked,
+      pendingBack,
       readPosition,
       startPosition,
       startedRevision,
       touchStartX,
       touchStartY,
+      trackEdgeBack,
       updateGesture,
       width,
       windowHeight,
@@ -413,6 +487,7 @@ export function useOpenFileExplorerGesture({ enabled, onOpen }: OpenFileExplorer
     rightOpenGestureRef,
     updateGesture,
   } = useMobilePanelsRuntime();
+  const { width } = useTrailingRegionLayout();
   const { windowWidth, windowHeight, bottomExclusionInset } = useOpenTouchBounds();
   const { startedRevision, startPosition, touchStartX, touchStartY } = useGestureState();
   const commit = useRevisionCommit(onOpen);
@@ -490,7 +565,7 @@ export function useOpenFileExplorerGesture({ enabled, onOpen }: OpenFileExplorer
               destination: "file-explorer",
               startPosition: startPosition.value,
               translationX: event.translationX,
-              width: windowWidth,
+              width,
             }),
           );
         })
@@ -501,7 +576,7 @@ export function useOpenFileExplorerGesture({ enabled, onOpen }: OpenFileExplorer
             position: readPosition(),
             translationX: event.translationX,
             velocityX: event.velocityX,
-            width: windowWidth,
+            width,
           });
           const result = finishGesture({
             startedRevision: startedRevision.value,
@@ -533,6 +608,7 @@ export function useOpenFileExplorerGesture({ enabled, onOpen }: OpenFileExplorer
       touchStartX,
       touchStartY,
       updateGesture,
+      width,
       windowHeight,
       windowWidth,
     ],
@@ -547,7 +623,7 @@ export function useCloseFileExplorerGesture(enabled = true) {
   const rightCloseGestureRef = useRef<GestureType | undefined>(undefined);
   const { beginGesture, cancelGesture, finishGesture, motionState, readPosition, updateGesture } =
     useMobilePanelsRuntime();
-  const { width: windowWidth } = useViewportSnapshot();
+  const { width } = useTrailingRegionLayout();
   const { startedRevision, startPosition, touchStartX, touchStartY } = useGestureState();
   const horizontalScroll = useHorizontalScrollOptional();
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
@@ -623,7 +699,7 @@ export function useCloseFileExplorerGesture(enabled = true) {
               destination: "agent",
               startPosition: startPosition.value,
               translationX: event.translationX,
-              width: windowWidth,
+              width,
             }),
           );
         })
@@ -634,7 +710,7 @@ export function useCloseFileExplorerGesture(enabled = true) {
             position: readPosition(),
             translationX: event.translationX,
             velocityX: event.velocityX,
-            width: windowWidth,
+            width,
           });
           const result = finishGesture({
             startedRevision: startedRevision.value,
@@ -664,7 +740,7 @@ export function useCloseFileExplorerGesture(enabled = true) {
       touchStartX,
       touchStartY,
       updateGesture,
-      windowWidth,
+      width,
     ],
   );
 

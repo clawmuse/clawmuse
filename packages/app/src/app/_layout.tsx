@@ -6,13 +6,8 @@ import { VoiceAssistantPanel } from "@/components/voice-assistant-panel";
 import { networkStatusSource } from "@/runtime/network-status/source";
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
-import {
-  WindowLayoutActionsHost,
-  WindowLayoutSurface,
-  WindowLayoutDivisionGap,
-} from "@/window-layout";
+import { WindowLayoutSurface, WindowLayoutDivisionGap } from "@/window-layout";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
-import { resolveWorkspaceLayoutMode } from "@/shell-layout/layout-mode";
 import {
   mobilePanelTargetToShellOverlay,
   ShellLayoutProvider,
@@ -24,11 +19,13 @@ import { AddHostProvider, AddHostFlowHost, useOpenAddHost } from "@/hosts/add-ho
 import { onLinkOpened } from "@/hosts/opened-links";
 import { isImportableConnectionLink } from "@/components/direct-connection-host";
 import { HostRefusalSheetHost } from "@/hosts/host-refusal-sheet";
+import { PresentedWorkspaceProvider } from "@/screens/workspace/presented-workspace";
 import { useActiveWorkspaceExplorerIntent } from "@/shell-layout/use-active-workspace-explorer-intent";
-import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { syncWorkspaceLayoutMode } from "@/stores/workspace-layout-store";
 import { useUsageInSidebar } from "@/usage";
 import { ComposerEditingSessionsProvider } from "@/composer/editing-session";
-import { SheetHostScope } from "@/components/ui/isolated-bottom-sheet-modal";
+import { systemBackPress } from "@/components/ui/isolated-bottom-sheet-modal";
+import { AppSurfaceStack } from "@/components/app-surface-stack";
 import "@/styles/unistyles";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { PortalProvider } from "@gorhom/portal";
@@ -40,12 +37,11 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
 } from "react";
-import { AppState, View } from "react-native";
+import { AppState, Platform, View } from "react-native";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -76,6 +72,7 @@ import { WorkspacePinShortcutHandler } from "@/components/workspace-pin-shortcut
 import { WorkspaceArchiveShortcutHandler } from "@/components/workspace-archive-shortcut-handler";
 import { WorkspaceRenameHost } from "@/components/workspace-rename-host";
 import { WorkspaceArchiveUndoShortcutHost } from "@/workspace/archive-undo";
+import { LiveHeartbeatsHost } from "@/schedules/live-heartbeats";
 import { WorkspaceExplorerOpenGesture } from "@/mobile-panels/explorer-open-gesture";
 import { WorkspaceSwitchDeck } from "@/mobile-panels/switch-cover";
 import { ProviderSettingsHost } from "@/components/provider-settings-host";
@@ -149,6 +146,7 @@ import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useOpenProject } from "@/hooks/use-open-project";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useOpenAgentListGesture } from "@/mobile-panels/gestures";
+import { SidebarGestureExclusion } from "@/mobile-panels/sidebar-gesture-exclusion";
 import { MobilePanelsProvider, useIsMobilePanelActive } from "@/mobile-panels/provider";
 import { CoreActionsProvider, useAppShellActions, useCoreKeyboardShortcuts } from "@/core-actions";
 import { polyfillCrypto } from "@/polyfills/crypto";
@@ -484,14 +482,6 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const isCompactLayout = !layout.canDockSidebars;
   const divisionLayout = layout.division;
 
-  // Keep workspace-layout store's layoutMode aligned at the app-shell boundary so compact sheets
-  // promote to ordinary tabs when widening and non-React tab commands read the settled mode.
-  useLayoutEffect(() => {
-    useWorkspaceLayoutStore
-      .getState()
-      .setLayoutMode(resolveWorkspaceLayoutMode({ canDockSidebars: layout.canDockSidebars }));
-  }, [layout.canDockSidebars]);
-
   const cycleTheme = useCallback(() => {
     void updateSettings({ theme: getNextThemePreference(settings.theme) });
   }, [settings.theme, updateSettings]);
@@ -556,11 +546,11 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
 
   // Native panel gesture hosts outlive appearance keys, like native navigators.
   // Their tracked styles update in place; web numeric styles still need remounting.
-  const surface = (
-    <View style={layoutStyles.surfaceFill}>
-      {workspaceChrome}
+  const overlayHosts = (
+    <>
       <AddHostFlowHost />
       <HostRefusalSheetHost />
+      <LiveHeartbeatsHost />
       <WorkspaceArchiveShortcutHandler />
       <AppearanceStyleBoundary>
         {!isCompactLayout && sidebarToggleOwner === "window" ? (
@@ -610,7 +600,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
           colors are CSS variables and themed props, which update in place, and setup changes no
           font size. */}
       <OnboardingHost />
-    </View>
+    </>
   );
 
   const sidebarGesturesEnabled = resolveSettingsSidebarGesturesEnabled({
@@ -621,7 +611,10 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
 
   return (
     <AppContainerLifetime sidebarGesturesEnabled={sidebarGesturesEnabled}>
-      <SheetHostScope enabled={isCompactLayout}>{surface}</SheetHostScope>
+      <AppSurfaceStack compact={isCompactLayout} style={layoutStyles.surfaceFill}>
+        {workspaceChrome}
+        {overlayHosts}
+      </AppSurfaceStack>
     </AppContainerLifetime>
   );
 }
@@ -676,7 +669,13 @@ function MobileGestureWrapper({
   chromeEnabled: boolean;
 }) {
   const isCompactLayout = useIsCompactFormFactor();
-  const openGesture = useOpenAgentListGesture(chromeEnabled);
+  const isWorkspace = useIsWorkspaceRoute();
+  const reserveLeftEdge =
+    Platform.OS === "android" && isCompactLayout && isWorkspace && chromeEnabled;
+  const openGesture = useOpenAgentListGesture(
+    chromeEnabled,
+    reserveLeftEdge ? systemBackPress : undefined,
+  );
 
   return (
     <GestureDetector gesture={openGesture} touchAction={MOBILE_WEB_GESTURE_TOUCH_ACTION}>
@@ -685,6 +684,7 @@ function MobileGestureWrapper({
         style={layoutStyles.surfaceFill}
         testID={isCompactLayout ? "compact-shell" : "wide-shell"}
       >
+        {reserveLeftEdge ? <SidebarGestureExclusion /> : null}
         {children}
       </View>
     </GestureDetector>
@@ -938,7 +938,6 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
       <PortalProvider>
         <BottomSheetModalProvider>
           {children}
-          <WindowLayoutActionsHost />
           <WorkspaceTabCloseErrorToasts />
         </BottomSheetModalProvider>
       </PortalProvider>
@@ -949,7 +948,7 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
 function RootProviders({ children }: { children: ReactNode }) {
   return (
     <CoreActionsProvider orderOwners={pluginActionOwnerOrder}>
-      <ViewportProvider>
+      <ViewportProvider onCanDockSidebarsChange={syncWorkspaceLayoutMode}>
         <WindowChromeProvider>
           <KeyboardProvider>
             <KeyboardShiftProvider>
@@ -1018,7 +1017,9 @@ export default function RootLayout() {
 
   return (
     <RouteLocationProvider onCommitActiveWorkspace={recordCommittedWorkspaceSelection}>
-      <RootAppTree />
+      <PresentedWorkspaceProvider>
+        <RootAppTree />
+      </PresentedWorkspaceProvider>
     </RouteLocationProvider>
   );
 }

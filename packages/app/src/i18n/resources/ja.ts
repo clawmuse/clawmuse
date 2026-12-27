@@ -646,17 +646,18 @@ export const ja: TranslationResources = {
       noMicrophone: "マイクを接続して、もう一度お試しください。",
       permissionDenied: "マイクへのアクセスを許可して、もう一度お試しください。",
       startFailed: "音声入力を開始できませんでした。もう一度お試しください。",
-      paused: "マイクが中断されました。再開を待っています…",
-      start: "音声入力を開始",
       cancel: "音声入力をキャンセル",
+      discard: "録音を破棄",
       retry: "音声入力を再試行",
       insert: "文字起こしを挿入",
       insertAndSend: "文字起こしを挿入して送信",
-      failed: "音声入力に失敗しました: {{error}}",
-      failedRetry: "音声入力に失敗しました。再試行をタップしてください。",
+      transcriptionFailed: "文字起こしに失敗しました",
+      transcriptionFailedReason: "文字起こしに失敗しました: {{reason}}",
+      recordingInterrupted: "録音が中断されました",
+      recordingPaused: "録音を一時停止中",
       empty: {
-        noAudio: "音声が録音されませんでした。別のアプリがマイクを使用していませんか？",
-        noTranscript: "文字起こしが返されませんでした。再試行をタップしてください。",
+        noTranscript: "音声が検出されませんでした",
+        noAudio: "音声を録音できませんでした",
       },
     },
     contentTranslation: {
@@ -1006,6 +1007,8 @@ export const ja: TranslationResources = {
       fileUploaded: "ファイルをアップロードしました",
       pasteFileFailed: "ファイルを貼り付けられませんでした: {{reason}}",
       uploadingFile: "ファイルをアップロード中…",
+      startFailedTitle: "ターミナルを起動できませんでした",
+      directoryUnavailable: "ワークスペースのディレクトリが見つかりません。",
     },
     sheet: {
       openAsTab: "タブで開く",
@@ -1138,7 +1141,6 @@ export const ja: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "ワークスペースパスはまだ利用できません",
         branchNameUnavailable: "ブランチ名が利用できません",
-        terminalQueued: "ワークスペースを準備中、準備ができたらターミナルを開きます...",
         workspacePathCopiedLabel: "ワークスペースパス",
         branchNameCopiedLabel: "ブランチ名",
       },
@@ -1695,9 +1697,6 @@ export const ja: TranslationResources = {
     plugins: {
       title: "プラグイン",
     },
-    workspaces: {
-      title: "ワークスペース",
-    },
     host: {
       noHost: "ホストなし",
       switchTitle: "ホストを切り替え",
@@ -2225,6 +2224,7 @@ export const ja: TranslationResources = {
     chooseModelForCommands: "コマンドを表示するにはモデルを選択してください",
   },
   loadOlderHistory: {
+    action: "以前を読み込む",
     failed: "古い履歴を読み込めませんでした",
   },
   imageAttachmentPicker: {
@@ -3122,6 +3122,7 @@ export const ja: TranslationResources = {
   },
   turnSummary: {
     details: "ターンの詳細を表示",
+    partial: "一部のみ",
     sentBy: "{{name}} から送信",
     showMore: "もっと見る",
     showLess: "折りたたむ",

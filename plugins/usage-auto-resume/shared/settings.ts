@@ -7,6 +7,7 @@ export const USAGE_SOURCES: readonly UsageSource[] = ["claude", "codex", "antigr
 export const ProviderSettingsSchema = z.object({
   /** Providers turned off by the user; every other Claude, Codex, or Antigravity provider resumes. */
   disabledProviders: z.array(z.string().min(1)).default([]),
+  showQueue: z.boolean().optional(),
 });
 
 export type ProviderSettings = z.output<typeof ProviderSettingsSchema>;

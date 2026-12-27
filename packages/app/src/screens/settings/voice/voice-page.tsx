@@ -18,6 +18,7 @@ import { useToast } from "@/contexts/toast-api-context";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import { SpeechProviderSheet } from "./speech-provider-sheet";
 import { SpeechForm, VoiceAssistantSettings } from "../speech-section";
 import { useLocalSpeechModels } from "./use-local-speech-models";
@@ -62,10 +63,13 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   // Selecting a model changes which models are in use, so the catalog is re-read after a save.
   const save = useCallback<SavePatch>(
     async (patch) => {
-      await patchConfig({ features: patch });
+      const updated = await patchConfig({ features: patch });
+      if (!updated) {
+        throw new Error(t("workspace.terminal.hostDisconnected"));
+      }
       refreshModels();
     },
-    [patchConfig, refreshModels],
+    [patchConfig, refreshModels, t],
   );
   const saveSwitch = useCallback(
     (patch: SpeechSettingsPatch) => {
@@ -95,10 +99,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   }, []);
   const dismissSheet = useCallback(() => setSheet(null), []);
 
-  if (!isConnected) {
+  if (!isConnected && !config?.features) {
     return <Alert size="md" variant="warning" title={t("settings.voice.offline")} />;
   }
-  if (!supported) {
+  if (isConnected && !supported) {
     return <Alert size="md" variant="warning" title={t("settings.voice.updateHost")} />;
   }
   const features = config?.features;
@@ -109,6 +113,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
       </View>
     );
   }
+  const isOffline = !isConnected;
   const envOverrides = config?.envOverrides ?? EMPTY_ENV_OVERRIDES;
   const siteRow = (siteId: SpeechSiteId, label: string) => (
     <SpeechSiteRow
@@ -120,6 +125,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
         envOverrides,
         localModels: localModels.models,
       })}
+      disabled={isOffline}
       onOpen={openSheet}
     />
   );
@@ -127,6 +133,12 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
 
   return (
     <View testID="voice-settings">
+      <HostOfflineConnectionBanner
+        serverId={serverId}
+        showFallback={isOffline}
+        title={t("settings.voice.offline")}
+        testID="voice-offline-alert"
+      />
       {config.speech?.assistant ? (
         <VoiceAssistantSettings
           key={`assistant-${serverId}`}
@@ -144,6 +156,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
             hint={t("settings.voice.dictation.enabledHint")}
             envVar={envOverrides["features.dictation.enabled"]}
             value={features.dictation.enabled}
+            disabled={isOffline}
             onChange={setDictationEnabled}
           />
           {siteRow("dictation.stt", t("settings.voice.sites.dictationStt"))}
@@ -160,6 +173,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
             hint={t("settings.voice.voiceMode.enabledHint")}
             envVar={envOverrides["features.voiceMode.enabled"]}
             value={features.voiceMode.enabled}
+            disabled={isOffline}
             onChange={setVoiceModeEnabled}
           />
           {siteRow("voiceMode.stt", t("settings.voice.sites.voiceModeStt"))}
@@ -174,6 +188,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
           site={sheetSite}
           envOverrides={envOverrides}
           localModels={localModels}
+          isOffline={isOffline}
           visible={sheet.visible}
           onClose={closeSheet}
           onDismiss={dismissSheet}
@@ -200,12 +215,14 @@ function FeatureSwitchRow({
   hint,
   envVar,
   value,
+  disabled = false,
   onChange,
 }: {
   label: string;
   hint: string;
   envVar: string | undefined;
   value: boolean;
+  disabled?: boolean;
   onChange: (value: boolean) => void;
 }) {
   const { t } = useTranslation();
@@ -214,7 +231,7 @@ function FeatureSwitchRow({
       <Switch
         value={value}
         onValueChange={onChange}
-        disabled={Boolean(envVar)}
+        disabled={disabled || Boolean(envVar)}
         accessibilityLabel={label}
       />
     </SettingsRow>
@@ -225,11 +242,13 @@ function SpeechSiteRow({
   siteId,
   label,
   summary,
+  disabled = false,
   onOpen,
 }: {
   siteId: SpeechSiteId;
   label: string;
   summary: SpeechSiteSummary;
+  disabled?: boolean;
   onOpen: (siteId: SpeechSiteId) => void;
 }) {
   const { t } = useTranslation();
@@ -239,7 +258,7 @@ function SpeechSiteRow({
       label={label}
       summary={summaryLabel(t, summary)}
       onPress={open}
-      disabled={summary.kind === "unknown"}
+      disabled={disabled || summary.kind === "unknown"}
       testID={`voice-site-${siteId}`}
     />
   );

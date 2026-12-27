@@ -1464,6 +1464,24 @@ it("prepends newly discovered manual workspaces without dropping filtered saved 
   ).toEqual([]);
 });
 
+it("reuses mixed project and loose rows on a return switch without confusing host prefixes", () => {
+  const select = createSidebarWorkspacePlacementSelector();
+  const a = {
+    projects: [project({ projectKey: "a", workspaceKeys: ["srv:one"] })],
+    unownedWorkspaceKeys: ["srv:other:notes"],
+    serverIds: ["srv"],
+  };
+  const initial = select(a);
+  select([project({ projectKey: "b", workspaceKeys: ["b:two"] })]);
+  expect(select({ ...a, serverIds: ["srv"] })).toBe(initial);
+  expect(initial.unownedWorkspaces[0].workspaceId).toBe("other:notes");
+  const both = select({ ...a, serverIds: ["srv", "srv:other"] });
+  expect(both.unownedWorkspaces[0].serverId).toBe("srv:other");
+  const changed = select({ ...a, unownedWorkspaceKeys: ["srv:new"] });
+  expect(changed.unownedWorkspaces[0].workspaceId).toBe("new");
+  expect(select(a.projects).unownedWorkspaces).toHaveLength(0);
+});
+
 it("reuses an offline host on return, but refreshes changed rows and sort order", () => {
   const select = createSidebarWorkspacePlacementSelector();
   const entries = createSidebarEntriesSelector();

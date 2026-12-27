@@ -1,9 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import type { MutableDaemonConfig } from "@getpaseo/protocol/messages";
 import { useShallow } from "zustand/shallow";
-import { useReplicaQueries } from "@/data/query";
+import { useHostQueries } from "@/data/host-query";
 import { daemonConfigQueryKey } from "@/data/daemon-config";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { UsageHost } from "./model";
 import { useCallback } from "react";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
@@ -40,16 +39,15 @@ export function useUsageSettings(hosts: UsageHost[]) {
       ),
     ),
   );
-  const configs = useReplicaQueries<MutableDaemonConfig>(
+  const configs = useHostQueries<MutableDaemonConfig>(
     hosts.map((host, index) => ({
       queryKey: daemonConfigQueryKey(host.serverId),
-      enabled: host.isConnected && supported[index],
-      pushEvent: "status:daemon_config_changed",
-      queryFn: async () => {
-        const client = getHostRuntimeStore().getClient(host.serverId);
-        if (!client) throw new Error("Host disconnected");
-        return (await client.getDaemonConfig()).config;
-      },
+      serverId: host.serverId,
+      enabled: supported[index],
+      dataShape: "value",
+      staleTimeMs: "untilInvalidated",
+      gcTime: Infinity,
+      read: async (client) => (await client.getDaemonConfig()).config,
     })),
   );
   return hosts.map((_host, index) => {

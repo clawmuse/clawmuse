@@ -11,9 +11,12 @@ import {
   windowControlStyles,
 } from "@/components/headers/header-toggle-button";
 import { SidebarCloseButton } from "@/components/headers/sidebar-close-button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import {
   foregroundIconColorMapping,
   mutedIconColorMapping,
+  useIconButtonChromeGlyphSize,
+  useIconButtonChromeScope,
 } from "@/components/ui/icon-button-chrome";
 import { compactChrome } from "@/constants/compact-chrome";
 import { useIsCompactFormFactor, WORKSPACE_SECONDARY_HEADER_HEIGHT } from "@/constants/layout";
@@ -30,6 +33,7 @@ const mobileIconColorMapping = compactChrome.nativeGlass
   : mutedIconColorMapping;
 
 const EXPLORER_TOGGLE_KEYS: ShortcutKey[] = ["mod", "E"];
+const EXPLORER_OVERFLOW_ICON = <ThemedPanelRight size={16} uniProps={mutedIconColorMapping} />;
 
 interface WorkspaceExplorerToggleProps {
   onPress: () => void;
@@ -48,6 +52,9 @@ function WorkspaceExplorerToggle({
   mobile,
   style,
 }: WorkspaceExplorerToggleProps) {
+  const chromeScope = useIconButtonChromeScope();
+  const glyphSize = useIconButtonChromeGlyphSize("large");
+  const isPill = chromeScope === "pill";
   return (
     <HeaderToggleButton
       testID="workspace-explorer-toggle"
@@ -55,14 +62,14 @@ function WorkspaceExplorerToggle({
       tooltipLabel={tooltipLabel}
       tooltipKeys={EXPLORER_TOGGLE_KEYS}
       tooltipSide="left"
-      style={[style, !mobile && windowControlStyles.button]}
+      style={isPill ? undefined : [style, !mobile && windowControlStyles.button]}
       accessible
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={accessibilityState}
     >
       <ThemedPanelRight
-        size={mobile ? compactChrome.glyphSize : WINDOW_CONTROL_ICON_SIZE}
+        size={mobile || isPill ? glyphSize : WINDOW_CONTROL_ICON_SIZE}
         uniProps={mobile ? mobileIconColorMapping : mutedIconColorMapping}
       />
     </HeaderToggleButton>
@@ -98,6 +105,16 @@ export function useWorkspaceExplorerControls() {
       accessibilityState: { expanded },
     };
 
+    const overflowItem = (
+      <DropdownMenuItem
+        testID="workspace-bar-overflow-explorer"
+        leading={EXPLORER_OVERFLOW_ICON}
+        onSelect={onToggle}
+      >
+        {props.label}
+      </DropdownMenuItem>
+    );
+
     if (inDesktopTitlebar) {
       // Keep the button in the header Tab order. The active rail carves its slot out of the drag region.
       const headerSlot = expanded ? null : (
@@ -110,7 +127,7 @@ export function useWorkspaceExplorerControls() {
       return {
         inDesktopTitlebar,
         headerAction: headerSlot,
-        compactAction: headerSlot,
+        compactAction: headerSlot ? { trigger: headerSlot, overflowMenuItem: overflowItem } : null,
         dockAction: (
           <View
             pointerEvents="none"
@@ -135,7 +152,10 @@ export function useWorkspaceExplorerControls() {
       headerAction: compact ? null : (
         <WorkspaceExplorerToggle {...props} mobile={false} style={styles.headerAction} />
       ),
-      compactAction: <WorkspaceExplorerToggle {...props} mobile />,
+      compactAction: {
+        trigger: <WorkspaceExplorerToggle {...props} mobile />,
+        overflowMenuItem: overflowItem,
+      },
       dockAction: compact ? (
         <SidebarCloseButton
           label={props.label}

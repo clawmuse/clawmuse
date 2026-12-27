@@ -40,7 +40,6 @@ export function ComposerInputPresentation({
   inputWrapperStyle,
   inputPointerEvents,
   showFrame,
-  status,
   attachmentSlot,
   showFullscreenButton,
   onEnter,
@@ -58,7 +57,6 @@ export function ComposerInputPresentation({
   inputWrapperStyle: ViewProps["style"];
   inputPointerEvents: ViewProps["pointerEvents"];
   showFrame: boolean;
-  status: ReactNode;
   attachmentSlot: ReactNode;
   showFullscreenButton: boolean;
   onEnter: () => void;
@@ -134,7 +132,6 @@ export function ComposerInputPresentation({
               </Button>
             ) : null}
           </View>
-          {status}
           {/* Keep the agent controls mounted for composer commands in fullscreen. */}
           {toolbar}
         </ComposerInputFrame>

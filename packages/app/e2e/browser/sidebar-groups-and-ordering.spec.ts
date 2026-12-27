@@ -1413,7 +1413,7 @@ async function runNoProjectJourney(page: Page): Promise<void> {
         ).toBeVisible();
         await expect(noProjectSidebarRow(page, notes)).toHaveCount(0);
         await expect(noProjectGroup(page)).toHaveCount(0);
-        await expect(page.getByTestId("sidebar-workspaces-section-header")).toBeVisible();
+        await expect(page.getByTestId("sidebar-display-preferences-menu")).toBeVisible();
         await expect(page.getByTestId("sidebar-project-empty-state")).toBeVisible();
 
         await clearSidebarLabelFilter(page);

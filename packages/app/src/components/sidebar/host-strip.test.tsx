@@ -16,6 +16,7 @@ import { defaultHostAppearance } from "@/hosts/appearance";
 import { useHostOrderStore } from "@/hosts/host-order";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
@@ -193,17 +194,22 @@ describe("SidebarHostStrip", () => {
     document.body.appendChild(container);
     root = createRegistriesRoot(container);
     queryClient = new QueryClient();
+    renderStrip(false);
+  });
 
+  function renderStrip(compact: boolean) {
     act(() => {
       root?.render(
         <PointerCapabilitiesProvider value={DESKTOP_POINTER}>
           <QueryClientProvider client={queryClient!}>
-            <SidebarHostStrip onOpenHostSettings={vi.fn()} />
+            <CompactViewportContext.Provider value={compact}>
+              <SidebarHostStrip onOpenHostSettings={vi.fn()} />
+            </CompactViewportContext.Provider>
           </QueryClientProvider>
         </PointerCapabilitiesProvider>,
       );
     });
-  });
+  }
 
   afterEach(async () => {
     vi.useRealTimers();
@@ -223,6 +229,16 @@ describe("SidebarHostStrip", () => {
     setHostProfiles([]);
     await testI18n.changeLanguage("en");
     vi.unstubAllGlobals();
+  });
+
+  it("keeps the host chips but drops the overflow picker in compact layouts", () => {
+    const picker = () => container?.querySelector('[data-testid="sidebar-host-strip-more"]');
+    expect(picker()).not.toBeNull();
+    renderStrip(true);
+    expect(picker()).toBeNull();
+    expect(container?.querySelector('[data-testid="sidebar-host-strip-scroll"]')).not.toBeNull();
+    fireEvent.click(container!.querySelector('[data-testid="sidebar-host-strip-chip-sg"]')!);
+    expect(useSidebarViewStore.getState().hostFilters).toEqual(["sg"]);
   });
 
   it("skips workspace activity scans during unrelated session updates", () => {

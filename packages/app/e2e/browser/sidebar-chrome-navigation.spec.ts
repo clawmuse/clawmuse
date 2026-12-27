@@ -18,6 +18,7 @@ import {
   expectPhoneMoreRows,
   openPhoneHostsPicker,
   openPhoneMoreSheet,
+  openPhonePluginsSheet,
   phoneFloatingControls,
   phoneMoreRow,
   phoneMoreSheet,
@@ -75,10 +76,10 @@ import {
 } from "../support/helpers/sidebar-nav-settings";
 import {
   expectOpenRowShownOnce,
-  expectSidebarSection,
+  expectPinnedSection,
   sidebarRow,
   toggleProjectGroup,
-  toggleSidebarSection,
+  pinnedHeader,
   toggleStatusGroup,
 } from "../support/helpers/sidebar-sections";
 import { runCleanups, withCleanups, withSidebarViews } from "../support/helpers/sidebar-views";
@@ -109,8 +110,9 @@ const ALL_INLINE_FOOTER_ACTIONS = [
   "sidebar-help",
   "sidebar-settings",
 ];
+// Two 48pt capsules on 16pt rails consume 28pt overhead plus 40pt per action, so a 200pt sidebar
+// (199pt inner) has 3 slots: Account, caret, and Settings.
 const NARROW_TOUCH_FOOTER_LINE = [
-  "sidebar-add-project",
   "clawmuse-open-account",
   "sidebar-footer-overflow",
   "sidebar-settings",
@@ -267,6 +269,7 @@ async function verifyPlacesSteps(
     await expect(placeCard(page, "plugins").getByTestId(/^sidebar-nav-move-/)).toHaveCount(0);
 
     await openPhoneSidebarControls(page, workspaceId);
+    await openPhonePluginsSheet(page);
     await expect(visiblePluginPill(page, PLACES_INBOX_PLUGIN, "inbox")).toBeVisible();
   });
 
@@ -300,6 +303,7 @@ async function verifyPlacesSteps(
     );
 
     await openPhoneSidebarControls(page, workspaceId);
+    await openPhonePluginsSheet(page);
     await expectSidebarOrder(page, [secondKey, firstKey]);
 
     await page.setViewportSize(DESKTOP_PLACES);
@@ -654,6 +658,7 @@ test.describe("Sidebar footer on a touch screen", () => {
     await test.step("Help opens as a page of the overflow menu", async () => {
       await openFooterOverflow(page);
       await expectFooterOverflowActions(page, [
+        "Add project",
         "Usage",
         "Hosts",
         "Schedules",
@@ -689,7 +694,7 @@ test.describe("Sidebar footer on a touch screen", () => {
   });
 
   test("a wide-enough sidebar keeps all nine actions inline", async ({ page }) => {
-    await seedDockedSidebarWidth(page, 420);
+    await seedDockedSidebarWidth(page, 422);
     await gotoAppShell(page);
     await expectFooterActionsInline(page, ALL_INLINE_FOOTER_ACTIONS);
   });
@@ -769,14 +774,7 @@ test.describe("Phone More sheet and Hosts picker on narrow viewports", () => {
     await openCompactSidebar(page);
     await openPhoneMoreSheet(page);
     await expect(phoneMoreSheet(page)).toBeVisible();
-    const expectedRows = [
-      "Usage",
-      "Archived",
-      "Schedules",
-      "Plugins",
-      "Add project",
-      "Help and support",
-    ];
+    const expectedRows = ["Usage", "Archived", "Schedules", "Add project", "Help and support"];
     await expectPhoneMoreRows(page, expectedRows);
     for (const label of expectedRows) {
       const row = phoneMoreRow(page, label);
@@ -897,71 +895,43 @@ test.describe("Sidebar context menus and collapsed peek", () => {
         await expectOpenRowShownOnce(page, subject.workspaceId);
       });
 
-      await test.step("a folded Workspaces section keeps it once, even over a folded project", async () => {
-        await toggleSidebarSection(page, "workspaces");
-        await expectSidebarSection(page, "workspaces", "closed");
-        await expectOpenRowShownOnce(page, subject.workspaceId);
-        await expect(sidebarRow(page, neighbourId)).toHaveCount(0);
-        await expectRowStillAWorkspaceRow(subject.workspaceId);
-
-        await toggleSidebarSection(page, "workspaces");
-        await toggleProjectGroup(page, projectKey);
-        await toggleSidebarSection(page, "workspaces");
-        await expectOpenRowShownOnce(page, subject.workspaceId);
-
-        await toggleSidebarSection(page, "workspaces");
-        await expectOpenRowShownOnce(page, subject.workspaceId);
-        await expect(sidebarRow(page, neighbourId)).toHaveCount(0);
-        await toggleProjectGroup(page, projectKey);
-        await expect(sidebarRow(page, neighbourId)).toBeVisible();
-      });
-
-      await test.step("a folded status group keeps it, and so does Workspaces", async () => {
+      await test.step("a folded status group keeps the open row", async () => {
         await selectSidebarGrouping(page, "status");
         await toggleStatusGroup(page, "waiting");
         await expectOpenRowShownOnce(page, subject.workspaceId);
         await expectRowStillAWorkspaceRow(subject.workspaceId);
 
-        await toggleSidebarSection(page, "workspaces");
-        await expectOpenRowShownOnce(page, subject.workspaceId);
-        await expect(sidebarRow(page, neighbourId)).toHaveCount(0);
-        await toggleSidebarSection(page, "workspaces");
         await toggleStatusGroup(page, "waiting");
         await expect(sidebarRow(page, neighbourId)).toBeVisible();
         await expectOpenRowShownOnce(page, subject.workspaceId);
       });
 
-      await test.step("with no grouping, a folded Workspaces section keeps it", async () => {
+      await test.step("the ungrouped list shows both rows without a section toggle", async () => {
         await selectSidebarGrouping(page, "none");
-        await toggleSidebarSection(page, "workspaces");
         await expectOpenRowShownOnce(page, subject.workspaceId);
-        await expect(sidebarRow(page, neighbourId)).toHaveCount(0);
-        await toggleSidebarSection(page, "workspaces");
+        await expect(sidebarRow(page, neighbourId)).toBeVisible();
+        await expect(page.getByTestId("sidebar-workspaces-section-header")).toHaveCount(0);
         await selectSidebarGrouping(page, "project");
       });
 
       await test.step("a folded Pinned section keeps its open row until another opens", async () => {
         await sidebarRow(page, pinned.workspaceId).click();
-        await toggleSidebarSection(page, "pinned");
-        await expectSidebarSection(page, "pinned", "closed");
+        await pinnedHeader(page).click();
+        await expectPinnedSection(page, "closed");
         await expectOpenRowShownOnce(page, pinned.workspaceId);
 
         await sidebarRow(page, subject.workspaceId).click();
         await expect(sidebarRow(page, pinned.workspaceId)).toHaveCount(0);
 
-        await toggleSidebarSection(page, "pinned");
+        await pinnedHeader(page).click();
         await expect(sidebarRow(page, pinned.workspaceId)).toHaveCount(1);
       });
 
-      await test.step("a folded Workspaces section stays folded after a reload", async () => {
-        await toggleSidebarSection(page, "workspaces");
+      await test.step("the project list remains accessible after a reload", async () => {
         await page.reload();
-        await expectSidebarSection(page, "workspaces", "closed");
         await expectOpenRowShownOnce(page, subject.workspaceId);
-        await expect(sidebarRow(page, neighbourId)).toHaveCount(0);
-
-        await toggleSidebarSection(page, "workspaces");
         await expect(sidebarRow(page, neighbourId)).toBeVisible();
+        await expect(page.getByTestId("sidebar-workspaces-section-header")).toHaveCount(0);
       });
     } finally {
       await pinned.cleanup();

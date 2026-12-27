@@ -46,7 +46,7 @@ export function useSidebarUsageHost(): { serverId: string | null; pending: boole
   return { serverId, pending: serverId === null && (!hostsLoaded || isUsageHostPending(choice)) };
 }
 
-/** Offline computers remain selectable while they have a saved daily history. */
+/** Keep known reporting hosts through a disconnect, including hosts without daily history. */
 export function useUsageHostSelection(): {
   serverId: string | null;
   hosts: UsageHost[];
@@ -56,7 +56,7 @@ export function useUsageHostSelection(): {
   const choice = useUsageHostChoice();
   const histories = useDailyHistories(choice.hosts);
   const hosts = choice.hosts.filter(
-    (host, index) => host.isConnected || histories[index].data?.days.length,
+    (host, index) => host.isConnected || host.supportsUsage || histories[index].data?.days.length,
   );
   const select = useCallback(
     (serverId: string) => {

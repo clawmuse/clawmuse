@@ -1235,17 +1235,18 @@ export const zhTW: TranslationResources = {
       noMicrophone: "請連線麥克風，然後再試一次。",
       permissionDenied: "請允許存取麥克風，然後再試一次。",
       startFailed: "無法開始聽寫。請再試一次。",
-      paused: "麥克風已中斷，正在等待恢復…",
-      start: "開始語音聽寫",
       cancel: "取消聽寫",
-      retry: "再試一次聽寫",
+      discard: "捨棄錄音",
+      retry: "重試聽寫",
       insert: "插入轉寫",
       insertAndSend: "插入聽寫內容並傳送",
-      failed: "聽寫失敗：{{error}}",
-      failedRetry: "聽寫失敗。點按再試一次。",
+      transcriptionFailed: "轉寫失敗",
+      transcriptionFailedReason: "轉寫失敗：{{reason}}",
+      recordingInterrupted: "錄音已中斷",
+      recordingPaused: "錄音已暫停",
       empty: {
-        noAudio: "未錄到音頻。是否有其他應用正在使用麥克風？",
-        noTranscript: "未返回轉寫文本。點按重試。",
+        noTranscript: "未偵測到語音",
+        noAudio: "未錄到音訊",
       },
     },
     contentTranslation: {
@@ -1594,6 +1595,8 @@ export const zhTW: TranslationResources = {
       fileUploaded: "檔案已上傳",
       pasteFileFailed: "無法貼上檔案：{{reason}}",
       uploadingFile: "正在上傳檔案…",
+      startFailedTitle: "終端機啟動失敗",
+      directoryUnavailable: "找不到工作區目錄。",
     },
     sheet: {
       openAsTab: "作為分頁開啟",
@@ -1724,7 +1727,6 @@ export const zhTW: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "工作區路徑尚不可用",
         branchNameUnavailable: "分支名稱不可用",
-        terminalQueued: "正在準備工作區，終端機準備好後會開啟...",
         workspacePathCopiedLabel: "工作區路徑",
         branchNameCopiedLabel: "分支名稱",
       },
@@ -2267,9 +2269,6 @@ export const zhTW: TranslationResources = {
     },
     plugins: {
       title: "外掛",
-    },
-    workspaces: {
-      title: "工作區",
     },
     host: {
       noHost: "沒有主機",
@@ -2832,6 +2831,7 @@ export const zhTW: TranslationResources = {
     chooseModelForCommands: "選擇模型以檢視命令",
   },
   loadOlderHistory: {
+    action: "載入更早內容",
     failed: "無法載入更早歷史",
   },
   imageAttachmentPicker: {
@@ -3704,6 +3704,7 @@ export const zhTW: TranslationResources = {
     output: "輸出",
   },
   turnSummary: {
+    partial: "部分",
     details: "檢視輪次詳情",
     sentBy: "由 {{name}} 傳送",
     showMore: "展開",

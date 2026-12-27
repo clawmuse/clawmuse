@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useHostQuery } from "@/data/host-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { AutocompleteOption, AutocompleteStatus } from "@/components/ui/autocomplete";
@@ -588,7 +588,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     pluginCommandCount: pluginClientSlashCommands.length,
   });
 
-  const fileSuggestionsQuery = useQuery({
+  const fileSuggestionsQuery = useHostQuery({
+    serverId,
     queryKey: [
       "directorySuggestions",
       serverId,
@@ -597,11 +598,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       true,
       true,
     ],
-    queryFn: async (): Promise<DirectorySuggestionEntry[]> => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      const response = await client.getDirectorySuggestions({
+    read: async (hostClient): Promise<DirectorySuggestionEntry[]> => {
+      const response = await hostClient.getDirectorySuggestions({
         cwd: autocompleteCwd,
         query: effectiveFileDirectoryQuery,
         limit: 50,
@@ -613,6 +611,9 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       }
       return mapDirectorySuggestionsToEntries(response);
     },
+    dataShape: "value",
+    staleTimeMs: 15_000,
+    refetchOnMount: false,
     enabled: canQueryWorkspaceFiles(
       mode,
       targetMentionBuild.suppressFiles,
@@ -621,7 +622,6 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       Boolean(client) && isConnected,
     ),
     retry: false,
-    staleTime: 15_000,
     // The last results stand in while the next ones load, only for the same directory.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === serverId && previousQuery.queryKey[2] === autocompleteCwd

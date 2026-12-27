@@ -1,6 +1,8 @@
+import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { UsageRefreshButton } from "./refresh-button";
 import { UsageOptions } from "./options";
 import { useUsageDisplay, type UsageDisplay } from "./display";
@@ -34,6 +36,17 @@ export function UsageControls({
   optionsOpen?: boolean;
   onOptionsOpenChange?: (open: boolean) => void;
 }) {
+  const { t } = useTranslation();
+  const isConnected = useHostRuntimeIsConnected(serverId ?? "");
+  const canRefresh =
+    serverId !== null
+      ? isConnected
+      : hostSelection?.hosts.some(
+          (host, index) =>
+            host.isConnected &&
+            views[index]?.kind !== "off" &&
+            views[index]?.kind !== "unavailable",
+        );
   const busy = views.some(
     (view) => view.kind === "loading" || (view.kind === "ready" && view.isRefreshing),
   );
@@ -42,7 +55,12 @@ export function UsageControls({
     <View style={styles.controls}>
       {children}
       {views.some((view) => view.kind !== "off" && view.kind !== "unavailable") ? (
-        <UsageRefreshButton busy={busy} onRefresh={onRefresh} />
+        <UsageRefreshButton
+          busy={busy}
+          disabled={!canRefresh}
+          disabledTooltip={t("workspace.terminal.hostDisconnected")}
+          onRefresh={onRefresh}
+        />
       ) : null}
       <UsageOptions
         serverId={serverId}

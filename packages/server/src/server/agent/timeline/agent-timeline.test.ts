@@ -7,7 +7,6 @@ import type { ProviderSubagentDescriptor } from "../provider-subagents/store.js"
 import { limitAgentTimelineItemContent } from "../agent-timeline-content.js";
 import type { AgentTimelineFetchResult, AgentTimelineRow } from "../agent-timeline-store-types.js";
 import { DeferredTimelineBackend, TIMELINE_CONTRACT_BACKENDS } from "./testing.js";
-import { selectReferenceProjectedTimelinePage } from "../test-utils/timeline-page-reference.js";
 import {
   AgentTimeline,
   TimelineRewindBoundaryError,
@@ -641,11 +640,12 @@ describe("projected timeline retention", () => {
     expect(row).toMatchObject({ seqStart: 1, seqEnd: 10 });
     expect(row.item).toMatchObject({ type: "assistant_message", messageId: "m" });
     expect(Buffer.byteLength(JSON.stringify(row.item))).toBeLessThanOrEqual(256 * 1024);
-    // The resident projection keeps the whole message for completion notifications.
+    // The resident projection bounds the merged message at write time as well as on fetch.
     const [resident] = await timeline.readRows(root("agent"));
-    expect(resident.item.type === "assistant_message" && resident.item.text).toHaveLength(
-      10 * chunk.length,
+    expect(Buffer.byteLength(JSON.stringify(resident.item), "utf8")).toBeLessThanOrEqual(
+      256 * 1024,
     );
+    expect(resident.item).toEqual(row.item);
   });
 });
 
@@ -785,90 +785,6 @@ it.each([false, true])(
     expect(blockingMs).toBeLessThan(50);
   },
 );
-
-it("matches the previous reprojecting selector on seeded randomized timelines", async () => {
-  let seed = 0x76aabbcc;
-  const random = (bound: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return Math.floor((seed / 0x1_0000_0000) * bound);
-  };
-  for (let scenario = 0; scenario < 100; scenario++) {
-    const timeline = new AgentTimeline();
-    await timeline.create(root("a"), { epoch: "e" });
-    for (let seq = 1; seq <= 100; seq++) {
-      const identity = String(random(8));
-      const text = String(seq);
-      const items: AgentTimelineItem[] = [
-        { type: "user_message", text },
-        { type: "assistant_message", text },
-        { type: "assistant_message", text, messageId: identity },
-        { type: "reasoning", text },
-        {
-          type: "tool_call",
-          callId: identity,
-          name: "shell",
-          status: "running",
-          error: null,
-          detail: { type: "plain_text", label: text },
-        },
-        {
-          type: "plugin",
-          id: identity,
-          pluginId: "test",
-          kind: "state",
-          version: 1,
-          data: { text },
-        },
-      ];
-      await append(timeline, "a", items[random(items.length)], { turnId: String(random(3)) });
-    }
-    // Include rehydration of already-projected rows, with non-monotonic seqEnd.
-    await timeline.create(root("b"), { rows: await timeline.readRows(root("a")), epoch: "e" });
-    for (const agentId of ["a", "b"]) {
-      await assertSelectionMatchesReference(timeline, agentId);
-      await append(timeline, agentId, { type: "assistant_message", text: "later" });
-      await assertSelectionMatchesReference(timeline, agentId);
-    }
-  }
-});
-
-async function assertSelectionMatchesReference(
-  timeline: AgentTimeline,
-  agentId: string,
-): Promise<void> {
-  const rows = await timeline.readRows(root(agentId));
-  for (const direction of ["tail", "before", "after"] as const) {
-    for (const limit of [0, 1, 7, 200]) {
-      for (const cursorSeq of [0, 1, 25, 50, 99, 100, 150]) {
-        const actual = await timeline.fetch(root(agentId), {
-          direction,
-          limit,
-          cursor: { epoch: "e", seq: cursorSeq },
-        });
-        const expected = selectReferenceProjectedTimelinePage({
-          rows,
-          bounds: actual.window,
-          // A reset serves the tail, as `fetchTimelinePage` does.
-          direction: actual.reset ? "tail" : direction,
-          limit,
-          cursorSeq,
-        });
-        expect({
-          ...expected,
-          entries: undefined,
-          rows: expected.entries.map((entry) => Object.assign({ seq: entry.seqEnd }, entry)),
-        }).toEqual({
-          entries: undefined,
-          rows: actual.rows,
-          startSeq: actual.startSeq,
-          endSeq: actual.endSeq,
-          hasOlder: actual.hasOlder,
-          hasNewer: actual.hasNewer,
-        });
-      }
-    }
-  }
-}
 
 it("continues a scroll across appends and lifecycle collapse without losing source coverage", async () => {
   const timeline = new AgentTimeline();
@@ -1560,6 +1476,23 @@ describe.each(TIMELINE_CONTRACT_BACKENDS)("provider history over a $name backend
       item: { messageId: "d", clientMessageId: "client-d" },
       providerMessageId: "d",
     });
+  });
+
+  it("reconciles from the prompts alone, without reading the whole history", async () => {
+    const history = [prompt("a"), reply("A"), prompt("b"), reply("B")];
+    const { backend, timeline } = await owned(history);
+    const continued = [...history, prompt("c"), reply("C")];
+
+    expect(await timeline.reconcileProviderHistory(scope, history)).toEqual({ kind: "unchanged" });
+    expect(await timeline.reconcileProviderHistory(scope, continued)).toMatchObject({
+      kind: "appended",
+      commits: [{ row: { item: { text: "c" } } }, { row: { item: { text: "C" } } }],
+    });
+    expect(await timeline.reconcileProviderHistory(scope, [prompt("x")])).toEqual({
+      kind: "diverged",
+      reason: "The provider history is missing turns Paseo shows",
+    });
+    expect(backend.fullHistoryReads).toBe(0);
   });
 
   it("leaves existing history alone when asked to import", async () => {

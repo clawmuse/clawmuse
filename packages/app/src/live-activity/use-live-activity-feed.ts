@@ -66,6 +66,16 @@ function collectAgentSnapshots(
   return snapshots;
 }
 
+// Keep the clock read together with its inputs. React Compiler can otherwise
+// cache Date.now() for the lifetime of the hook, including time spent asleep.
+function readActivitySnapshot(activities: readonly AgentLiveActivity[], expiredAt: number) {
+  const now = Math.max(Date.now(), expiredAt);
+  return {
+    summary: buildAgentLiveActivitySummary(activities, now),
+    refreshAt: nextAgentLiveActivityRefreshAt(activities, now),
+  };
+}
+
 /**
  * The phone's own picture of its hosts, built from the session store. It drives
  * the local Live Activity fallback and the widget's task list; the status
@@ -79,7 +89,7 @@ export function useClawMuseLiveActivityFeed(): ClawMuseLiveActivityFeed {
   const [acknowledgedEventIds, setAcknowledgedEventIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
-  const [now, setNow] = useState(Date.now);
+  const [expiredAt, setExpiredAt] = useState(0);
 
   const connectedServerIds = useMemo(() => {
     const connected = new Set<string>();
@@ -109,19 +119,20 @@ export function useClawMuseLiveActivityFeed(): ClawMuseLiveActivityFeed {
     [acknowledgedEventIds, connectedServerIds, hostNamesByServerId, sessions],
   );
 
-  useEffect(() => setNow(Date.now()), [activities]);
+  // Reconnect can replay many session snapshots before React drains pending updates.
+  // Sample time with each snapshot so only a dwell deadline needs a state update.
+  const { summary, refreshAt } = useMemo(
+    () => readActivitySnapshot(activities, expiredAt),
+    [activities, expiredAt],
+  );
 
-  // Terminal phases leave the capsule on a dwell timer, not on an event.
   useEffect(() => {
-    const refreshAt = nextAgentLiveActivityRefreshAt(activities, now);
     if (refreshAt === null) {
       return;
     }
-    const timeout = setTimeout(() => setNow(Date.now()), Math.max(50, refreshAt - Date.now() + 1));
+    const timeout = setTimeout(() => setExpiredAt(refreshAt), Math.max(0, refreshAt - Date.now()));
     return () => clearTimeout(timeout);
-  }, [activities, now]);
-
-  const summary = useMemo(() => buildAgentLiveActivitySummary(activities, now), [activities, now]);
+  }, [refreshAt]);
 
   const acknowledge = useCallback((activity: AgentLiveActivity) => {
     setAcknowledgedEventIds((previous) =>

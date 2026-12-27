@@ -419,11 +419,13 @@ export function getMobilePanelFrame(position: number, width: number) {
   const safePosition = Number.isFinite(position) ? position : 0;
   const safeWidth = Number.isFinite(width) && width > 0 ? width : 0;
   const clampedPosition = Math.max(-1, Math.min(1, safePosition));
+  const leftProgress = Math.max(0, -clampedPosition);
+  const rightProgress = Math.max(0, clampedPosition);
   return {
-    leftBackdropOpacity: Math.max(0, -clampedPosition),
-    leftTranslateX: -Math.min(1, clampedPosition + 1) * safeWidth,
-    rightBackdropOpacity: Math.max(0, clampedPosition),
-    rightTranslateX: Math.min(1, 1 - clampedPosition) * safeWidth,
+    leftBackdropOpacity: leftProgress,
+    leftTranslateX: leftProgress > 0 ? leftProgress * safeWidth : 0,
+    rightBackdropOpacity: rightProgress,
+    rightTranslateX: rightProgress > 0 ? -rightProgress * safeWidth : 0,
   };
 }
 

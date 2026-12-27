@@ -72,7 +72,7 @@ function CompactPhoneHarness() {
   const { arrangement } = useSidebarArrangement("compact");
   return (
     <View style={PHONE_CONTAINER_STYLE}>
-      <PhoneFloatingControls more={arrangement.more} actions={PHONE_ACTIONS} bottomSafeArea={0} />
+      <PhoneFloatingControls arrangement={arrangement} actions={PHONE_ACTIONS} bottomSafeArea={0} />
     </View>
   );
 }
@@ -162,6 +162,42 @@ describe("SidebarFooterIcon compact sheet, Settings, and presentation guards", (
   function renderWithProviders(queryClient: QueryClient, child: React.ReactNode) {
     return <TestProviders queryClient={queryClient}>{child}</TestProviders>;
   }
+
+  it("opens header contributions and plugin management from the phone Plugins button", async () => {
+    // The compact sheet is stubbed in Vitest. Render the same menu content as a popover.
+    await page.viewport(1000, 700);
+    await expect.poll(() => Dimensions.get("window").width).toBe(1000);
+    const queryClient = new QueryClient();
+    const bundle = `(function(require) {
+      const React = require("react");
+      const { SidebarRow } = require("@getpaseo/plugin/client/ui");
+      return { default: function(client) {
+        return client.addSidebarHeaderItem({
+          id: "status",
+          title: "Status",
+          Component() {
+            return React.createElement(SidebarRow, { icon: "Blocks", onPress() {} });
+          },
+        });
+      } };
+    })`;
+    let installed: ReturnType<typeof installTestPlugins> | undefined;
+    try {
+      await act(async () => {
+        installed = installTestPlugins(
+          [{ id: "phone-header", clientBundle: bundle }],
+          "phone-host",
+        );
+        root.render(renderWithProviders(queryClient, <CompactPhoneHarness />));
+      });
+      await page.getByTestId("sidebar-plugins").click();
+      await expect.element(page.getByTestId("plugin-sidebar-phone-header-status")).toBeVisible();
+      await expect.element(page.getByTestId("sidebar-plugins-manage")).toHaveTextContent("Manage");
+    } finally {
+      await act(async () => installed?.clear());
+      queryClient.clear();
+    }
+  });
 
   it("renders footer icon contributions in PhoneMoreSheet and opens openPopover", async () => {
     // Vitest stubs @gorhom/bottom-sheet to null below 600px, so PhoneMoreSheet is exercised here

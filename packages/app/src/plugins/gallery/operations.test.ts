@@ -113,6 +113,17 @@ const on = (serverId: string) => ({ serverId, enablePlugins: false });
 const listing = (id: string) => ({ source: id, subject: id });
 
 describe("installPlugins", () => {
+  it("refreshes a stale plugin list after a competing installation", async () => {
+    const host = new FakeHost();
+    const { access, queryClient } = connect({ host, other: new FakeHost() });
+    const id = "clawmuse/usage-auto-resume";
+    host.fail = 'Plugin ID "usage-auto-resume" is already configured';
+    await installPlugins(access, { plugins: [listing(id)], hosts: [on("host")] });
+    expect(queryClient.getQueryState(pluginListQueryKey("host"))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(pluginListQueryKey("other"))?.isInvalidated).toBe(false);
+    dismissFailedOperation("host", id);
+  });
+
   it("installs on every host at once and counts them as they finish", async () => {
     const [first, second] = [new FakeHost(), new FakeHost()];
     const { access, listed } = connect({ first, second });

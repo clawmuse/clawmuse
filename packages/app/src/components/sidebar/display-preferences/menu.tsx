@@ -8,9 +8,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { bySizing, TOUCH_TARGET, type SizingValue } from "@/components/ui/control-geometry";
 import HeartPulse from "lucide-react-native/icons/heart-pulse";
 import Hourglass from "lucide-react-native/icons/hourglass";
 import List from "lucide-react-native/icons/list";
@@ -28,12 +26,11 @@ import {
   GitPullRequest,
   Globe,
   Server,
-  Settings2,
   Tag,
   Type,
 } from "@/components/icons/app-icons";
 import {
-  iconButtonChromeHitSlop,
+  useIconButtonChromeHitSlop,
   useIconButtonChromeGlyphSize,
   useIconButtonChromeStyle,
 } from "@/components/ui/icon-button-chrome";
@@ -84,7 +81,6 @@ import type { PluginWorkspaceRowBadgeItemGroup } from "@/plugins/workspace-row-b
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 const ThemedListFilter = withUnistyles(ListFilter);
-const ThemedSettings2 = withUnistyles(Settings2);
 /** CI's mark: the subject of the checks row, and the shape the icon-only option leaves behind. */
 const ThemedCircleCheck = withUnistyles(CircleCheck);
 const ThemedCircle = withUnistyles(Circle);
@@ -212,29 +208,18 @@ const TRAILING_LABEL_KEYS: Record<SidebarTrailingChoice, string> = {
  * shape is deliberate — every option of every decision on one surface is what this menu used to
  * be, and it grew a row for each host on top of that.
  */
-/** The trigger's square box; the header that holds it centres it on the trailing glyph rail. */
-export const SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE = {
-  touch: TOUCH_TARGET,
-  pointer: 28,
-} satisfies SizingValue;
-
-function renderTriggerIcon({ hovered }: { hovered: boolean }) {
-  return (
-    <View style={[styles.triggerVisual, hovered && styles.triggerHovered]}>
-      <ThemedSettings2 size={14} uniProps={mutedIconMapping} />
-    </View>
-  );
-}
-
 export function SidebarDisplayPreferencesMenu({
-  variant = "section",
+  variant = "toolbar",
 }: {
-  variant?: "section" | "capsule";
+  variant?: "toolbar" | "capsule";
 } = {}): ReactElement {
   const { t } = useTranslation();
   const preferences = useSidebarDisplayPreferences();
-  const capsuleButtonStyle = useIconButtonChromeStyle({ size: "floating", compact: true });
-  const capsuleGlyphSize = useIconButtonChromeGlyphSize("floating", true);
+  const compact = variant === "capsule";
+  const size = compact ? "floating" : "large";
+  const buttonStyle = useIconButtonChromeStyle({ size, compact });
+  const glyphSize = useIconButtonChromeGlyphSize(size, compact);
+  const hitSlop = useIconButtonChromeHitSlop(size);
   const hosts = useOrderedVisibleHosts();
   // `allProjects`, never `projects`: the model's `projects` is already filtered, so a picker fed
   // from it would lose the row that undoes the filter as soon as the filter narrowed to one.
@@ -255,9 +240,8 @@ export function SidebarDisplayPreferencesMenu({
   const showHostFilter = hosts.length > 1;
   // One project is the whole sidebar, so filtering to it is a no-op with a menu row attached.
   const showProjectFilter = allProjects.length > 1;
-  // Nothing to filter by means no row at all. The active-filter half is not redundant: the merged
-  // catalog only counts hosts that are online, so a host dropping off would otherwise take away
-  // the only way back to a filter that is still hiding workspaces.
+  // Nothing to filter by means no row at all. The active-filter half keeps a way back to a saved
+  // filter before any host's catalog has loaded.
   const showLabelFilter = labels.length > 0 || hasActiveSidebarLabelFilter(resolvedLabelFilter);
 
   const pages = useMemo<MenuPageDefinition[]>(() => {
@@ -372,26 +356,18 @@ export function SidebarDisplayPreferencesMenu({
   return (
     <>
       <MenuRoot compactMode="sheet">
-        {variant === "capsule" ? (
-          <MenuTrigger
-            style={capsuleButtonStyle}
-            hitSlop={iconButtonChromeHitSlop("floating")}
-            accessibilityRole={isWeb ? undefined : "button"}
-            accessibilityLabel={t("sidebar.display.trigger")}
-            testID="sidebar-display-preferences-menu"
-          >
-            <ThemedListFilter size={capsuleGlyphSize} uniProps={foregroundIconColorMapping} />
-          </MenuTrigger>
-        ) : (
-          <MenuTrigger
-            style={styles.trigger}
-            accessibilityRole={isWeb ? undefined : "button"}
-            accessibilityLabel={t("sidebar.display.trigger")}
-            testID="sidebar-display-preferences-menu"
-          >
-            {renderTriggerIcon}
-          </MenuTrigger>
-        )}
+        <MenuTrigger
+          style={buttonStyle}
+          hitSlop={hitSlop}
+          accessibilityRole={isWeb ? undefined : "button"}
+          accessibilityLabel={t("sidebar.display.trigger")}
+          testID="sidebar-display-preferences-menu"
+        >
+          <ThemedListFilter
+            size={glyphSize}
+            uniProps={compact ? foregroundIconColorMapping : mutedIconMapping}
+          />
+        </MenuTrigger>
         {/* Host, project, and label pages grow with the host's data, so the popover has to
             scroll once they outgrow the window. A sheet already scrolls; without this the wide
             presentation clipped every row past the bottom edge. */}
@@ -969,29 +945,8 @@ function HostFilterPage({
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  // Touch grows into a 44x40 hit target above and onto the 36pt bar without moving the glyph off
-  // the title midline or overlapping the project row below.
-  trigger: {
-    width: bySizing(SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE),
-    height: bySizing({ touch: 40, pointer: 28 }),
-    marginTop: bySizing({ touch: -20, pointer: 0 }),
-    marginBottom: bySizing({ touch: -4, pointer: 0 }),
-    paddingTop: bySizing({ touch: 16, pointer: 0 }),
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  triggerVisual: {
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: theme.borderRadius.md,
-  },
-  triggerHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
+const styles = StyleSheet.create({
   // The icon sits in a 14pt menu slot, so the fallback initial is sized down to match rather
   // than reusing the sidebar row's 16pt figure.
   projectIconText: {},
-}));
+});

@@ -36,9 +36,9 @@ A verification wait shows the **next check time**, not a promised resume. If you
 
 ## Queue follow-up messages
 
-Use the chat composer’s **补充队列** button to save text while the provider has no quota. The queue lives on the daemon host and remains there when the phone disconnects. Auto Resume sends its normal continue prompt first, then sends one saved message after each completed turn. You can also manage queues from **Auto Resume**.
+The queue button is off by default. In **Settings → Plugins → Usage Auto Resume**, turn on **Show follow-up queue** for the host. Use **Follow-up queue** beside the chat input to save text while you wait for quota. After the original task finishes, the host sends one follow-up per completed turn, even if the phone disconnects.
 
-See [behavior](docs/behavior.md) for pauses, uncertain deliveries, and recovery. The official ClawMuse listing includes the queue extension. It is not a built-in plugin and is not enabled automatically for other hosts.
+Hiding the button keeps existing tasks and their schedules. Manage them in **Auto Resume**. See [behavior](docs/behavior.md) for pauses, uncertain deliveries, and recovery.
 
 ## Switching an existing installation
 

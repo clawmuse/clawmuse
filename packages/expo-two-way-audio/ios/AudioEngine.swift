@@ -50,6 +50,11 @@ class AudioEngine {
     private let stateLock = NSRecursiveLock()
     private let tapStateLock = NSLock()
     private var tapRecordingEnabled = false
+    private var finalTapToken: UInt64?
+    private let activeInputTaps = DispatchGroup()
+    private let inputBufferLock = NSLock()
+    private var drainToken: UInt64 = 0
+    private var drainCompletions: [() -> Void] = []
 
     private var avAudioEngine = AVAudioEngine()
     private var speechPlayer = AVAudioPlayerNode()
@@ -97,10 +102,66 @@ class AudioEngine {
         return pendingPlaybackBuffers > 0
     }
 
-    private var isTapRecordingActive: Bool {
+    // The audio tap must never take stateLock. Graph teardown may already hold it
+    // while waiting for the tap to return.
+    private func beginInputTap() -> Bool {
         tapStateLock.lock()
         defer { tapStateLock.unlock() }
-        return tapRecordingEnabled
+        guard tapRecordingEnabled else { return false }
+        activeInputTaps.enter()
+        if let token = finalTapToken {
+            tapRecordingEnabled = false
+            finalTapToken = nil
+            scheduleDrainCompletion(token)
+        }
+        return true
+    }
+
+    private func scheduleDrainCompletion(_ token: UInt64) {
+        activeInputTaps.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            defer { self.stateLock.unlock() }
+            guard self.drainToken == token, !self.drainCompletions.isEmpty else { return }
+            _ = self.toggleRecording(false)
+        }
+    }
+
+    private func expireDrain(_ token: UInt64) {
+        tapStateLock.lock()
+        defer { tapStateLock.unlock() }
+        guard finalTapToken == token else { return }
+        tapRecordingEnabled = false
+        finalTapToken = nil
+        scheduleDrainCompletion(token)
+    }
+
+    // Capture one final hardware buffer, or finish after 250 ms if iOS stopped
+    // supplying buffers. Deliver the marker only after all admitted taps emit PCM.
+    func stopRecording(completion: @escaping () -> Void) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        recordingRequested = false
+        cancelCaptureResume()
+        if !drainCompletions.isEmpty {
+            drainCompletions.append(completion)
+            return true
+        }
+        guard isRecording else { return false }
+        drainCompletions.append(completion)
+        drainToken &+= 1
+        let token = drainToken
+        tapStateLock.lock()
+        finalTapToken = token
+        tapStateLock.unlock()
+        if avAudioEngine.isRunning {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
+                self?.expireDrain(token)
+            }
+        } else {
+            expireDrain(token)
+        }
+        return true
     }
 
     private func setRecordingActive(_ active: Bool) {
@@ -328,7 +389,8 @@ class AudioEngine {
         input.installTap(onBus: 0, bufferSize: tapBufferSize, format: nil) { [weak self] buffer, _ in
             // VoiceProcessing performs echo cancellation. Dropping capture during playback
             // also drops the user's interruption and stops the server VAD's audio clock.
-            guard let self, self.isTapRecordingActive else { return }
+            guard let self, self.beginInputTap() else { return }
+            defer { self.activeInputTaps.leave() }
             guard let converted = resampler.convertToTargetFormat(buffer, targetFormat: targetFormat) else {
                 return
             }
@@ -361,6 +423,7 @@ class AudioEngine {
         var int16Samples = [Int16](repeating: 0, count: frameCount)
 
         // Convert float samples to Int16 and update input buffer for volume calculation
+        inputBufferLock.lock()
         for i in 0..<frameCount {
             let floatSample = max(-1.0, min(1.0, channelData[i]))
             int16Samples[i] = Int16(floatSample * Float(Int16.max))
@@ -368,6 +431,8 @@ class AudioEngine {
             inputBuffer[inputBufferIndex] = floatSample
             inputBufferIndex = (inputBufferIndex + 1) % inputBuffer.count
         }
+
+        inputBufferLock.unlock()
 
         // Create Data object from Int16 samples
         let data = Data(bytes: int16Samples, count: frameCount * MemoryLayout<Int16>.size)
@@ -494,6 +559,16 @@ class AudioEngine {
         stateLock.lock()
         defer { stateLock.unlock() }
 
+        // An explicit discard or a new owner invalidates a queued timeout.
+        let retired = drainCompletions
+        if !retired.isEmpty {
+            drainCompletions.removeAll()
+            tapStateLock.lock()
+            finalTapToken = nil
+            tapStateLock.unlock()
+        }
+        defer { for completion in retired { completion() } }
+
         if !val {
             recordingRequested = false
             cancelCaptureResume()
@@ -502,7 +577,10 @@ class AudioEngine {
                 avAudioEngine.inputNode.isVoiceProcessingInputMuted = true
             }
             // Reset input buffer, so that volume levels report 0
+            inputBufferLock.lock()
             inputBuffer = [Float](repeating: 0, count: 2048)
+            inputBufferIndex = 0
+            inputBufferLock.unlock()
             updateInputVolume()
             print("Recording stopped")
             return false
@@ -756,7 +834,10 @@ class AudioEngine {
     }
 
     private func updateInputVolume() {
-        let volume = calculateRMSLevel(from: inputBuffer)
+        inputBufferLock.lock()
+        let snapshot = inputBuffer
+        inputBufferLock.unlock()
+        let volume = calculateRMSLevel(from: snapshot)
         onInputVolumeCallback?(volume)
     }
 

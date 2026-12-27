@@ -202,23 +202,14 @@ function TopLevelSectionView({
     </>
   );
 
-  let effectiveBodySpacing = section.bodySpacing;
-  if (section.rows !== null) {
-    effectiveBodySpacing = hasContent
-      ? { first: "row", last: resolved.more ? "link" : "row" }
-      : undefined;
-  }
-
-  let wrappedBody = null;
-  if (hasContent) {
-    wrappedBody = effectiveBodySpacing ? (
-      <SidebarSectionBody first={effectiveBodySpacing.first} last={effectiveBodySpacing.last}>
+  const wrappedBody =
+    section.rows !== null && hasContent ? (
+      <SidebarSectionBody first="row" last={resolved.more ? "link" : "row"}>
         {bodyNodes}
       </SidebarSectionBody>
     ) : (
       bodyNodes
     );
-  }
 
   const inner = (
     <>

@@ -20,6 +20,8 @@ import {
   SettingsSwitch,
   SettingsSection,
 } from "@/components/settings";
+import { Alert as InlineAlert } from "@/components/ui/alert";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useSessionStore } from "@/stores/session-store";
@@ -35,10 +37,12 @@ const ThemedSpinner = withUnistyles(LoadingSpinner, (theme: Theme) => ({
 
 function MetadataInstructionsSheet({
   initialInstructions,
+  isOffline,
   patchConfig,
   onClose,
 }: {
   initialInstructions: string;
+  isOffline: boolean;
   patchConfig: (patch: MutableDaemonConfigPatch) => Promise<unknown>;
   onClose: () => void;
 }) {
@@ -59,7 +63,7 @@ function MetadataInstructionsSheet({
   );
 
   const normalizedDraft = draft.trim();
-  const canSave = normalizedDraft !== initialInstructions && !isSaving;
+  const canSave = !isOffline && normalizedDraft !== initialInstructions && !isSaving;
 
   const handleChangeText = useCallback((nextText: string) => {
     setDraft(nextText);
@@ -72,6 +76,7 @@ function MetadataInstructionsSheet({
   }, [isSaving, onClose]);
 
   const handleSave = useCallback(async () => {
+    if (isOffline || isSaving) return;
     setIsSaving(true);
     setError(null);
     try {
@@ -87,7 +92,7 @@ function MetadataInstructionsSheet({
     } finally {
       setIsSaving(false);
     }
-  }, [normalizedDraft, onClose, patchConfig, t]);
+  }, [isOffline, isSaving, normalizedDraft, onClose, patchConfig, t]);
 
   return (
     <AdaptiveModalSheet
@@ -111,6 +116,14 @@ function MetadataInstructionsSheet({
         style={styles.instructionsInput}
         testID="metadata-generation-instructions-input"
       />
+      {isOffline ? (
+        <InlineAlert
+          size="sm"
+          variant="warning"
+          title={t("workspace.terminal.hostDisconnected")}
+          testID="metadata-generation-instructions-offline"
+        />
+      ) : null}
       {error ? (
         <Text
           accessibilityRole="alert"
@@ -140,9 +153,11 @@ function MetadataInstructionsSheet({
 
 function MetadataInstructionsRow({
   savedInstructions,
+  isOffline,
   patchConfig,
 }: {
   savedInstructions: string;
+  isOffline: boolean;
   patchConfig: (patch: MutableDaemonConfigPatch) => Promise<unknown>;
 }) {
   const { t } = useTranslation();
@@ -158,12 +173,14 @@ function MetadataInstructionsRow({
         label={t("settings.metadataGeneration.instructions")}
         hint={t("settings.metadataGeneration.instructionsHint")}
         summary={summary}
+        disabled={isOffline}
         onPress={handleOpen}
         testID="metadata-generation-instructions-row"
       />
       {isEditing ? (
         <MetadataInstructionsSheet
           initialInstructions={savedInstructions}
+          isOffline={isOffline}
           patchConfig={patchConfig}
           onClose={handleClose}
         />
@@ -283,7 +300,8 @@ function AuxiliaryModelSettings({ serverId, config, patchConfig }: SettingsProps
     [config.metadataGeneration, model],
   );
   useEffect(() => () => model.close(), [model]);
-  const saving = state.save.status === "saving";
+  const isOffline = !useHostRuntimeIsConnected(serverId);
+  const saving = isOffline || state.save.status === "saving";
   const error = state.save.status === "error" ? state.save.message : undefined;
   return (
     <>
@@ -340,6 +358,7 @@ function AuxiliaryModelSettings({ serverId, config, patchConfig }: SettingsProps
           ) : null}
           {supportsInstructions ? (
             <MetadataInstructionsRow
+              isOffline={isOffline}
               key={serverId}
               savedInstructions={config.metadataGeneration.instructions ?? ""}
               patchConfig={patchConfig}

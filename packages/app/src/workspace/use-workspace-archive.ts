@@ -236,6 +236,28 @@ async function archiveWorkspaceRecord(
   }
 }
 
+/** Starts an archive workflow for a workspace outside a per-row hook subscription. */
+export function launchWorkspaceArchive(
+  input: ArchiveWorkspaceInput & { toast: ToastApi },
+): Promise<boolean> {
+  const request: WorkspaceArchiveRequest = {
+    serverId: input.serverId,
+    workspaceId: input.workspaceId,
+    workspaceKind: input.workspaceKind,
+    workspaceDirectory: input.workspaceDirectory,
+    name: input.name,
+    diffStat: input.diffStat,
+    warningLabels: input.warningLabels ?? createWorktreeArchiveWarningLabels(i18n.t),
+    toast: input.toast,
+    onArchiveStarted: input.onArchiveStarted,
+    onSetHiding: input.onSetHiding,
+  };
+  const confirm: ConfirmArchive = supportsWorkspaceArchiveWarnings(input.serverId)
+    ? (context) => inspectAndConfirm(request, context)
+    : (context) => confirmWithClientChecks(request, context);
+  return startWorkspaceArchive(request, confirm);
+}
+
 export function useWorkspaceArchive(
   input: ArchiveWorkspaceInput | null,
 ): WorkspaceArchiveController {
@@ -290,7 +312,7 @@ export function useWorkspaceArchive(
     ) {
       return Promise.resolve(false);
     }
-    const request: WorkspaceArchiveRequest = {
+    return launchWorkspaceArchive({
       serverId,
       workspaceId,
       workspaceKind,
@@ -301,11 +323,7 @@ export function useWorkspaceArchive(
       toast,
       onArchiveStarted: (workspace) => onArchiveStartedRef.current?.(workspace),
       onSetHiding,
-    };
-    const confirm: ConfirmArchive = supportsWorkspaceArchiveWarnings(serverId)
-      ? (context) => inspectAndConfirm(request, context)
-      : (context) => confirmWithClientChecks(request, context);
-    return startWorkspaceArchive(request, confirm);
+    });
   }, [
     diffStat,
     name,

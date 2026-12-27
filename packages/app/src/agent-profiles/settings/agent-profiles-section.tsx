@@ -23,6 +23,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE } from "@/styles/theme";
@@ -115,6 +116,7 @@ function RosterTableHeader(): ReactElement {
 function RosterCardContent({
   serverId,
   profilesLoaded,
+  isOffline,
   totalCount,
   filteredProfiles,
   isFiltering,
@@ -134,6 +136,7 @@ function RosterCardContent({
 }: {
   serverId: string;
   profilesLoaded: boolean;
+  isOffline: boolean;
   totalCount: number;
   filteredProfiles: AgentProfile[];
   isFiltering: boolean;
@@ -167,6 +170,7 @@ function RosterCardContent({
           <Button
             variant="secondary"
             leftIcon={addButtonIcon}
+            disabled={isOffline}
             onPress={onAddOpen}
             testID="agent-profiles-empty-add-button"
           >
@@ -201,6 +205,7 @@ function RosterCardContent({
               selected={selectedProfileId === profile.id}
               compactLayout={useCompactRows}
               reorderable={false}
+              disabled={isOffline}
               onEdit={onEditOpen}
               onDuplicate={onDuplicate}
               onRemove={onRemove}
@@ -222,6 +227,7 @@ function RosterCardContent({
       <View style={settingsStyles.rowBorder}>
         <SettingsAddRow
           label={t("settings.host.agentProfiles.newProfile")}
+          disabled={isOffline}
           onPress={onAddOpen}
           testID="agent-profiles-add-row"
         />
@@ -456,14 +462,16 @@ function resolveRosterLayout({
 }
 
 function RosterBody({
-  isAvailable,
+  serverId,
+  canShowRoster,
   isConnected,
   totalCount,
   searchQuery,
   onSearchChange,
   children,
 }: {
-  isAvailable: boolean;
+  serverId: string;
+  canShowRoster: boolean;
   isConnected: boolean;
   totalCount: number;
   searchQuery: string;
@@ -471,7 +479,7 @@ function RosterBody({
   children: ReactElement;
 }): ReactElement {
   const { t } = useTranslation();
-  if (!isAvailable) {
+  if (!canShowRoster) {
     return (
       <View style={settingsStyles.card} testID="agent-profiles-unavailable">
         <View style={styles.emptyCard}>
@@ -486,6 +494,11 @@ function RosterBody({
   }
   return (
     <View style={styles.rosterContainer} testID="agent-profiles-section">
+      <HostOfflineConnectionBanner
+        serverId={serverId}
+        showFallback={!isConnected}
+        testID="agent-profiles-offline-banner"
+      />
       {totalCount > 0 ? (
         <View style={styles.toolbar}>
           <SearchField
@@ -880,6 +893,7 @@ export function AgentProfilesPage({
     );
   }, [entries, formatFeatureCount, normalizedQuery, profiles, systemPromptLabel]);
 
+  const isOffline = !isConnected;
   const totalCount = profiles?.length ?? 0;
   const selectedProfileId = activeProfile?.id ?? null;
 
@@ -894,7 +908,8 @@ export function AgentProfilesPage({
         selected={selectedProfileId === item.id}
         dragging={isActive}
         compactLayout={useCompactRows}
-        reorderable
+        reorderable={!isOffline}
+        disabled={isOffline}
         onEdit={handleEditOpen}
         onDuplicate={handleDuplicate}
         onRemove={handleRemove}
@@ -912,13 +927,14 @@ export function AgentProfilesPage({
       handleMoveToTop,
       handleMoveUp,
       handleRemove,
+      isOffline,
       selectedProfileId,
       serverId,
       useCompactRows,
     ],
   );
 
-  const isAvailable = isConnected && isSupported;
+  const isAvailable = isConnected ? isSupported : profiles !== null;
 
   const headerActions = useMemo(() => {
     if (!isAvailable) {
@@ -929,18 +945,20 @@ export function AgentProfilesPage({
         variant="secondary"
         leftIcon={addButtonIcon}
         onPress={handleAddOpen}
-        disabled={!profiles}
+        disabled={isOffline || !profiles}
         accessibilityLabel={t("settings.host.agentProfiles.addProfileTitle")}
         testID="agent-profiles-add-button"
       >
         {t("settings.host.agentProfiles.newProfile")}
       </Button>
     );
-  }, [handleAddOpen, isAvailable, profiles, t]);
+  }, [handleAddOpen, isAvailable, isOffline, profiles, t]);
 
   const editorTarget =
     editTarget && (editTarget.mode === "create" || activeProfile) ? editTarget : null;
   const canStepNext = activeIndex >= 0 && activeIndex < totalCount - 1;
+
+  const profilesLoaded = profiles !== null;
 
   return (
     <View style={styles.splitContainer} onLayout={handlePaneLayout} testID="agent-profiles-page">
@@ -957,7 +975,8 @@ export function AgentProfilesPage({
             testID="settings-detail-scroll-body"
           >
             <RosterBody
-              isAvailable={isAvailable}
+              canShowRoster={isAvailable}
+              serverId={serverId}
               isConnected={isConnected}
               totalCount={totalCount}
               searchQuery={searchQuery}
@@ -965,7 +984,8 @@ export function AgentProfilesPage({
             >
               <RosterCardContent
                 serverId={serverId}
-                profilesLoaded={Boolean(profiles)}
+                profilesLoaded={profilesLoaded}
+                isOffline={isOffline}
                 totalCount={totalCount}
                 filteredProfiles={filteredProfiles}
                 isFiltering={isFiltering}

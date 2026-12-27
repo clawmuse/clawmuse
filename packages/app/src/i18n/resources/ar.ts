@@ -644,17 +644,18 @@ export const ar: TranslationResources = {
       noMicrophone: "صِل ميكروفونًا وحاول مرة أخرى.",
       permissionDenied: "اسمح بالوصول إلى الميكروفون وحاول مرة أخرى.",
       startFailed: "تعذر بدء الإملاء. حاول مرة أخرى.",
-      paused: "تمت مقاطعة الميكروفون. في انتظار الاستئناف…",
-      start: "بدء الإملاء الصوتي",
       cancel: "إلغاء الإملاء",
+      discard: "تجاهل التسجيل",
       retry: "أعد محاولة الإملاء",
       insert: "إدراج النسخ",
       insertAndSend: "أدخل النسخ وأرسل",
-      failed: "فشل الإملاء:{{error}}",
-      failedRetry: "فشل الإملاء. اضغط على إعادة المحاولة.",
+      transcriptionFailed: "فشل النسخ",
+      transcriptionFailedReason: "فشل النسخ: {{reason}}",
+      recordingInterrupted: "انقطع التسجيل",
+      recordingPaused: "توقف التسجيل مؤقتًا",
       empty: {
-        noAudio: "لم يُسجَّل أي صوت. هل يستخدم تطبيق آخر الميكروفون؟",
-        noTranscript: "لم يتم إرجاع نص. اضغط على إعادة المحاولة.",
+        noTranscript: "لم يُرصد أي كلام",
+        noAudio: "لم يُلتقط أي صوت",
       },
     },
     contentTranslation: {
@@ -1004,6 +1005,8 @@ export const ar: TranslationResources = {
       fileUploaded: "تم رفع الملف",
       pasteFileFailed: "تعذر لصق الملف: {{reason}}",
       uploadingFile: "جارٍ رفع الملف…",
+      startFailedTitle: "تعذّر بدء الوحدة الطرفية",
+      directoryUnavailable: "لم يتم العثور على دليل مساحة العمل.",
     },
     sheet: {
       openAsTab: "فتح كعلامة تبويب",
@@ -1138,7 +1141,6 @@ export const ar: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "مسار Workspace غير متاح بعد",
         branchNameUnavailable: "اسم الفرع غير متوفر",
-        terminalQueued: "تحضير مساحة العمل، وفتح الوحدة الطرفية عندما تكون جاهزة...",
         workspacePathCopiedLabel: "مسار Workspace",
         branchNameCopiedLabel: "اسم الفرع",
       },
@@ -1693,9 +1695,6 @@ export const ar: TranslationResources = {
     plugins: {
       title: "الإضافات",
     },
-    workspaces: {
-      title: "مساحات العمل",
-    },
     host: {
       noHost: "لا مضيف",
       switchTitle: "تبديل المضيف",
@@ -2226,6 +2225,7 @@ export const ar: TranslationResources = {
     chooseModelForCommands: "اختر نموذجًا لعرض الأوامر",
   },
   loadOlderHistory: {
+    action: "تحميل الأقدم",
     failed: "تعذر تحميل السجل الأقدم",
   },
   imageAttachmentPicker: {
@@ -3116,6 +3116,7 @@ export const ar: TranslationResources = {
   },
   turnSummary: {
     details: "عرض تفاصيل الجولة",
+    partial: "جزئي",
     sentBy: "أرسلها {{name}}",
     showMore: "عرض المزيد",
     showLess: "عرض أقل",

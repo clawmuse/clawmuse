@@ -104,6 +104,14 @@ async function disableResetSortIfActive(page: Page): Promise<void> {
   }
 }
 
+async function expectPhoneUsageButton(page: Page) {
+  const button = page.getByTestId("sidebar-floating-bar").getByTestId("sidebar-usage");
+  await expect(button).toHaveAccessibleName("Usage");
+  await expect(button).toBeInViewport();
+  await expect(usageItem(page)).toHaveCount(1);
+  await expect(usageItem(page)).toHaveText("");
+}
+
 async function openUsageFromItem(page: Page): Promise<void> {
   await openUsageFromItemBase(page);
   await disableResetSortIfActive(page);
@@ -398,8 +406,12 @@ test.describe("usage modal and settings", () => {
       const compact = width === COMPACT.width;
       await page.setViewportSize({ width, height: 900 });
       await gotoAppShell(page);
-      if (compact) await openCompactSidebar(page);
-      await expectPinnedUsage(page, ["12% Weekly", "31% Weekly"]);
+      if (compact) {
+        await openCompactSidebar(page);
+        await expectPhoneUsageButton(page);
+      } else {
+        await expectPinnedUsage(page, ["12% Weekly", "31% Weekly"]);
+      }
       await openUsageFromItem(page);
 
       await expect(group.getByText(/^(opencode|openai) plan$/)).toHaveText([
@@ -419,8 +431,10 @@ test.describe("usage modal and settings", () => {
       ]);
       if (compact) {
         await closeUsage(page);
+        await expectPhoneUsageButton(page);
+      } else {
+        await expectPinnedUsage(page, ["22% Weekly", "41% Weekly"]);
       }
-      await expectPinnedUsage(page, ["22% Weekly", "41% Weekly"]);
     };
 
     await test.step("desktop preserves alphabetical order", () => verifyAtWidth(WIDE.width));
@@ -559,8 +573,10 @@ test.describe("usage modal and settings", () => {
       await gotoAppShell(page);
       if (size === "compact") {
         await openCompactSidebar(page);
+        await expectPhoneUsageButton(page);
+      } else {
+        await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       }
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       await openUsageFromItem(page);
       await expectUsageCardOrder(page, ["claude:default", "codex:default"]);
       await expect(page.getByTestId("usage-report-copilot:default")).toHaveCount(0);
@@ -855,6 +871,42 @@ test.describe("usage modal and settings", () => {
     await expect(page.getByRole("switch", { name: "Check usage", exact: true })).toHaveCount(0);
   });
 
+  test("the sidebar keeps the last report while its only reporting host is away", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const secondary = await startIsolatedHostDaemon(
+      `srv_usage_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+    );
+    try {
+      await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
+      await installUsageReportsFixture(page, { usageSupported: false });
+      const usage = await installUsageReportsFixture(page, {
+        port: secondary.port,
+        lists: [[weeklyReport("beta", 12)]],
+      });
+      await gotoAppShell(page);
+      await addConnectedHostAndReload(page, {
+        serverId: secondary.serverId,
+        label: "Secondary box",
+        port: secondary.port,
+      });
+      await expectPinnedUsage(page, ["12% Weekly"]);
+
+      await usage.drop();
+      await usage.waitForBlockedConnection();
+      await expectPinnedUsage(page, ["12% Weekly"]);
+
+      usage.restore();
+      // Once the app has subscribed again, a report the host pushes moves the row.
+      await usage.waitForUsageReportSubscription();
+      usage.pushReportUpdate(weeklyReport("beta", 40));
+      await expectPinnedUsage(page, ["40% Weekly"]);
+    } finally {
+      await secondary.close();
+    }
+  });
+
   test("a host picked in the Usage modal syncs with the sidebar across reload on desktop and phone", async ({
     page,
   }) => {
@@ -1141,9 +1193,7 @@ test.describe("login usage, clocks, and backoff", () => {
         await expectLoginUsageFreshness(page, "Last updated 1h ago", compact);
         if (compact) {
           await closeUsage(page);
-          await expectPinnedUsage(page, ["42% Weekly"]);
-          await expect(usageItem(page).getByTestId("sidebar-usage-error")).toBeVisible();
-          await expect(usageItem(page)).toHaveAccessibleName(/Unable to refresh usage/);
+          await expectPhoneUsageButton(page);
           await openUsageFromItem(page);
         } else {
           await expectPinnedUsage(page, ["42% Weekly"]);
@@ -1187,9 +1237,7 @@ test.describe("login usage, clocks, and backoff", () => {
         await expectLoginUsageFreshness(page, "Updated 2m ago", compact);
         if (compact) {
           await closeUsage(page);
-          await expectPinnedUsage(page, ["43% Weekly"]);
-          await expect(usageItem(page).getByTestId("sidebar-usage-error")).toHaveCount(0);
-          await expect(usageItem(page)).not.toHaveAccessibleName(/Unable to refresh usage/);
+          await expectPhoneUsageButton(page);
         }
       } finally {
         await fixture.cleanup();
@@ -1265,6 +1313,48 @@ test.describe("login usage, clocks, and backoff", () => {
       await expect(card.getByTestId("provider-usage-balance-credits-reset")).toHaveText(
         /^resets (28|29)m\s·\s/,
       );
+    } finally {
+      await login.cleanup();
+    }
+  });
+
+  test("keeps cached usage reports visible across disconnect with Refresh disabled until reconnect", async ({
+    page,
+  }) => {
+    await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
+    const reading = new Date();
+    const login = await installLoginUsage(usageReading(reading, 40));
+    try {
+      const transport = await installDaemonWebSocketGate(page);
+      await page.setViewportSize(WIDE);
+      await gotoAppShell(page);
+      await openUsageFromItem(page);
+      const modal = usageModal(page);
+      const refreshAll = page.getByRole("button", { name: "Refresh all", exact: true });
+      const cardRefresh = modal.getByRole("button", { name: "Refresh Claude", exact: true });
+
+      await test.step("shows loaded usage reports with Refresh enabled while online", async () => {
+        await expect(modal.getByText("40% used", { exact: true })).toBeVisible();
+        await expect(refreshAll).toBeEnabled({ timeout: 30_000 });
+        await expect(cardRefresh).toBeEnabled();
+      });
+
+      await test.step("keeps cached reports visible and disables Refresh while disconnected", async () => {
+        transport.drop();
+        await expect(refreshAll).toBeDisabled({ timeout: 15_000 });
+        await expect(cardRefresh).toBeDisabled();
+        await expect(modal.getByText("40% used", { exact: true })).toBeVisible();
+        await expect(modal.getByText(/Connect to /)).toHaveCount(0);
+      });
+
+      await test.step("re-enables Refresh after reconnect and refreshes cleanly", async () => {
+        await login.setReport(usageReading(reading, 55));
+        transport.restore();
+        await expect(refreshAll).toBeEnabled({ timeout: 30_000 });
+        await expect(cardRefresh).toBeEnabled();
+        await refreshAllUsage(page);
+        await expect(modal.getByText("55% used", { exact: true })).toBeVisible();
+      });
     } finally {
       await login.cleanup();
     }
@@ -1512,10 +1602,10 @@ test.describe("sidebar usage item and polling", () => {
 
     await openCompactSidebar(page);
     await expect(page.getByTestId("agent-list-backdrop")).toBeVisible();
-    await expectPinnedUsage(page, ["47% 5h"]);
+    await expectPhoneUsageButton(page);
     usedPct = 53;
     await fastForwardUsageClock(page, usage, 5 * 60_000);
-    await expectPinnedUsage(page, ["53% 5h"]);
+    expect(usage.listRequests()).toEqual(requestsBeforeHiding);
     await expect(usageModal(page)).toHaveCount(0);
 
     await page.setViewportSize(WIDE);
@@ -1569,8 +1659,8 @@ test.describe("sidebar usage item and polling", () => {
       await closeUsageFromBackdrop(page);
     });
 
-    await test.step("with summary enabled, the sidebar strip shows live numbers and More omits Usage", async () => {
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+    await test.step("with summary enabled, the toolbar button opens Usage and More omits it", async () => {
+      await expectPhoneUsageButton(page);
       await openPhoneMoreSheet(page);
       await expect(
         page.getByTestId("sidebar-more-sheet-content").getByTestId("sidebar-usage"),
@@ -1592,10 +1682,10 @@ test.describe("sidebar usage item and polling", () => {
       await closeUsageFromBackdrop(page);
     });
 
-    await test.step("reopening the sidebar after closing Usage keeps the live summary", async () => {
+    await test.step("reopening the sidebar after closing Usage keeps the button", async () => {
       await closeCompactSidebar(page);
       await openCompactSidebar(page);
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+      await expectPhoneUsageButton(page);
       await openUsageFromItem(page);
       await expect(usageModal(page)).toBeVisible();
     });
@@ -1689,7 +1779,7 @@ test.describe("sidebar usage item and polling", () => {
       await expect(page.getByTestId("sidebar-nav-section-listTop")).toHaveCount(0);
       await gotoAppShell(page);
       await openCompactSidebar(page);
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+      await expectPhoneUsageButton(page);
       await page.setViewportSize(WIDE);
       await gotoAppShell(page);
       await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
@@ -1758,8 +1848,7 @@ test.describe("sidebar usage item and polling", () => {
       await closeUsage(page);
       await page.setViewportSize(COMPACT);
       await openCompactSidebar(page);
-      await expect(usageItem(page)).toBeInViewport();
-      await expectPinnedUsage(page, ["69% 5h", "88% wk"]);
+      await expectPhoneUsageButton(page);
       await openUsageFromItem(page);
       const sheet = usageModal(page);
       const codexHeading = sheet
@@ -1874,20 +1963,16 @@ test.describe("sidebar usage item and polling", () => {
       await closeUsage(page);
     });
 
-    await test.step("on a phone, loading strip transitions to summary and opens Usage sheet", async () => {
+    await test.step("on a phone, the button opens Usage before reports arrive", async () => {
       currentResponse = phoneReports.response;
       await page.setViewportSize(COMPACT);
       await gotoAppShell(page);
       await openCompactSidebar(page);
-      await expectUsageItemLoading(page);
-
-      phoneReports.release();
-      await expectPinnedUsage(page, [/^31%/, /^54%/, /^7%/, /^12%/]);
-      await expect(usageItem(page)).not.toHaveAttribute("aria-busy", "true");
-      await expect(usageItem(page).getByTestId("sidebar-usage-skeleton")).toHaveCount(0);
-
+      await expectPhoneUsageButton(page);
       await usageItem(page).click();
       await expect(usageModal(page)).toBeVisible();
+      phoneReports.release();
+      await expect(usageModal(page).getByTestId("usage-report-claude:default")).toBeVisible();
     });
 
     await test.step("without summary data the Usage item becomes a plain Usage row that opens Usage", async () => {
@@ -2362,7 +2447,8 @@ test.describe("sidebar usage item and polling", () => {
     await expect(usageItem(page)).toHaveCount(0);
     await fastForwardUsageClock(page, usage, 15_000);
     await openCompactSidebar(page);
-    await openPhoneMoreSheet(page);
+    await expectPhoneUsageButton(page);
+    await page.setViewportSize(WIDE);
     await expectPinnedUsage(page, ["31% 5h"]);
     expect(usage.listRequests()).toEqual(initialRequests);
 

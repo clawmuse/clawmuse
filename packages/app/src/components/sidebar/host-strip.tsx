@@ -34,6 +34,7 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useClawMuseDeviceLabel } from "@/clawmuse/device-label";
 import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
 import { HostStatusIcon } from "@/components/host-status-icon";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 import { ALL_HOSTS_OPTION_ID, HostPicker } from "@/components/hosts/host-picker";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
 import { SortableInlineList } from "@/components/sortable-inline-list";
@@ -52,6 +53,7 @@ import {
 } from "@/components/ui/horizontal-scroll-boundary";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import {
   deriveSidebarHostActivity,
@@ -104,7 +106,8 @@ function hostKey(host: HostProfile): string {
 }
 
 /**
- * One press-sized chip per host above the workspace list, plus "All" and an overflow picker.
+ * One chip per host above the workspace list, plus "All". Compact layouts use the phone
+ * sidebar's filter and host controls in place of the strip's overflow picker.
  *
  * It is a second view on `hostFilters`, not a second filter: the Host page in display
  * preferences reads and writes the same list, so the two can never disagree. A plain press pins
@@ -123,6 +126,7 @@ export function SidebarHostStrip({
   panelGestureRef?: MutableRefObject<GestureType | undefined>;
 }): ReactElement | null {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const orderedHosts = useOrderedVisibleHosts();
   const reorderHosts = useReorderHosts();
   const deviceLabel = useClawMuseDeviceLabel();
@@ -133,15 +137,16 @@ export function SidebarHostStrip({
 
   const serverIds = useMemo(() => orderedHosts.map((host) => host.serverId), [orderedHosts]);
   const visible = orderedHosts.length > 1;
+  const active = useRetainedPanelActive();
 
   // A chip reports hosts the filter hides, so every host keeps its directory live while the strip
   // is up. That is the same demand the sidebar holds with no filter.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !active) return;
     const runtime = getHostRuntimeStore();
     const releases = serverIds.map((serverId) => runtime.acquireDirectoryDemand(serverId));
     return () => releases.forEach((release) => release());
-  }, [serverIds, visible]);
+  }, [active, serverIds, visible]);
 
   const selected = useMemo(() => {
     const known = new Set(serverIds);
@@ -378,14 +383,16 @@ export function SidebarHostStrip({
             rightStyle={boundary.rightShadeStyle}
           />
         </View>
-        <MoreHostsButton
-          hosts={pickerHosts}
-          value={pickerValue(selected)}
-          onSelect={handlePickerSelect}
-          onOpenHostSettings={onOpenHostSettings}
-          onReorder={reorderHosts}
-          title={t("sidebar.display.hostFilter.more")}
-        />
+        {!isCompact ? (
+          <MoreHostsButton
+            hosts={pickerHosts}
+            value={pickerValue(selected)}
+            onSelect={handlePickerSelect}
+            onOpenHostSettings={onOpenHostSettings}
+            onReorder={reorderHosts}
+            title={t("sidebar.display.hostFilter.more")}
+          />
+        ) : null}
       </View>
       {selected.length > 1 ? (
         <View style={styles.summaryRow} testID="sidebar-host-strip-summary">

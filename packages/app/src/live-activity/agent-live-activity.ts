@@ -74,7 +74,7 @@ function terminalPhaseIsVisible(activity: AgentLiveActivity, now: number): boole
     activity.phase === "completed"
       ? AGENT_LIVE_ACTIVITY_COMPLETED_DWELL_MS
       : AGENT_LIVE_ACTIVITY_ERROR_DWELL_MS;
-  return age <= dwell;
+  return age < dwell;
 }
 
 function activityIsVisible(activity: AgentLiveActivity, now: number): boolean {

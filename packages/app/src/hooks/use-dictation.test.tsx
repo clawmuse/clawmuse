@@ -17,7 +17,7 @@ const mocked = vi.hoisted(() => ({
   accountRequest: vi.fn(),
   audioStart: vi.fn<() => Promise<void>>(),
   audioStop: vi.fn<() => Promise<void>>(),
-  emitPcm: null as ((pcm16Base64: string, pcm16Bytes?: Uint8Array) => void) | null,
+  emitPcm: null as ((pcm16Bytes: Uint8Array) => void) | null,
 }));
 
 vi.mock("@/clawmuse/transport", () => ({
@@ -32,9 +32,7 @@ vi.mock("@/voice/apple-input", () => ({
 }));
 
 vi.mock("@/hooks/use-dictation-audio-source", () => ({
-  useDictationAudioSource: (config: {
-    onPcmSegment: (pcm16Base64: string, pcm16Bytes?: Uint8Array) => void;
-  }) => {
+  useDictationAudioSource: (config: { onPcmSegment: (pcm16Bytes: Uint8Array) => void }) => {
     mocked.emitPcm = config.onPcmSegment;
     return {
       start: mocked.audioStart,
@@ -304,6 +302,7 @@ describe("useDictation local vs host switching", () => {
     const daemonClient = createMockDaemonClient();
     const transcripts: string[] = [];
     const partials: string[] = [];
+    const problems: unknown[] = [];
 
     let latestDictation: UseDictationResult | null = null;
     let latestReady = false;
@@ -311,13 +310,12 @@ describe("useDictation local vs host switching", () => {
     function Harness({ client }: { client: DaemonClient | null }) {
       latestReady = useIsDictationReady({
         serverId: "srv-1",
-        isConnected: false,
-        agentDirectoryStatus: "idle",
       });
       latestDictation = useDictation({
         client,
         targetKey: "test:apple-dictation",
         appleDictation: appleSession,
+        onProblem: (problem) => problems.push(problem),
         onTranscript: (text) => transcripts.push(text),
         onPartialTranscript: (text) => partials.push(text),
       });
@@ -361,8 +359,8 @@ describe("useDictation local vs host switching", () => {
       rejectStart(new Error("RecogRejected"));
       await starting;
     });
-    expect(latestDictation!.status).toEqual({ kind: "empty", reason: "no-audio" });
-    expect(latestDictation!.error).toBeNull();
+    expect(latestDictation!.status.kind).toBe("idle");
+    expect(problems.pop()).toEqual({ kind: "empty", reason: "no-audio" });
     act(() => {
       latestDictation!.discardFailedDictation();
     });
@@ -374,7 +372,7 @@ describe("useDictation local vs host switching", () => {
       });
       if (captured) {
         const silence = new Uint8Array(320);
-        mocked.emitPcm?.(Buffer.from(silence).toString("base64"), silence);
+        act(() => mocked.emitPcm?.(silence));
         mocked.audioStop.mockImplementationOnce(async () => {
           bridge.emit({ type: "error", sessionId: activeAppleId, message: "RecogRejected" });
         });
@@ -386,11 +384,11 @@ describe("useDictation local vs host switching", () => {
         ]);
       });
       expect(bridge.stopAppleSpeech).toHaveBeenCalledWith(activeAppleId);
-      expect(latestDictation!.status).toEqual({
+      expect(latestDictation!.status.kind).toBe(captured ? "empty" : "idle");
+      expect(problems.pop()).toEqual({
         kind: "empty",
         reason: captured ? "no-transcript" : "no-audio",
       });
-      expect(latestDictation!.error).toBeNull();
       expect(transcripts).toEqual([]);
       act(() => {
         latestDictation!.discardFailedDictation();
@@ -407,7 +405,7 @@ describe("useDictation local vs host switching", () => {
 
     const chunk = makePcm(160);
     act(() => {
-      mocked.emitPcm?.(Buffer.from(chunk).toString("base64"), chunk);
+      mocked.emitPcm?.(chunk);
       bridge.emit({ type: "partial", sessionId: activeAppleId, text: "纯本地语音输入" });
     });
     expect(partials).toEqual(["纯本地语音输入"]);
@@ -416,8 +414,14 @@ describe("useDictation local vs host switching", () => {
     act(() => {
       confirmPromise = latestDictation!.confirmDictation();
     });
+    const expectFlush = () =>
+      expect(bridge.appendAppleSpeechAudio).toHaveBeenCalledWith(
+        activeAppleId,
+        expect.any(Uint8Array),
+        true,
+      );
     await act(async () => {
-      await Promise.resolve();
+      await vi.waitFor(expectFlush);
       bridge.emit({
         type: "final",
         sessionId: activeAppleId,
@@ -477,7 +481,7 @@ describe("useDictation local vs host switching", () => {
         </QueryClientProvider>,
       );
     });
-    expect(latestReady).toBe(false);
+    expect(latestReady).toBe(true);
 
     mocked.accountRequest.mockResolvedValue({ status: 200, data: { session: null } });
     bridge.startAppleSpeech.mockClear();
@@ -490,7 +494,7 @@ describe("useDictation local vs host switching", () => {
     expect(daemonClient.startDictationStream).toHaveBeenCalledTimes(1);
 
     act(() => {
-      mocked.emitPcm?.(Buffer.from(chunk).toString("base64"), chunk);
+      mocked.emitPcm?.(chunk);
     });
     expect(daemonClient.sendDictationStreamChunk).toHaveBeenCalledTimes(1);
 

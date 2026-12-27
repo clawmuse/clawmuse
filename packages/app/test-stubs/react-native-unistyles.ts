@@ -125,6 +125,11 @@ const subscribeTheme = (listener: () => void) => {
   };
 };
 const getThemeSnapshot = () => activeTheme;
+function applyTestTheme(theme: typeof testTheme) {
+  if (theme === activeTheme) return;
+  activeTheme = theme;
+  for (const listener of themeListeners) listener();
+}
 
 type StyleFactory<T> = (theme: typeof testTheme) => T;
 
@@ -222,7 +227,10 @@ export const UnistylesRuntime = {
   },
   hasAdaptiveThemes: false,
   setTheme: (name: string) => {
+    // Keep the pinned initial light palette until a test switches themes.
+    if (name === activeThemeName) return;
     activeThemeName = name;
+    applyTestTheme(runtimeThemes[name] ?? testTheme);
   },
   setAdaptiveThemes: (enabled: boolean) => {
     UnistylesRuntime.hasAdaptiveThemes = enabled;
@@ -230,10 +238,7 @@ export const UnistylesRuntime = {
   updateTheme: (name: string, updater: (current: typeof testTheme) => typeof testTheme) => {
     const current = runtimeThemes[name] ?? testTheme;
     runtimeThemes[name] = updater(current);
-    if (name === activeThemeName) {
-      activeTheme = updater(activeTheme);
-      for (const listener of themeListeners) listener();
-    }
+    if (name === activeThemeName) applyTestTheme(updater(activeTheme));
   },
   getTheme: (name: string = activeThemeName) => runtimeThemes[name] ?? testTheme,
 };

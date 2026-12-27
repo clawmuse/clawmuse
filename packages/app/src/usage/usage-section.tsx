@@ -9,7 +9,7 @@ import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/s
 import { settingsStyles } from "@/styles/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import type { UsageDisplay } from "./display";
-import { useHosts } from "@/runtime/host-runtime";
+import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { UsageHistoryCard, type HostDailyHistoryEntry } from "./history-card";
 import { useUsageSetting } from "./setting";
 import { UsageControls } from "./controls";
@@ -44,6 +44,7 @@ export function UsageSection({
   const [providerFilter, setProviderFilter] = useState<UsageProviderFilter>("all");
   const manageMonitoring = useCallback(() => setMonitoring(true), []);
   const closeMonitoring = useCallback(() => setMonitoring(false), []);
+  const isConnected = useHostRuntimeIsConnected(serverId);
   const hostProfile = useHosts().find((host) => host.serverId === serverId);
   const hostHistories = useMemo<HostDailyHistoryEntry[]>(
     () => [
@@ -51,11 +52,11 @@ export function UsageSection({
         serverId,
         label: hostProfile?.label ?? serverId,
         color: hostProfile?.appearance.color,
-        offline: view.kind === "unavailable",
+        offline: !isConnected,
         dailyUsage,
       },
     ],
-    [dailyUsage, hostProfile?.appearance.color, hostProfile?.label, serverId, view.kind],
+    [dailyUsage, hostProfile?.appearance.color, hostProfile?.label, serverId, isConnected],
   );
   const showTabs = view.kind !== "off" && (view.kind !== "unavailable" || dailyUsage !== undefined);
   const tabOptions = useMemo<SegmentedControlOption<UsageSectionTab>[]>(
@@ -159,6 +160,7 @@ export function UsageBody({
   providerFilter?: UsageProviderFilter;
 }) {
   const { t } = useTranslation();
+  const isConnected = useHostRuntimeIsConnected(serverId);
   const setting = useUsageSetting(serverId);
   const visibleReports = useMemo(
     () =>
@@ -177,7 +179,9 @@ export function UsageBody({
       <View>
         <UsageMessage text={view.message} />
         {setting.error ? <Alert variant="error" description={setting.error.message} /> : null}
-        <Button onPress={setting.turnOn}>{t("providerUsage.turnOn")}</Button>
+        <Button disabled={!isConnected} onPress={setting.turnOn}>
+          {t("providerUsage.turnOn")}
+        </Button>
       </View>
     );
   if (view.kind === "unavailable") {
@@ -196,7 +200,7 @@ export function UsageBody({
         title={t("providerUsage.errorTitle")}
         description={view.message}
       >
-        <Button variant="outline" onPress={onRefresh}>
+        <Button variant="outline" disabled={!isConnected} onPress={onRefresh}>
           {t("providerUsage.retry")}
         </Button>
       </Alert>

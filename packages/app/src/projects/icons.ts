@@ -1,16 +1,10 @@
 import { useMemo, useRef } from "react";
-import { useTranslation } from "react-i18next";
-import { useQueries, useQuery, type QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import type { ProjectIcon } from "@getpaseo/protocol/messages";
+import { useHostQueries, useHostQuery } from "@/data/host-query";
 import { useHostFeatureAvailabilityMap } from "@/runtime/host-features";
 import { projectIconCache } from "@/projects/icon-cache";
 import type { ProjectIconTarget } from "@/projects/icon-target";
-import {
-  getHostRuntimeStore,
-  isHostRuntimeConnected,
-  useHostRuntimeClient,
-  useHostRuntimeIsConnected,
-} from "@/runtime/host-runtime";
 
 /**
  * Daemons without custom-icon support only answer the legacy cwd lookup, which
@@ -40,25 +34,18 @@ function selectIconData(queries: readonly { data?: string | null }[]) {
 }
 
 export function useProjectIcon({ serverId, cwd }: { serverId: string; cwd: string }) {
-  const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
-  const isConnected = useHostRuntimeIsConnected(serverId);
-
-  const query = useQuery({
+  const query = useHostQuery({
+    serverId,
     queryKey: legacyIconQueryKey(serverId, cwd),
-    queryFn: async (): Promise<ProjectIcon | null> => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      const result = await client.requestProjectIcon(cwd);
+    read: async (hostClient): Promise<ProjectIcon | null> => {
+      const result = await hostClient.requestProjectIcon(cwd);
       return result.icon;
     },
-    enabled: Boolean(client && isConnected && cwd),
-    staleTime: Infinity,
+    enabled: Boolean(cwd),
+    dataShape: "value",
+    staleTimeMs: "untilInvalidated",
     gcTime: 1000 * 60 * 60,
     refetchOnMount: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
   });
 
   return {
@@ -117,24 +104,15 @@ export function useProjectIcons(input: {
   );
   const supportsCustomIcons = useHostFeatureAvailabilityMap(serverIds, "projectCustomIcon");
 
-  const data = useQueries(
-    {
-      combine: selectIconData,
-      queries: requests.map(({ target }) => {
-        return {
-          ...projectIconCache.query(
-            target,
-            supportsCustomIcons.get(target.serverId) ?? null,
-            () => getHostRuntimeStore().getClient(target.serverId),
-            isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(target.serverId)),
-          ),
-          select: projectIconDataUri,
-        };
-      }),
-    },
+  const queries = useHostQueries<ProjectIcon | null, string | null>(
+    requests.map(({ target: request }) => ({
+      ...projectIconCache.query(request, supportsCustomIcons.get(request.serverId) ?? null),
+      select: projectIconDataUri,
+    })),
     input.queryClient,
   );
 
+  const data = selectIconData(queries);
   return useMemo(() => {
     const byProject = new Map<string, string | null>();
     for (const [key, icon] of cached) byProject.set(key, projectIconDataUri(icon));

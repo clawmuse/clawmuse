@@ -53,15 +53,17 @@ function ProviderSwitches({
   const turn = (provider: DiscoveredProvider, on: boolean) => {
     const others = settings.values.disabledProviders.filter((id) => id !== provider.id);
     const disabledProviders = on ? others : [...others, provider.id].sort();
-    void settings.save({ disabledProviders }, settings.revision).then((saved) => {
-      if (saved)
-        toast.show(
-          on
-            ? t("providerToggleToastOn", { provider: provider.label })
-            : t("providerToggleToastOff", { provider: provider.label }),
-          { variant: "success" },
-        );
-    });
+    void settings
+      .save({ ...settings.values, disabledProviders }, settings.revision)
+      .then((saved) => {
+        if (saved)
+          toast.show(
+            on
+              ? t("providerToggleToastOn", { provider: provider.label })
+              : t("providerToggleToastOff", { provider: provider.label }),
+            { variant: "success" },
+          );
+      });
   };
 
   if (!providers.data) {
@@ -131,6 +133,17 @@ export function ProviderSettingsScreen({ theme, host }: PluginSurfaceProps) {
     >
       {settings.status === "ready" ? (
         <View style={{ gap: 16 }}>
+          <SettingsCard>
+            <SettingsSwitch
+              label={t("queueSetting")}
+              hint={t("queueSettingHint")}
+              value={settings.values.showQueue === true}
+              disabled={settings.saving}
+              onValueChange={(showQueue) =>
+                void settings.save({ ...settings.values, showQueue }, settings.revision)
+              }
+            />
+          </SettingsCard>
           <ProviderSwitches settings={settings} host={host} theme={theme} />
           {settings.saveError ? (
             <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>

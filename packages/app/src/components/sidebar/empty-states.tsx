@@ -22,17 +22,12 @@ import {
   useVisibleHosts,
 } from "@/runtime/host-runtime";
 import { useNetworkOfflineForHosts } from "@/runtime/network-status/model";
+
+import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { densityIconBox } from "@/styles/density";
-
-function rowStyle({
-  hovered = false,
-  pressed,
-}: PressableStateCallbackType & { hovered?: boolean }) {
-  return [styles.row, hovered && !pressed && styles.rowHovered];
-}
 
 function SidebarEmptyActionRow({
   icon,
@@ -47,6 +42,14 @@ function SidebarEmptyActionRow({
   onPress?: () => void;
   testID: string;
 }) {
+  const surfaceStyles = useSidebarSurfaceStyles();
+  const rowStyle = useCallback(
+    ({ hovered = false, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.row,
+      hovered && !pressed && surfaceStyles.hover,
+    ],
+    [surfaceStyles.hover],
+  );
   return (
     <Pressable
       accessibilityRole="button"
@@ -55,7 +58,7 @@ function SidebarEmptyActionRow({
       hitSlop={SIDEBAR_ITEM_HIT_SLOP}
       onPress={onPress}
       style={rowStyle}
-      highlightStyle={styles.rowPressed}
+      highlightStyle={surfaceStyles.selected}
       testID={testID}
     >
       {({ hovered, pressed }) => {
@@ -358,12 +361,6 @@ const styles = StyleSheet.create((theme) => {
       paddingRight: SIDEBAR_CONTENT_END_INSET,
       borderRadius: theme.borderRadius.lg,
       userSelect: "none",
-    },
-    rowHovered: {
-      backgroundColor: theme.colors.surfaceSidebarHover,
-    },
-    rowPressed: {
-      backgroundColor: theme.colors.surfaceSidebarSelected,
     },
     iconSlot: {
       width: densityIconBox("md"),

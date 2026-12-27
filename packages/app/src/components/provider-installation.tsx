@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ProviderInstallationUpdate } from "@getpaseo/protocol/messages";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import type {
@@ -43,18 +43,18 @@ export function useProviderInstallation(input: {
   const updatesKey = ["provider-updates", serverId, provider] as const;
 
   const inspect = useCallback(
-    async (refresh: boolean) => {
-      if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
-      const result = await client.inspectProviderInstallation(provider, { refresh });
+    async (refresh: boolean, target = client) => {
+      if (!target) throw new Error(t("workspace.terminal.hostDisconnected"));
+      const result = await target.inspectProviderInstallation(provider, { refresh });
       if (result.error) throw new Error(result.error);
       return result.installation;
     },
     [client, provider, t],
   );
   const checkForUpdates = useCallback(
-    async (refresh: boolean) => {
-      if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
-      const result = await client.checkProviderUpdates(provider, { refresh });
+    async (refresh: boolean, target = client) => {
+      if (!target) throw new Error(t("workspace.terminal.hostDisconnected"));
+      const result = await target.checkProviderUpdates(provider, { refresh });
       if (result.error) throw new Error(result.error);
       return result.updateCheck;
     },
@@ -62,17 +62,19 @@ export function useProviderInstallation(input: {
   );
 
   // The host caches both answers, so reading on every open is cheap.
-  const installationQuery = useFetchQuery({
+  const installationQuery = useHostQuery({
+    serverId,
     queryKey: installationKey,
-    queryFn: () => inspect(false),
+    read: (hostClient) => inspect(false, hostClient),
     enabled,
     dataShape: "value",
     staleTimeMs: 0,
   });
   const installed = installationQuery.data?.inspection?.status === "installed";
-  const updatesQuery = useFetchQuery({
+  const updatesQuery = useHostQuery({
+    serverId,
     queryKey: updatesKey,
-    queryFn: () => checkForUpdates(false),
+    read: (hostClient) => checkForUpdates(false, hostClient),
     enabled: enabled && installed,
     dataShape: "value",
     staleTimeMs: 0,

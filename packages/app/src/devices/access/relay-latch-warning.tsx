@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Alert } from "@/components/ui/alert";
-import { useAccessStatus } from "./internal/use-daemon-access";
+import { useAccessStatus } from "./use-access-status";
 
 /**
  * Shown before a change that turns access control on while old relay links still work: it closes

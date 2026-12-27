@@ -243,20 +243,31 @@ function isHostProjectList(
 export function createSidebarWorkspacePlacementSelector(): (
   input: SidebarPlacementStructure | readonly HostProjectListItem[],
 ) => SidebarWorkspacePlacementModel {
-  const models = new WeakMap<readonly HostProjectListItem[], SidebarWorkspacePlacementModel>();
+  const models = new WeakMap<
+    readonly HostProjectListItem[],
+    {
+      unownedWorkspaceKeys: readonly string[];
+      serverIds: readonly string[];
+      model: SidebarWorkspacePlacementModel;
+    }
+  >();
   let previous: SidebarWorkspacePlacementModel | null = null;
   return (input) => {
     const isArray = isHostProjectList(input);
     const structure: SidebarPlacementStructure = isArray
       ? { projects: input, unownedWorkspaceKeys: EMPTY_KEYS, serverIds: EMPTY_KEYS }
       : input;
-    const canCacheByProjects = isArray || structure.unownedWorkspaceKeys.length === 0;
-    if (canCacheByProjects) {
-      const cached = models.get(structure.projects);
-      if (cached) {
-        previous = cached;
-        return cached;
-      }
+    // A host switch recreates the ID array. Only loose rows need the IDs to
+    // disambiguate host prefixes, and their keys can change independently.
+    const cached = models.get(structure.projects);
+    if (
+      cached &&
+      ((structure.unownedWorkspaceKeys.length === 0 && cached.unownedWorkspaceKeys.length === 0) ||
+        (cached.unownedWorkspaceKeys === structure.unownedWorkspaceKeys &&
+          equal(cached.serverIds, structure.serverIds)))
+    ) {
+      previous = cached.model;
+      return cached.model;
     }
     const next = buildSidebarWorkspacePlacementModel({
       ...structure,
@@ -289,9 +300,11 @@ export function createSidebarWorkspacePlacementSelector(): (
       ...next.projects.flatMap((project) => project.workspaces),
       ...next.unownedWorkspaces,
     ];
-    if (canCacheByProjects) {
-      models.set(structure.projects, next);
-    }
+    models.set(structure.projects, {
+      unownedWorkspaceKeys: structure.unownedWorkspaceKeys,
+      serverIds: structure.serverIds,
+      model: next,
+    });
     previous = next;
     return next;
   };
@@ -551,16 +564,18 @@ export function shouldShowSidebarHostLabels(input: {
   projects: readonly { hosts: readonly { serverId: string }[] }[];
   unownedWorkspaces: readonly { serverId: string }[];
 }): boolean {
-  const serverIds = new Set<string>();
+  let firstServerId: string | undefined;
   for (const project of input.projects) {
     for (const host of project.hosts) {
-      serverIds.add(host.serverId);
+      firstServerId ??= host.serverId;
+      if (host.serverId !== firstServerId) return true;
     }
   }
   for (const workspace of input.unownedWorkspaces) {
-    serverIds.add(workspace.serverId);
+    firstServerId ??= workspace.serverId;
+    if (workspace.serverId !== firstServerId) return true;
   }
-  return serverIds.size >= 2;
+  return false;
 }
 
 export function applyStoredOrdering<T>(input: {

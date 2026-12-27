@@ -26,6 +26,7 @@ class PaseoWindowLayoutModule : Module() {
     View(WindowLayoutView::class) {
       Events("onGeometryChange")
     }
+    View(GestureExclusionView::class) {}
   }
 }
 

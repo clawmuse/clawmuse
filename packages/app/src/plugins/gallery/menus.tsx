@@ -47,15 +47,16 @@ import {
 import {
   iconButtonChromeHang,
   useIconButtonChromeGlyphSize,
+  useIconButtonChromeHitSlop,
+  useIconButtonChromeScope,
   useIconButtonChromeStyle,
 } from "@/components/ui/icon-button-chrome";
 import { foregroundIconColorMapping, mutedIconColorMapping } from "@/components/ui/icon-color";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-api-context";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import {
   pluginExecutionApprovals,
   usePluginExecutionDecision,
@@ -141,12 +142,20 @@ const TRIGGER_HANG = iconButtonChromeHang("small");
 
 function MenuTrigger({ label, testID }: { label: string; testID: string }) {
   const compact = useIsCompactFormFactor();
-  const style = useIconButtonChromeStyle({ size: "small", compact, style: styles.trigger });
+  const scope = useIconButtonChromeScope();
+  const inPill = scope === "pill";
+  const style = useIconButtonChromeStyle({
+    size: "small",
+    compact,
+    style: inPill ? undefined : styles.trigger,
+  });
   const glyphSize = useIconButtonChromeGlyphSize("small", compact);
+  const hitSlop = useIconButtonChromeHitSlop("small");
   return (
     <DropdownMenuTrigger
       accessibilityRole="button"
       accessibilityLabel={label}
+      hitSlop={hitSlop}
       style={style}
       testID={testID}
     >
@@ -528,15 +537,11 @@ function PluginLogsSheet({
   onClose(): void;
 }) {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
   const pluginId = plugin.id;
-  const logs = useFetchQuery({
+  const logs = useHostQuery({
+    serverId,
     queryKey: ["plugin-logs", serverId, pluginId],
-    queryFn: () => {
-      if (!client) throw new Error("Plugin host is offline");
-      return client.getPluginLogs(pluginId);
-    },
-    enabled: Boolean(client),
+    read: (hostClient) => hostClient.getPluginLogs(pluginId),
     dataShape: "list",
     staleTimeMs: 0,
   });

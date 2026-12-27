@@ -30,7 +30,7 @@ The fixed continue prompt asks the parent agent to review the latest conversatio
 
 ## Durable follow-up queues
 
-Save text through the composer's **补充队列** button or **Auto Resume**. Saving a message does not call the model or cancel the existing resume reservation. The host persists the queue, so closing the app or losing the connection does not remove accepted messages. Attachments remain part of the ordinary composer; this queue accepts text only.
+After [enabling the queue button](../README.md#queue-follow-up-messages), save text through **Follow-up queue** or **Auto Resume**. Saving a message does not call the model or cancel the existing resume reservation. The host persists the queue, so closing the app or losing the connection does not remove accepted messages. Attachments remain part of the ordinary composer.
 
 A queue attached to an enabled resume reservation waits for that reservation. After fresh subscription verification, the plugin sends the normal continue prompt and waits for its completed turn. It then sends the oldest queued message and waits for that turn to complete before sending the next. If a queued turn hits another quota limit, its message stays at the head: the next successful continue finishes that unfinished turn before the following message is sent.
 

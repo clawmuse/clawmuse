@@ -225,18 +225,6 @@ export function trailingRailMargin(boxSize: SizingValue): LayoutValue {
 export const SIDEBAR_TRAILING_CONTROL_GAP = 2;
 
 /**
- * A section header's action, such as the Workspaces display menu, centred on the trailing glyph rail.
- */
-export function sectionActionSlot(boxSize: SizingValue | number) {
-  const boxes = typeof boxSize === "number" ? { touch: boxSize, pointer: boxSize } : boxSize;
-  return {
-    width: bySizing(boxes),
-    alignItems: "center",
-    marginRight: trailingRailMargin(boxes),
-  } as const;
-}
-
-/**
  * A chevron's ink reaches a quarter of its icon size past its centre: Lucide draws it from 6 to
  * 18 of 24. That ink edge is the rail's visible right edge.
  */

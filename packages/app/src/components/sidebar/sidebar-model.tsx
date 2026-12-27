@@ -1,6 +1,6 @@
-import { isNative } from "@/constants/platform";
 import { useTranslation } from "react-i18next";
-import React, { createContext, useContext, useDeferredValue, useMemo, type ReactNode } from "react";
+import { useStoreWithEqualityFn } from "zustand/traditional";
+import React, { createContext, useContext, useMemo, type ReactNode } from "react";
 import {
   useSidebarWorkspacesList,
   type SidebarProjectEntry,
@@ -61,11 +61,13 @@ export function SidebarModelProvider({
 }) {
   const { t } = useTranslation();
   const modelActive = active !== false || keyboardNavigationActive;
-  // Let the chip acknowledge the tap first. React can abandon an intermediate
-  // list when the user selects another computer before it has painted.
-  const selectedHosts = useSidebarViewStore((state) => state.hostFilters);
-  const deferredHosts = useDeferredValue(selectedHosts);
-  const displayedHostFilters = isNative ? deferredHosts : selectedHosts;
+  // A settled drawer covers Home without changing route focus. Freeze its
+  // filter while covered, then apply the final choice on the first visible render.
+  const displayedHostFilters = useStoreWithEqualityFn(
+    useSidebarViewStore,
+    (state) => state.hostFilters,
+    (left, right) => !modelActive || left === right,
+  );
   const list = useSidebarWorkspacesList({
     enabled: modelActive,
     hostFilters: displayedHostFilters,

@@ -952,7 +952,7 @@ test.describe("Compact sidebar inspection", () => {
       });
 
       await test.step("canceling Import session retains the compact sidebar", async () => {
-        await expect(page.getByTestId("sidebar-workspaces-section-header")).toBeVisible();
+        await expect(page.getByTestId("sidebar-display-preferences-menu")).toBeVisible();
         await page
           .getByTestId("sidebar-project-empty-state")
           .getByRole("button", { name: "Import session", exact: true })

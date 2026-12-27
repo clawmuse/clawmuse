@@ -1,6 +1,6 @@
 appId: ${APP_ID}
 ---
-# Use a host with an expendable local workspace near the top of its sidebar.
+# Use a host with archive undo and an idle local workspace near the top of its sidebar.
 # WORKSPACE_ROW and ANCHOR_ROW are sidebar-workspace-row-* testIDs.
 # ROW_Y is the target row's vertical center as a screen percentage.
 # Render coordinate placeholders before replaying, as in the Maestro harnesses.
@@ -49,8 +49,21 @@ appId: ${APP_ID}
     start: "70%,${ROW_Y}"
     end: "35%,${ROW_Y}"
     duration: 400
+# The row can slide out even when the archive never starts. Check the undo action too.
+- extendedWaitUntil:
+    visible:
+      id: "workspace-archived-toast-undo"
+    timeout: 10000
 - extendedWaitUntil:
     notVisible:
+      id: ${WORKSPACE_ROW}
+    timeout: 10000
+- assertVisible:
+    id: ${ANCHOR_ROW}
+- tapOn:
+    id: "workspace-archived-toast-undo"
+- extendedWaitUntil:
+    visible:
       id: ${WORKSPACE_ROW}
     timeout: 10000
 - assertVisible:

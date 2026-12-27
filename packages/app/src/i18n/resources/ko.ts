@@ -668,17 +668,18 @@ export const ko: TranslationResources = {
       noMicrophone: "마이크를 연결한 후 다시 시도하세요.",
       permissionDenied: "마이크 접근을 허용한 후 다시 시도하세요.",
       startFailed: "받아쓰기를 시작할 수 없습니다. 다시 시도하세요.",
-      paused: "마이크가 중단되었습니다. 재개를 기다리는 중…",
-      start: "음성 받아쓰기 시작",
       cancel: "받아쓰기 취소",
+      discard: "녹음 삭제",
       retry: "받아쓰기 다시 시도",
       insert: "전사 삽입",
       insertAndSend: "전사 삽입 후 보내기",
-      failed: "받아쓰기 실패: {{error}}",
-      failedRetry: "받아쓰기에 실패했습니다. 다시 시도하려면 누르세요.",
+      transcriptionFailed: "전사 실패",
+      transcriptionFailedReason: "전사 실패: {{reason}}",
+      recordingInterrupted: "녹음 중단됨",
+      recordingPaused: "녹음 일시 중지됨",
       empty: {
-        noAudio: "녹음된 오디오가 없습니다. 다른 앱이 마이크를 사용 중인가요?",
-        noTranscript: "전사 결과가 없습니다. 다시 시도하려면 누르세요.",
+        noTranscript: "감지된 음성 없음",
+        noAudio: "녹음된 오디오 없음",
       },
     },
     contentTranslation: {
@@ -1028,6 +1029,8 @@ export const ko: TranslationResources = {
       fileUploaded: "파일을 업로드했습니다",
       pasteFileFailed: "파일을 붙여넣지 못했습니다: {{reason}}",
       uploadingFile: "파일 업로드 중…",
+      startFailedTitle: "터미널을 시작하지 못했습니다",
+      directoryUnavailable: "워크스페이스 디렉터리를 찾을 수 없습니다.",
     },
     sheet: {
       openAsTab: "탭으로 열기",
@@ -1161,7 +1164,6 @@ export const ko: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "워크스페이스 경로를 아직 사용할 수 없습니다",
         branchNameUnavailable: "브랜치 이름을 사용할 수 없습니다",
-        terminalQueued: "워크스페이스 준비 중, 준비되면 터미널을 엽니다...",
         workspacePathCopiedLabel: "워크스페이스 경로",
         branchNameCopiedLabel: "브랜치 이름",
       },
@@ -1715,9 +1717,6 @@ export const ko: TranslationResources = {
     plugins: {
       title: "플러그인",
     },
-    workspaces: {
-      title: "워크스페이스",
-    },
     host: {
       noHost: "호스트 없음",
       switchTitle: "호스트 전환",
@@ -2256,6 +2255,7 @@ export const ko: TranslationResources = {
     chooseModelForCommands: "명령을 보려면 모델을 선택하세요",
   },
   loadOlderHistory: {
+    action: "이전 내용 불러오기",
     failed: "이전 기록을 불러올 수 없습니다",
   },
   imageAttachmentPicker: {
@@ -3146,6 +3146,7 @@ export const ko: TranslationResources = {
   },
   turnSummary: {
     details: "턴 세부 정보 보기",
+    partial: "일부",
     sentBy: "{{name}}이(가) 보냄",
     showMore: "더 보기",
     showLess: "접기",

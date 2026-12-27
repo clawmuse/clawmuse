@@ -18,7 +18,6 @@ import { useTranslation } from "react-i18next";
 import {
   Platform,
   Pressable,
-  useWindowDimensions,
   View,
   type PointerEvent,
   type StyleProp,
@@ -31,6 +30,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import type { KeyboardFocusScope } from "@/keyboard";
 import { getOverlayRoot, OverlayLayerProvider, useOverlayLayer } from "@/lib/overlay-root";
+import { resolveContentArea, useViewportSnapshot } from "@/shell-layout";
 import {
   computePosition,
   fitSurfaceWidth,
@@ -126,7 +126,16 @@ export function useAnchoredPosition({
    */
   flipHorizontal?: boolean;
 }) {
-  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const viewport = useViewportSnapshot();
+  const screenWidth = viewport.width;
+  const screenHeight = viewport.height;
+  const resolvedContentArea = resolveContentArea(viewport);
+  const contentAreaX = resolvedContentArea.x;
+  const contentAreaWidth = resolvedContentArea.width;
+  const contentArea = useMemo(
+    () => ({ x: contentAreaX, width: contentAreaWidth }),
+    [contentAreaWidth, contentAreaX],
+  );
   const [triggerRect, setTriggerRect] = useState<Rect | null>(null);
   const [contentSize, setContentSize] = useState<Size | null>(null);
   const [position, setPosition] = useState<SurfacePosition | null>(null);
@@ -185,8 +194,8 @@ export function useAnchoredPosition({
       cancelled = true;
       cancelAnimationFrame(frame);
     };
-    // A resize moves the anchor and changes the display area, so both measurements repeat.
-  }, [anchorRect, anchorRef, open, screenWidth, screenHeight]);
+    // A resize or pose change moves the anchor and changes the display area, so both repeat.
+  }, [anchorRect, anchorRef, open, screenWidth, screenHeight, contentAreaX, contentAreaWidth]);
 
   useEffect(() => {
     if (!triggerRect || !visibleContentSize) return;
@@ -196,13 +205,13 @@ export function useAnchoredPosition({
       height: visibleContentSize.height + SURFACE_BORDER_WIDTH * 2,
     };
 
-    // measureInWindow and Modal both use full-screen coordinates, so the display area starts at 0.
+    // measureInWindow and Modal share window coordinates; clamp placement to contentArea so
+    // menus opened from bar actions stay clear of the system column.
     const heldSide = heldSideRef.current;
     const result = computePosition({
       triggerRect,
-      // onContentLayout measures the inner content; placement uses the outer border box.
       contentSize: outerSize,
-      displayArea: { x: 0, y: 0, width: screenWidth, height: screenHeight },
+      displayArea: { x: contentAreaX, y: 0, width: contentAreaWidth, height: screenHeight },
       placement: heldSide ?? side,
       alignment: align,
       offset,
@@ -215,7 +224,8 @@ export function useAnchoredPosition({
   }, [
     triggerRect,
     visibleContentSize,
-    screenWidth,
+    contentAreaX,
+    contentAreaWidth,
     screenHeight,
     side,
     align,
@@ -241,7 +251,7 @@ export function useAnchoredPosition({
     visibleContentSize,
     resolvedMaxHeight,
     onContentLayout,
-    screenWidth,
+    contentArea,
   };
 }
 
@@ -282,7 +292,7 @@ function buildAnchoredFrameStyle({
   width,
   minWidth,
   maxWidth,
-  screenWidth,
+  contentArea,
   hasBoundedHeight,
   resolvedMaxHeight,
   surfacePositionStyle,
@@ -294,7 +304,7 @@ function buildAnchoredFrameStyle({
   width?: number;
   minWidth: number;
   maxWidth?: number;
-  screenWidth: number;
+  contentArea: { x: number; width: number };
   hasBoundedHeight: boolean;
   resolvedMaxHeight: number | undefined;
   surfacePositionStyle: ViewStyle;
@@ -302,14 +312,14 @@ function buildAnchoredFrameStyle({
   align: Alignment;
 }): StyleProp<ViewStyle> {
   const resolvedWidthStyle: ViewStyle = fullWidth
-    ? { width: screenWidth - horizontalPadding * 2 }
-    : fitSurfaceWidth({ width, minWidth, maxWidth }, screenWidth);
+    ? { width: contentArea.width - horizontalPadding * 2 }
+    : fitSurfaceWidth({ width, minWidth, maxWidth }, contentArea.width);
   return [
     resolvedWidthStyle,
     hasBoundedHeight ? { maxHeight: resolvedMaxHeight } : null,
     surfacePositionStyle,
     {
-      ...(fullWidth ? { left: horizontalPadding } : null),
+      ...(fullWidth ? { left: contentArea.x + horizontalPadding } : null),
       transformOrigin: getTransformOrigin(actualPlacement, align),
     },
   ];
@@ -382,7 +392,7 @@ export function AnchoredSurface({
     visibleContentSize,
     resolvedMaxHeight,
     onContentLayout,
-    screenWidth,
+    contentArea,
   } = useAnchoredPosition({
     open,
     anchorRect,
@@ -417,7 +427,7 @@ export function AnchoredSurface({
         width,
         minWidth,
         maxWidth,
-        screenWidth,
+        contentArea,
         hasBoundedHeight,
         resolvedMaxHeight,
         surfacePositionStyle: frame.surface,
@@ -430,7 +440,7 @@ export function AnchoredSurface({
       width,
       minWidth,
       maxWidth,
-      screenWidth,
+      contentArea,
       hasBoundedHeight,
       resolvedMaxHeight,
       frame.surface,

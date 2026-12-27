@@ -646,17 +646,18 @@ export const es: TranslationResources = {
       noMicrophone: "Conecta un micrófono e inténtalo de nuevo.",
       permissionDenied: "Permite el acceso al micrófono e inténtalo de nuevo.",
       startFailed: "No se pudo iniciar el dictado. Inténtalo de nuevo.",
-      paused: "Micrófono interrumpido. Esperando para reanudar…",
-      start: "Iniciar dictado de voz",
       cancel: "Cancelar dictado",
+      discard: "Descartar grabación",
       retry: "Reintentar el dictado",
       insert: "Insertar transcripción",
       insertAndSend: "Insertar transcripción y enviar",
-      failed: "Fallo en el dictado:{{error}}",
-      failedRetry: "El dictado falló. Toca reintentar.",
+      transcriptionFailed: "Falló la transcripción",
+      transcriptionFailedReason: "Falló la transcripción: {{reason}}",
+      recordingInterrupted: "Grabación interrumpida",
+      recordingPaused: "Grabación en pausa",
       empty: {
-        noAudio: "No se grabó audio. ¿Otra app está usando el micrófono?",
-        noTranscript: "No se devolvió ninguna transcripción. Toca reintentar.",
+        noTranscript: "No se detectó voz",
+        noAudio: "No se captó audio",
       },
     },
     contentTranslation: {
@@ -1006,6 +1007,8 @@ export const es: TranslationResources = {
       fileUploaded: "Archivo subido",
       pasteFileFailed: "No se pudo pegar el archivo: {{reason}}",
       uploadingFile: "Subiendo archivo…",
+      startFailedTitle: "No se pudo iniciar la terminal",
+      directoryUnavailable: "No se encontró el directorio del espacio de trabajo.",
     },
     sheet: {
       openAsTab: "Abrir como pestaña",
@@ -1141,8 +1144,6 @@ export const es: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "La rutaWorkspaceaún no está disponible",
         branchNameUnavailable: "Nombre de la sucursal no disponible",
-        terminalQueued:
-          "Preparando el espacio de trabajo, abriendo la terminal cuando esté listo...",
         workspacePathCopiedLabel: "RutaWorkspace",
         branchNameCopiedLabel: "Nombre de la sucursal",
       },
@@ -1718,9 +1719,6 @@ export const es: TranslationResources = {
     plugins: {
       title: "Plugins",
     },
-    workspaces: {
-      title: "Espacios de trabajo",
-    },
     host: {
       noHost: "Sin anfitrión",
       switchTitle: "Cambiar de anfitrión",
@@ -2256,6 +2254,7 @@ export const es: TranslationResources = {
     chooseModelForCommands: "Selecciona un modelo para ver los comandos",
   },
   loadOlderHistory: {
+    action: "Cargar anteriores",
     failed: "No se pudo cargar el historial anterior",
   },
   imageAttachmentPicker: {
@@ -3155,6 +3154,7 @@ export const es: TranslationResources = {
   },
   turnSummary: {
     details: "Ver detalles del turno",
+    partial: "Parcial",
     sentBy: "Enviado por {{name}}",
     showMore: "Mostrar más",
     showLess: "Mostrar menos",

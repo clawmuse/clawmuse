@@ -223,15 +223,15 @@ test("resizes the docked sidebar with large interface text", async ({ page }) =>
   }
 });
 
-test("grows the ruled Workspaces header when a workspace is pinned above", async ({ page }) => {
+test("grows the Pinned header with the interface size", async ({ page }) => {
   test.setTimeout(180_000);
-  const repo = await seedRepo("Ruled header");
+  const repo = await seedRepo("Pinned header");
   try {
     await repo.client.setWorkspacePinned(repo.workspaceId, true);
     await page.setViewportSize({ width: 1280, height: 900 });
     await gotoAppShell(page);
     await selectSidebarGrouping(page, "status");
-    const header = page.getByTestId("sidebar-workspaces-section-header");
+    const header = page.getByTestId("sidebar-pinned-section-header");
     let previousHeight = 0;
     for (const size of [14, 17, 21]) {
       await setInterfaceSize(page, size);

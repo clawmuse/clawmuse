@@ -1,17 +1,13 @@
-import { forwardRef, useCallback, useMemo, type ReactNode } from "react";
-import {
-  Text,
-  View,
-  type PressableStateCallbackType,
-  type StyleProp,
-  type ViewStyle,
-} from "react-native";
+import { forwardRef, useCallback, useMemo, useState, type ReactNode } from "react";
+import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import type { LucideIcon } from "@/components/icons/app-icons";
 import { StyleSheet } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { GlassSurface } from "@/components/ui/glass-surface";
-import { iconButtonChromeGlyphSize } from "@/components/ui/icon-button-chrome";
-import { compactChrome } from "@/constants/compact-chrome";
+import {
+  IconButtonChromeOrientationProvider,
+  iconButtonChromeGlyphSize,
+  type IconButtonChromeOrientation,
+} from "@/components/ui/icon-button-chrome";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { COMPACT_ACTION_BUTTON_SIZE } from "./control-geometry";
 import {
@@ -19,8 +15,8 @@ import {
   FLOATING_CONTROL_SIZE,
   FLOATING_GAP,
   FLOATING_RAIL,
-  floatingChrome,
 } from "./floating-control";
+import { PillSurface } from "./pill-surface";
 
 export { FLOATING_ACTION_BUTTON_CLEARANCE, floatingActionsClearance } from "./floating-control";
 
@@ -48,7 +44,7 @@ export const FloatingButton = forwardRef<View, FloatingButtonProps>(function Flo
     label,
     disabled = false,
     compact = false,
-    tone,
+    tone: specifiedTone,
     variant = "default",
     style,
     testID,
@@ -56,56 +52,46 @@ export const FloatingButton = forwardRef<View, FloatingButtonProps>(function Flo
   ref,
 ) {
   const isCompact = useIsCompactFormFactor();
-  const effectiveTone = tone ?? (variant === "primary" ? "primary" : "raised");
-  const useGlass = compactChrome.nativeGlass && effectiveTone === "raised";
+  const tone = specifiedTone ?? (variant === "primary" ? "primary" : "raised");
+  const [pressed, setPressed] = useState(false);
+  const handlePressIn = useCallback(() => setPressed(true), []);
+  const handlePressOut = useCallback(() => setPressed(false), []);
   const accessibilityState = useMemo(() => ({ disabled }), [disabled]);
-  let pressedStyle = styles.pressed;
-  if (effectiveTone === "primary") {
-    pressedStyle = styles.primaryPressed;
-  } else if (useGlass) {
-    pressedStyle = styles.glassPressed;
-  }
-  const buttonStyle = useCallback(
-    ({ pressed }: PressableStateCallbackType) => [
-      styles.button,
-      useGlass && styles.glassButton,
-      compact && styles.compact,
-      effectiveTone === "primary" && styles.primary,
-      label && styles.labeled,
-      pressed && pressedStyle,
-      disabled && styles.disabled,
-      style,
-    ],
-    [compact, disabled, effectiveTone, label, pressedStyle, style, useGlass],
-  );
+  const buttonStyle = useMemo(() => [styles.buttonInner, label ? styles.labeled : null], [label]);
   return (
-    <PressHighlight
-      ref={ref}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={accessibilityState}
+    <PillSurface
+      tone={tone}
+      interactive={!disabled}
       disabled={disabled}
-      onPress={onPress}
-      style={buttonStyle}
-      testID={testID}
+      pressed={pressed}
+      style={[
+        styles.buttonSurface,
+        compact && styles.compact,
+        label && styles.labeledSurface,
+        style,
+      ]}
     >
-      {useGlass ? (
-        <GlassSurface
-          style={[StyleSheet.absoluteFill, styles.glassSurface]}
-          pointerEvents="none"
-          isInteractive
+      <PressHighlight
+        ref={ref}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={accessibilityState}
+        disabled={disabled}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        onPress={onPress}
+        style={buttonStyle}
+        testID={testID}
+      >
+        <Icon
+          size={iconButtonChromeGlyphSize("floating", isCompact)}
+          color={tone === "primary" ? styles.primaryGlyph.color : styles.glyph.color}
         />
-      ) : null}
-      <Icon
-        size={iconButtonChromeGlyphSize("floating", isCompact)}
-        color={effectiveTone === "primary" ? styles.primaryGlyph.color : styles.glyph.color}
-      />
-      {label ? (
-        <Text style={effectiveTone === "primary" ? styles.primaryLabel : styles.label}>
-          {label}
-        </Text>
-      ) : null}
-    </PressHighlight>
+        {label ? (
+          <Text style={tone === "primary" ? styles.primaryLabel : styles.label}>{label}</Text>
+        ) : null}
+      </PressHighlight>
+    </PillSurface>
   );
 });
 
@@ -128,35 +114,58 @@ export const FloatingActionButton = forwardRef<View, FloatingActionButtonProps>(
   },
 );
 
+export type FloatingCapsuleOrientation = IconButtonChromeOrientation;
+
 /**
  * Icon buttons sharing one capsule chrome, sized by its buttons. Style each with the `floating`
  * icon-button chrome: a `40×40` circle centred inside the `46px` interior with a uniform `3px`
  * concentric inset, so the buttons meet edge to edge and the end glyphs centre half a control in
- * from the chrome's ends. Pass `floating={false}` when the capsule sits inline in a header.
+ * from the chrome's ends. Pass `floating={false}` when the capsule sits inline in a header, and
+ * `orientation="vertical"` inside a vertical bar column.
  */
 export function FloatingCapsule({
   children,
   floating = true,
+  orientation = "horizontal",
   style,
   testID,
 }: {
   children: ReactNode;
   floating?: boolean;
+  orientation?: FloatingCapsuleOrientation;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }) {
+  const capsuleStyle = useMemo(
+    () => [orientation === "vertical" ? styles.verticalCapsule : styles.capsule, style],
+    [orientation, style],
+  );
   return (
-    <View style={[styles.capsule, !floating && styles.inlineCapsule, style]} testID={testID}>
-      {children}
-    </View>
+    <PillSurface floating={floating} style={capsuleStyle} testID={testID}>
+      <IconButtonChromeOrientationProvider value={orientation}>
+        {children}
+      </IconButtonChromeOrientationProvider>
+    </PillSurface>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  button: {
-    ...floatingChrome(theme),
+  buttonSurface: {
     width: FLOATING_CONTROL_SIZE,
     height: FLOATING_CONTROL_SIZE,
+  },
+  compact: {
+    width: COMPACT_ACTION_BUTTON_SIZE,
+    minWidth: COMPACT_ACTION_BUTTON_SIZE,
+    height: COMPACT_ACTION_BUTTON_SIZE,
+  },
+  labeledSurface: {
+    width: "auto",
+    minWidth: FLOATING_CONTROL_SIZE,
+  },
+  buttonInner: {
+    flex: 1,
+    borderRadius: theme.borderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -165,59 +174,24 @@ const styles = StyleSheet.create((theme) => ({
     right: FLOATING_RAIL,
   },
   capsule: {
-    ...floatingChrome(theme),
     height: FLOATING_CONTROL_SIZE,
     paddingHorizontal: FLOATING_CAPSULE_END_INSET,
     flexDirection: "row",
     alignItems: "center",
   },
-  inlineCapsule: {
-    boxShadow: "none",
-    shadowOpacity: 0,
-    shadowRadius: 0,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 0,
-  },
-  glassButton: {
-    backgroundColor: "transparent",
-    borderCurve: "continuous",
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  glassSurface: {
-    borderRadius: theme.borderRadius.full,
-    borderCurve: "continuous",
-    backgroundColor: theme.colors.surface3,
-  },
-  glassPressed: {
-    backgroundColor: theme.colors.interactionHighlight,
+  verticalCapsule: {
+    width: FLOATING_CONTROL_SIZE,
+    paddingVertical: FLOATING_CAPSULE_END_INSET,
+    flexDirection: "column",
+    alignItems: "center",
   },
   labeled: {
-    width: "auto",
-    minWidth: FLOATING_CONTROL_SIZE,
     paddingHorizontal: theme.spacing[4],
     flexDirection: "row",
     gap: theme.spacing[2],
   },
-  compact: {
-    width: COMPACT_ACTION_BUTTON_SIZE,
-    minWidth: COMPACT_ACTION_BUTTON_SIZE,
-    height: COMPACT_ACTION_BUTTON_SIZE,
-  },
-  primary: {
-    backgroundColor: theme.colors.accent,
-    borderColor: theme.colors.accent,
-  },
-  primaryPressed: {
-    backgroundColor: theme.colors.accentBright,
-    borderColor: theme.colors.accentBright,
-  },
   label: { color: theme.colors.foreground, fontSize: theme.fontSize.base },
   primaryLabel: { color: theme.colors.accentForeground, fontSize: theme.fontSize.base },
-  disabled: { opacity: theme.opacity[50] },
-  pressed: {
-    backgroundColor: theme.colors.surface3,
-  },
   glyph: {
     color: theme.colors.foreground,
   },

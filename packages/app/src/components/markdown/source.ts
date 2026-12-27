@@ -1,6 +1,7 @@
 import { pluginOverviewUrl } from "@getpaseo/protocol/plugin-overview";
 import { classifyAssistantFileLink } from "@/assistant-file-links";
 import { ASSISTANT_FILE_EXTENSIONS } from "@/assistant-file-links/extensions";
+import { i18n } from "@/i18n/i18next";
 import { LRUCache } from "@/utils/lru-cache";
 import {
   CELL_LINE_BREAK,
@@ -520,12 +521,17 @@ function createRender(
       if (!unavailable && !pending && /^(https?:|data:|blob:)/i.test(image.source)) continue;
       let url = unavailable ? undefined : urls.get(image.source);
       if (pending && !unavailable) url = PENDING_MARKDOWN_IMAGE;
+      // Older tool results used "Image" as the default alt text for local files.
+      const fallback =
+        unavailable && image.alt === "Image" && image.source.startsWith("file://")
+          ? i18n.t("message.attachments.imageUnavailable")
+          : image.alt;
       replacements.push({
         start: image.start,
         end: image.end,
         text: url
           ? `![${image.alt.replace(/[[\]\\]/g, "\\$&")}](<${url}>${image.title ? ` ${JSON.stringify(image.title)}` : ""})`
-          : escapeMarkdownText(image.alt),
+          : escapeMarkdownText(fallback),
       });
     }
     let result = source;

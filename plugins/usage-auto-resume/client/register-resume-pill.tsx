@@ -21,11 +21,13 @@ import {
   listScheduledRpc,
   rescheduleRpc,
   scheduledJobsSubscription,
+  type ScheduleSnapshot,
   setEnabledRpc,
   type ScheduledJob,
 } from "../shared/rpc";
 import { clockLabel, dayAndClockLabel, refusalLabel, relativeLabel, waitingLabel } from "./format";
 import { messages } from "./messages";
+import { QueuePopover } from "./queue";
 
 const BUMP_MS = 10 * 60_000;
 const FALLBACK_POLL_MS = 15_000;
@@ -251,12 +253,14 @@ function pillPresentation(job: ScheduledJob) {
   };
 }
 
-/**
- * Registers a contextual composer pill ONLY on agents with an active scheduled/waiting/paused
- * auto-resume reservation, so users see live confirmation right above the composer.
- */
+/** Share the agent observation between scheduled status and the optional queue shortcut. */
 export function registerResumePills(client: PluginClientContext) {
   const workspaces = new Map<string, string>();
+  const queuePills = new Map<
+    string,
+    { workspaceId: string; registration: PluginButtonRegistration }
+  >();
+  let showQueue = false;
   const jobs = new Map<string, ScheduledJob>();
   const pills = new Map<
     string,
@@ -274,9 +278,30 @@ export function registerResumePills(client: PluginClientContext) {
     pills.delete(agentId);
   };
 
+  function syncQueue(agentId: string, workspaceId: string | undefined) {
+    const existing = queuePills.get(agentId);
+    if (existing?.workspaceId === workspaceId) return;
+    existing?.registration.remove();
+    queuePills.delete(agentId);
+    if (!workspaceId) return;
+    const registration = client.addComposerPill({
+      id: "follow-up-queue",
+      workspaceId,
+      agentId,
+      button: {
+        title: messages.message("pillTitle"),
+        label: null,
+        icon: "ListOrdered",
+        behavior: { kind: "popover", Content: QueuePopover },
+      },
+    });
+    queuePills.set(agentId, { workspaceId, registration });
+  }
+
   const syncAgent = (agentId: string) => {
     if (stopped) return;
     const workspaceId = workspaces.get(agentId);
+    syncQueue(agentId, showQueue ? workspaceId : undefined);
     const job = jobs.get(agentId);
     if (!workspaceId || !job) {
       removePill(agentId);
@@ -306,8 +331,12 @@ export function registerResumePills(client: PluginClientContext) {
     pills.set(agentId, { workspaceId, registration });
   };
 
-  const applyJobs = (nextJobs: readonly ScheduledJob[]) => {
+  const applyJobs = ({ jobs: nextJobs, showQueue: visible = false }: ScheduleSnapshot) => {
     if (stopped) return;
+    if (showQueue !== visible) {
+      showQueue = visible;
+      for (const [id, workspace] of workspaces) syncQueue(id, visible ? workspace : undefined);
+    }
     const prevIds = new Set(jobs.keys());
     jobs.clear();
     for (const job of nextJobs) {
@@ -322,7 +351,7 @@ export function registerResumePills(client: PluginClientContext) {
     const poll = () => {
       void client
         .rpc(listScheduledRpc, {})
-        .then(({ jobs: listed }) => applyJobs(listed))
+        .then(applyJobs)
         .catch(() => undefined);
     };
     poll();
@@ -336,17 +365,12 @@ export function registerResumePills(client: PluginClientContext) {
       return;
     }
     try {
-      jobsSubscription = client.subscribe(
-        scheduledJobsSubscription,
-        {},
-        ({ jobs: listed }) => applyJobs(listed),
-        {
-          signal: lifetime.signal,
-          onClosed: () => {
-            if (!stopped) startPollingFallback();
-          },
+      jobsSubscription = client.subscribe(scheduledJobsSubscription, {}, applyJobs, {
+        signal: lifetime.signal,
+        onClosed: () => {
+          if (!stopped) startPollingFallback();
         },
-      );
+      });
       void jobsSubscription.ready.catch(() => {
         if (!stopped) startPollingFallback();
       });
@@ -375,7 +399,12 @@ export function registerResumePills(client: PluginClientContext) {
             for (const agentId of workspaces.keys()) {
               if (!seen.has(agentId)) workspaces.delete(agentId);
             }
-            for (const agentId of new Set([...pills.keys(), ...jobs.keys()])) {
+            for (const agentId of new Set([
+              ...pills.keys(),
+              ...jobs.keys(),
+              ...queuePills.keys(),
+              ...(showQueue ? workspaces.keys() : []),
+            ])) {
               syncAgent(agentId);
             }
           },
@@ -414,6 +443,8 @@ export function registerResumePills(client: PluginClientContext) {
     clearTimeout(agentRetry);
     if (pollTimer) clearInterval(pollTimer);
     jobsSubscription?.();
+    for (const { registration } of queuePills.values()) registration.remove();
+    queuePills.clear();
     for (const { registration } of pills.values()) registration.remove();
     pills.clear();
     workspaces.clear();

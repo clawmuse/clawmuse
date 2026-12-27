@@ -19,6 +19,11 @@ const LEGACY_TOKEN_FILE = "antigravity-oauth-token";
 const UNIFIED_TOKEN_FILE = "antigravity-oauth-token-unified";
 const DIRECT_FILE_UNIFIED_MARKER = "antigravity-oauth-token-unified-session";
 const COMPOSITE_UNIFIED_MARKER = "antigravity-unified-session";
+type MacKeychainObservation =
+  | "credential-found"
+  | "credential-missing"
+  | "login-keychain-outside-search-list"
+  | "keychain-read-failed";
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -242,13 +247,69 @@ async function keyringBypassed(env: Environment): Promise<boolean> {
   }
 }
 
-export async function readCredentialState(env: Environment): Promise<CredentialState> {
+function hasMissingKeychainItem(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === 44;
+}
+
+async function readMacKeychain(
+  env: Environment,
+  account: KeyringAccount,
+  unified: boolean,
+  observe?: (observation: MacKeychainObservation) => void,
+): Promise<CredentialState> {
+  try {
+    const { stdout } = await execCommand(
+      "/usr/bin/security",
+      ["find-generic-password", "-s", "gemini", "-wa", account],
+      { env: { ...env }, shell: false, timeout: READ_TIMEOUT_MS },
+    );
+    observe?.("credential-found");
+    return credentialIdentity(stdout);
+  } catch (error) {
+    if (!hasMissingKeychainItem(error)) {
+      observe?.("keychain-read-failed");
+      return unavailable;
+    }
+  }
+
+  // A signing job can replace the search list while leaving the login keychain intact.
+  // Query metadata only (without -w) so macOS never prompts; an item outside the search list
+  // is still owned by the running session.
+  const home = env.HOME?.trim() || os.homedir();
+  const loginKeychain = path.join(home, "Library/Keychains/login.keychain-db");
+  try {
+    await execCommand(
+      "/usr/bin/security",
+      ["find-generic-password", "-s", "gemini", "-a", account, loginKeychain],
+      { env: { ...env }, shell: false, timeout: READ_TIMEOUT_MS },
+    );
+    observe?.("login-keychain-outside-search-list");
+    return unavailable;
+  } catch (error) {
+    if (!hasMissingKeychainItem(error) && (await hasFile(loginKeychain))) {
+      observe?.("keychain-read-failed");
+      return unavailable;
+    }
+  }
+
+  observe?.("credential-missing");
+  return readCredentialFile(env, unified);
+}
+
+export async function readCredentialState(
+  env: Environment,
+  observeMacKeychain?: (observation: MacKeychainObservation) => void,
+): Promise<CredentialState> {
   const external = await externalCredentials(env);
   if (external) return external;
   const unified = await isUnifiedSession(env);
   if (await keyringBypassed(env)) return readCredentialFile(env, unified);
 
   const account: KeyringAccount = unified ? "antigravity-unified" : "antigravity";
+  if (process.platform === "darwin") {
+    return readMacKeychain(env, account, unified, observeMacKeychain);
+  }
+
   try {
     if (process.platform === "linux") {
       const { stdout } = await execCommand("python3", ["-c", LINUX_KEYRING_READER, account], {
@@ -262,24 +323,15 @@ export async function readCredentialState(env: Environment): Promise<CredentialS
         return readCredentialFile(env, unified);
       return unavailable;
     }
-    const { stdout } =
-      process.platform === "darwin"
-        ? await execCommand(
-            "/usr/bin/security",
-            ["find-generic-password", "-s", "gemini", "-wa", account],
-            { env: { ...env }, shell: false, timeout: READ_TIMEOUT_MS },
-          )
-        : await execCommand(
-            "powershell.exe",
-            ["-NoProfile", "-NonInteractive", "-Command", windowsKeyringReader(account)],
-            { env: { ...env }, shell: false, timeout: READ_TIMEOUT_MS },
-          );
+    const { stdout } = await execCommand(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", windowsKeyringReader(account)],
+      { env: { ...env }, shell: false, timeout: READ_TIMEOUT_MS },
+    );
     return credentialIdentity(stdout);
   } catch (error) {
     // Locked stores and read timeouts are not logout. Never propagate command errors containing secrets.
-    return error instanceof Error && "code" in error && error.code === 44
-      ? readCredentialFile(env, unified)
-      : unavailable;
+    return hasMissingKeychainItem(error) ? readCredentialFile(env, unified) : unavailable;
   }
 }
 
@@ -296,6 +348,7 @@ export class CredentialMonitor {
       env: Environment;
       state: CredentialState | null;
       pending: Promise<CredentialState> | null;
+      macKeychainObservation?: MacKeychainObservation;
       timer: ReturnType<typeof setInterval>;
       listeners: Set<(state: CredentialState) => void>;
     }
@@ -308,9 +361,14 @@ export class CredentialMonitor {
     } = {},
   ) {}
 
-  async read(env: Environment): Promise<CredentialState> {
+  async read(
+    env: Environment,
+    observeMacKeychain?: (observation: MacKeychainObservation) => void,
+  ): Promise<CredentialState> {
     try {
-      return await (this.options.read ?? readCredentialState)(env);
+      return this.options.read
+        ? await this.options.read(env)
+        : await readCredentialState(env, observeMacKeychain);
     } catch {
       return unavailable;
     }
@@ -374,7 +432,17 @@ export class CredentialMonitor {
   ): Promise<CredentialState> {
     let next: CredentialState;
     try {
-      next = await this.read(store.env);
+      next = await this.read(store.env, (observation) => {
+        if (this.stores.get(key) !== store || store.macKeychainObservation === observation) return;
+        const previous = store.macKeychainObservation;
+        store.macKeychainObservation = observation;
+        if (previous || observation !== "credential-found") {
+          console.warn(
+            "[antigravity] macOS credential lookup",
+            JSON.stringify({ previous, observation }),
+          );
+        }
+      });
     } catch {
       next = unavailable;
     }

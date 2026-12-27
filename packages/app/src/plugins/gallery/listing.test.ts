@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { PluginListItem } from "@getpaseo/protocol/messages";
 import type {
   PluginListingDetail,
   PluginListingIndex,
@@ -10,8 +9,6 @@ import {
   featuredListings,
   filterDirectory,
   formatInstallCount,
-  installedByListing,
-  installedListingId,
   listingFirstImage,
   listingImages,
   listingOverview,
@@ -48,46 +45,6 @@ function directory(plugins: PluginListing[], featured: string[] = []): PluginLis
 }
 
 const ids = (listings: PluginListing[]) => listings.map((entry) => entry.id);
-
-describe("installedByListing", () => {
-  const localAutoResume: PluginListItem = {
-    id: "usage-auto-resume",
-    path: "/plugins/usage-auto-resume",
-    installation: { identity: { kind: "directory", path: "/plugins/usage-auto-resume" } },
-    enabled: true,
-    status: "running",
-  };
-
-  it("finds the local Auto Resume installation without assigning it registry provenance", () => {
-    const plugins = installedByListing([
-      localAutoResume,
-      { ...localAutoResume, id: "another-plugin" },
-    ]);
-
-    expect([...plugins]).toEqual([["clawmuse/usage-auto-resume", localAutoResume]]);
-    expect(installedListingId(localAutoResume)).toBeUndefined();
-  });
-
-  it("prefers the registry installation when both sources are installed", () => {
-    const fromRegistry: PluginListItem = {
-      ...localAutoResume,
-      id: "auto-resume-marketplace",
-      source: "git",
-      installation: {
-        identity: {
-          kind: "git",
-          remote: "https://github.com/endvin/clawmuse-plugins.git",
-          pluginPath: "usage-auto-resume",
-          registry: { id: "clawmuse/usage-auto-resume", url: "https://clawmuse.com/registry" },
-        },
-      },
-    };
-
-    expect(
-      installedByListing([fromRegistry, localAutoResume]).get("clawmuse/usage-auto-resume"),
-    ).toBe(fromRegistry);
-  });
-});
 
 describe("filterDirectory", () => {
   const index = directory([

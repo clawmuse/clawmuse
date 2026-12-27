@@ -101,7 +101,7 @@ function InstalledHostRow({
     <DropdownMenuCheckboxItem
       checked={plugin.enabled}
       onToggle={toggle}
-      disabled={running || !host.canManage}
+      disabled={running || !host.canManage || copy.listingConflict}
       leading={leading}
       trailing={trailing}
       accessibilityLabel={host.label}

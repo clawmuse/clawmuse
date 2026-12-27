@@ -48,3 +48,16 @@ it("exposes CLI probes through the plugin host's server SDK", async () => {
   // This contribution uses no server context APIs; it exercises the host's real SDK binding.
   await expect(setup(undefined as never)).resolves.toBeUndefined();
 });
+
+it("captures built-in plugin warnings in the plugin stderr stream", async () => {
+  const { InternalPluginChild } = await import("./internal-child.js");
+  const child = new InternalPluginChild(`(require) => {
+    console.warn("built-in plugin diagnostic");
+    return { default: () => () => {} };
+  }`);
+  try {
+    expect(child.stderr.read()?.toString()).toBe("built-in plugin diagnostic\n");
+  } finally {
+    child.disconnect();
+  }
+});

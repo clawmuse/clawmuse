@@ -10109,31 +10109,30 @@ process.stdin.on("data", (chunk) => {
     expect(session.getPendingPermissions()).toEqual([]);
   });
 
-  test("emits imageView paths with spaces as valid assistant markdown images", async () => {
-    const session = createSession();
+  test("records imageView as a file read in live events and history", async () => {
+    const session = createSession({ cwd: "/repo" });
     const events: AgentStreamEvent[] = [];
     session.subscribe((event) => events.push(event));
 
-    await asInternals(session).handleNotification("item/completed", {
-      item: {
-        id: "image-view-1",
-        type: "imageView",
-        path: "/tmp/paseo image.png",
-      },
-    });
+    const item = { id: "image-view-1", type: "imageView", path: "/repo/tmp/paseo image.png" };
+    await asInternals(session).handleNotification("item/started", { item });
+    await asInternals(session).handleNotification("item/completed", { item });
 
-    expect(events).toEqual([
-      {
-        type: "timeline",
-        provider: "codex",
-        turnId: "test-turn",
-        item: {
-          type: "assistant_message",
-          messageId: "tool-image:image-view-1:0",
-          text: "\n\n![Image](file:///tmp/paseo%20image.png)\n\n",
-        },
-      },
+    const read = {
+      type: "tool_call",
+      callId: item.id,
+      name: "view_image",
+      detail: { type: "read", filePath: "tmp/paseo image.png" },
+      error: null,
+    };
+    expect(events).toMatchObject([
+      { type: "timeline", item: { ...read, status: "running" } },
+      { type: "timeline", item: { ...read, status: "completed" } },
     ]);
+    expect(await threadItemToTimeline({ ...item, type: "ImageView" }, { cwd: "/repo" })).toEqual({
+      ...read,
+      status: "completed",
+    });
   });
 
   test.each([

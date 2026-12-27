@@ -1,6 +1,6 @@
 import { useContext, useMemo } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
-import { useReplicaQuery } from "@/data/query";
+import { useLocalQuery } from "@/data/query";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { loadAppSettingsFromStorage } from "@/hooks/use-settings";
 import {
@@ -21,11 +21,14 @@ export interface VoiceInputPreference {
 export function useVoiceInputPreference(): VoiceInputPreference {
   const contextClient = useContext(QueryClientContext);
   const client = contextClient ?? appQueryClient;
-  const { data } = useReplicaQuery<AppSettings>(
+  const { data } = useLocalQuery<AppSettings>(
     {
       queryKey: APP_SETTINGS_QUERY_KEY,
       queryFn: () => loadAppSettingsFromStorage(),
-      pushEvent: "saveAppSettings",
+      dataShape: "value",
+      staleTimeMs: "untilInvalidated",
+      refetchOnMount: false,
+      gcTime: Infinity,
     },
     client,
   );

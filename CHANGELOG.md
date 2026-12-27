@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.5-beta.7 - 2026-12-27
+
+### Fixed
+
+- Recognize existing Usage Auto Resume installations on each host so the plugin gallery no longer offers a duplicate install.
+- Prevent Live Activity updates from crashing session restore on iOS.
+- Keep switching hosts responsive on mobile and reuse cached directories when reopening a workspace.
+
 ## 1.6.5-beta.6 - 2026-12-25
 
 ### Added

@@ -9,6 +9,7 @@ import {
 import { SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
 import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-pin";
 import { registerSidebarVisibleWorkspaceKeysReader } from "@/sidebar-selection";
+import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
 import { useSidebarModelStores, useSidebarVisualSnapshot } from "./model-provider";
 import { collectVisibleKeys } from "./projection";
@@ -27,6 +28,27 @@ export interface SidebarWorkspaceListProps {
   leading?: ReactNode;
 }
 
+// Subscribe here so blocking touches on a stale list doesn't re-render its sections.
+function SidebarListArea({
+  displayedHostFilters,
+  children,
+}: {
+  displayedHostFilters: readonly string[];
+  children: ReactNode;
+}) {
+  const switchingHosts = useSidebarViewStore((state) => state.hostFilters !== displayedHostFilters);
+  return (
+    <View
+      style={styles.listArea}
+      pointerEvents={switchingHosts ? "none" : "auto"}
+      accessibilityElementsHidden={switchingHosts}
+      importantForAccessibility={switchingHosts ? "no-hide-descendants" : "auto"}
+    >
+      {children}
+    </View>
+  );
+}
+
 /**
  * The single generic sidebar workspace list. Renders `SidebarSection[]` from the unified
  * projection strictly from section data and declared capabilities.
@@ -39,7 +61,7 @@ export function SidebarWorkspaceList({
   leading,
 }: SidebarWorkspaceListProps) {
   const stores = useSidebarModelStores();
-  const { projection, scrollResetVersion } = useSidebarVisualSnapshot();
+  const { projection, scrollResetVersion, displayedHostFilters } = useSidebarVisualSnapshot();
   const { toasts: toastsEnd } = useSidebarListBottomInsets();
   const toastAreaStyle = useMemo(() => [styles.toastArea, { bottom: toastsEnd }], [toastsEnd]);
   const onToggleWorkspacePin = useSidebarWorkspacePinController();
@@ -101,7 +123,7 @@ export function SidebarWorkspaceList({
   return (
     <SidebarWorkspaceSwitchProvider>
       <View style={styles.container}>
-        <View style={styles.listArea}>
+        <SidebarListArea displayedHostFilters={displayedHostFilters}>
           <SidebarListScroll
             leading={leading}
             testID={projection.scrollTestID}
@@ -111,7 +133,7 @@ export function SidebarWorkspaceList({
               <SidebarSectionView key={section.key} section={section} callbacks={callbacks} />
             ))}
           </SidebarListScroll>
-        </View>
+        </SidebarListArea>
         <View style={toastAreaStyle} pointerEvents="box-none">
           <SidebarToastStage />
         </View>

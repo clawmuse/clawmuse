@@ -80,7 +80,6 @@ const LAUNCHER_VALUE = {
   showChanges: true,
   showPullRequest: false,
   showBrowser: true,
-  terminalDisabled: false,
   launch: noop,
 };
 

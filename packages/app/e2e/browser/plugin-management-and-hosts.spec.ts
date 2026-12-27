@@ -34,7 +34,7 @@ import {
   withInstalledClientPlugins,
   type ClientProbePluginSpec,
 } from "../support/helpers/plugin-execution-approval";
-import { chooseFromPhoneMore } from "../support/helpers/phone-sidebar";
+import { phoneFloatingControls } from "../support/helpers/phone-sidebar";
 import {
   copyPluginExample,
   pluginRequirements,
@@ -281,7 +281,11 @@ export default function contribute(plugin) {
 
 async function openCompactPlugins(page: Page): Promise<void> {
   await openCompactSidebar(page);
-  await chooseFromPhoneMore(page, "Plugins");
+  const plugins = phoneFloatingControls(page).getByTestId("sidebar-plugins");
+  await plugins.click();
+  const manage = page.getByTestId("sidebar-plugins-manage");
+  await expect(manage.or(page.getByRole("button", { name: /^Installed/ })).first()).toBeVisible();
+  if (await manage.isVisible()) await manage.click();
   await expect(page.getByRole("button", { name: /^Installed/ })).toBeVisible();
 }
 

@@ -18,7 +18,7 @@ import type {
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { projectIconForViewKey } from "@/projects/icons";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
-import type { SidebarGroupMode } from "@/stores/sidebar-view-store";
+import { sidebarGroupModeIncludes, type SidebarGroupMode } from "@/stores/sidebar-view-store";
 import { aggregateSidebarStateBuckets } from "@/utils/sidebar-agent-state";
 import {
   resolveCapableProjectHosts,
@@ -39,7 +39,6 @@ import type {
   ProjectHeaderMenu,
   ProjectionInput,
   RowOrder,
-  SectionBodySpacing,
   SectionOrder,
   SectionRowVisibility,
   SidebarProjection,
@@ -62,7 +61,6 @@ const STATUS_GROUP_VISIBILITY_POLICY: SidebarGroupVisibilityPolicy<SidebarWorksp
 
 const EMPTY_BLOCKS: readonly Block[] = [];
 const EMPTY_SECTIONS: readonly SidebarSection[] = [];
-const EMPTY_ROWS: readonly SidebarRowPlacement[] = [];
 
 interface ProjectionReuseIndex {
   sections: Map<string, SidebarSection>;
@@ -208,7 +206,6 @@ function reuseHeader(prev: Header | null | undefined, next: Header | null): Head
     prev.chevron === next.chevron &&
     prev.ruled === next.ruled &&
     prev.showRule === next.showRule &&
-    prev.displayMenu === next.displayMenu &&
     prev.testID === next.testID &&
     prev.inlineChevronTestID === next.inlineChevronTestID &&
     areFoldsEqual(prev.fold, next.fold) &&
@@ -262,15 +259,6 @@ function reuseBlock(prev: Block | undefined, next: Block): Block {
     return areCreateTargetsEqual(prev.target, next.target) ? prev : next;
   }
   return next;
-}
-
-function areBodySpacingsEqual(
-  a: SectionBodySpacing | undefined,
-  b: SectionBodySpacing | undefined,
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.first === b.first && a.last === b.last;
 }
 
 function areTruncatedRowsEqual(
@@ -343,7 +331,6 @@ function reuseSection(reuse: ProjectionReuseIndex, next: SidebarSection): Sideba
     prev.rows === rows &&
     prev.body === body &&
     prev.layout === next.layout &&
-    areBodySpacingsEqual(prev.bodySpacing, next.bodySpacing) &&
     prev.accessibilityLabel === next.accessibilityLabel &&
     prev.testID === next.testID
   ) {
@@ -461,41 +448,29 @@ function computeShortcutModel(
   if (!input.pinnedCollapsed) {
     sections.push({ workspaces: pinnedGroups.pinnedChats });
   }
-  if (!input.workspacesCollapsed) {
-    switch (input.groupMode) {
-      case "project": {
-        if (pinnedGroups.unpinnedUnownedWorkspaces.length > 0) {
-          sections.push({
-            workspaces: pinnedGroups.unpinnedUnownedWorkspaces,
-            collapsed: input.collapsedWorkspaceGroupKeys.has(NO_PROJECT_GROUP_KEY),
-          });
-        }
-        for (const project of pinnedGroups.unpinnedProjects) {
-          sections.push({
-            workspaces: project.workspaces,
-            collapsed: input.collapsedProjectKeys.has(project.viewKey),
-          });
-        }
-        break;
-      }
-      case "status":
-      case "statusAndProject": {
-        for (const group of dynamic.statusGroups) {
-          sections.push({
-            workspaces: group.rows,
-            collapsed: input.collapsedWorkspaceGroupKeys.has(group.bucket),
-          });
-        }
-        break;
-      }
-      case "none": {
-        if (dynamic.ungroupedRows.length > 0) {
-          // A headerless group has no control to collapse it; ignore stale fold keys.
-          sections.push({ workspaces: dynamic.ungroupedRows, collapsed: false });
-        }
-        break;
-      }
+  // Visit status rows first. A folded status can still have a shortcut via its project.
+  for (const group of dynamic.statusGroups) {
+    sections.push({
+      workspaces: group.rows,
+      collapsed: input.collapsedWorkspaceGroupKeys.has(group.bucket),
+    });
+  }
+  if (sidebarGroupModeIncludes(input.groupMode, "project")) {
+    if (pinnedGroups.unpinnedUnownedWorkspaces.length > 0) {
+      sections.push({
+        workspaces: pinnedGroups.unpinnedUnownedWorkspaces,
+        collapsed: input.collapsedWorkspaceGroupKeys.has(NO_PROJECT_GROUP_KEY),
+      });
     }
+    for (const project of pinnedGroups.unpinnedProjects) {
+      sections.push({
+        workspaces: project.workspaces,
+        collapsed: input.collapsedProjectKeys.has(project.viewKey),
+      });
+    }
+  } else if (dynamic.ungroupedRows.length > 0) {
+    // A headerless group has no control to collapse it; ignore stale fold keys.
+    sections.push({ workspaces: dynamic.ungroupedRows, collapsed: false });
   }
   return buildSidebarShortcutSections({ sections });
 }
@@ -524,26 +499,6 @@ export function buildSidebarShortcutsProjection(
   );
   return {
     shortcuts,
-  };
-}
-
-function resolveWorkspacesSectionLayout({
-  projectCount,
-  unpinnedGroupCount,
-  hasActiveFilter,
-  sidebarFilterEmpty,
-}: {
-  projectCount: number;
-  unpinnedGroupCount: number;
-  hasActiveFilter: boolean;
-  sidebarFilterEmpty: boolean;
-}): { showHeader: boolean; showsProjectEmptyState: boolean; firstItem: "row" | "groupHeader" } {
-  const showsProjectEmptyState = projectCount === 0 && unpinnedGroupCount === 0;
-  return {
-    showHeader:
-      showsProjectEmptyState || unpinnedGroupCount > 0 || hasActiveFilter || sidebarFilterEmpty,
-    showsProjectEmptyState,
-    firstItem: sidebarFilterEmpty || showsProjectEmptyState ? "row" : "groupHeader",
   };
 }
 
@@ -682,7 +637,6 @@ function buildPinnedSection(args: {
       chevron: "afterTitle",
       ruled: false,
       showRule: true,
-      displayMenu: false,
       create: null,
       menu: null,
       testID: "sidebar-pinned-section-header",
@@ -732,7 +686,6 @@ export function buildSidebarProjection(
       reuse,
       pinnedGroups,
       dynamic,
-      hasPinnedSection: pinnedSection !== null,
       rows,
     }),
   );
@@ -760,220 +713,24 @@ export function buildSidebarProjection(
   };
 }
 
-function makeWorkspacesHeader(input: {
-  collapsed: boolean;
-  ruled: boolean;
-  t: ProjectionInput["t"];
-}): Header {
+function buildStatusBlock({
+  input,
+  reuse,
+  dynamic,
+  rows,
+}: {
+  input: ProjectionInput;
+  reuse: ProjectionReuseIndex;
+  dynamic: DynamicGroupingResult;
+  rows: RowBuilders;
+}): Block {
   return {
-    level: "section",
-    title: input.t("sidebar.workspaces.title"),
-    label: input.t("sidebar.workspaces.title"),
-    mark: null,
-    fold: { kind: "workspaces" },
-    collapsed: input.collapsed,
-    chevron: "afterTitle",
-    ruled: input.ruled,
-    showRule: false,
-    displayMenu: true,
-    create: null,
-    menu: null,
-    testID: "sidebar-workspaces-section-header",
+    kind: "sections",
+    items: dynamic.statusGroups.map((group) =>
+      buildStatusGroupSection({ group, input, reuse, makeRowFromEntry: rows.fromEntry }),
+    ),
+    order: null,
   };
-}
-
-function buildCollapsedWorkspacesSection(args: {
-  reuse: ProjectionReuseIndex;
-  hasPinnedSection: boolean;
-  hiddenItems: readonly SidebarRowPlacement[];
-  t: ProjectionInput["t"];
-}): SidebarSection {
-  return reuseSection(args.reuse, {
-    key: "section:workspaces",
-    orderKey: null,
-    expandKey: null,
-    layout: "section",
-    header: makeWorkspacesHeader({
-      collapsed: true,
-      ruled: args.hasPinnedSection,
-      t: args.t,
-    }),
-    rows: {
-      kind: "collapsed",
-      hiddenItems: args.hiddenItems.length > 0 ? args.hiddenItems : EMPTY_ROWS,
-    },
-    body: EMPTY_BLOCKS,
-  });
-}
-
-function buildFilterEmptyWorkspacesSection(args: {
-  reuse: ProjectionReuseIndex;
-  hasPinnedSection: boolean;
-  t: ProjectionInput["t"];
-}): SidebarSection {
-  return reuseSection(args.reuse, {
-    key: "section:workspaces",
-    orderKey: null,
-    expandKey: null,
-    layout: "section",
-    header: makeWorkspacesHeader({ collapsed: false, ruled: args.hasPinnedSection, t: args.t }),
-    rows: null,
-    body: [{ kind: "empty", view: "clearFilters" }],
-    bodySpacing: { first: "row" },
-  });
-}
-
-function buildProjectWorkspacesSection(args: {
-  input: ProjectionInput;
-  reuse: ProjectionReuseIndex;
-  pinnedGroups: PinnedSidebarGroups;
-  hasPinnedSection: boolean;
-  rows: RowBuilders;
-}): SidebarSection {
-  const { input, reuse, pinnedGroups, hasPinnedSection, rows } = args;
-  const { unpinnedProjects, unpinnedUnownedWorkspaces } = pinnedGroups;
-  const layout = resolveWorkspacesSectionLayout({
-    projectCount: input.projects.length,
-    unpinnedGroupCount: unpinnedProjects.length + (unpinnedUnownedWorkspaces.length > 0 ? 1 : 0),
-    hasActiveFilter: input.hasActiveFilter,
-    sidebarFilterEmpty: input.sidebarFilterEmpty,
-  });
-
-  if (layout.showHeader && input.workspacesCollapsed) {
-    const hiddenItems: SidebarRowPlacement[] = [];
-    for (const placement of unpinnedUnownedWorkspaces) {
-      const row = rows.fromPlacement("section:workspaces", placement, "placement");
-      if (row) hiddenItems.push(row);
-    }
-    for (const project of unpinnedProjects) {
-      for (const placement of project.workspaces) {
-        const row = rows.fromPlacement("section:workspaces", placement, "placement");
-        if (row) hiddenItems.push(row);
-      }
-    }
-    return buildCollapsedWorkspacesSection({ reuse, hasPinnedSection, hiddenItems, t: input.t });
-  }
-
-  let body: readonly Block[];
-  if (input.sidebarFilterEmpty) {
-    body = [{ kind: "empty", view: "clearFilters" }];
-  } else if (layout.showsProjectEmptyState) {
-    body = [{ kind: "empty", view: input.isInitialLoad ? "loading" : "addOrImport" }];
-  } else {
-    body = buildProjectModeBody({
-      input,
-      reuse,
-      unpinnedProjects,
-      unpinnedUnownedWorkspaces,
-      makeRowFromPlacement: rows.fromPlacement,
-    });
-  }
-
-  return reuseSection(reuse, {
-    key: "section:workspaces",
-    orderKey: null,
-    expandKey: null,
-    layout: "section",
-    header: layout.showHeader
-      ? makeWorkspacesHeader({ collapsed: false, ruled: hasPinnedSection, t: input.t })
-      : null,
-    rows: null,
-    body,
-    bodySpacing: layout.showHeader ? { first: layout.firstItem } : undefined,
-  });
-}
-
-function buildStatusWorkspacesSection(args: {
-  input: ProjectionInput;
-  reuse: ProjectionReuseIndex;
-  dynamic: DynamicGroupingResult;
-  hasPinnedSection: boolean;
-  rows: RowBuilders;
-}): SidebarSection {
-  const { input, reuse, dynamic, hasPinnedSection, rows } = args;
-  if (input.workspacesCollapsed) {
-    const hiddenItems = dynamic.statusGroups.flatMap((group) =>
-      group.rows.map((entry) => rows.fromEntry("section:workspaces", entry)),
-    );
-    return buildCollapsedWorkspacesSection({ reuse, hasPinnedSection, hiddenItems, t: input.t });
-  }
-  if (input.sidebarFilterEmpty) {
-    return buildFilterEmptyWorkspacesSection({ reuse, hasPinnedSection, t: input.t });
-  }
-  const statusSections = dynamic.statusGroups.map((group) =>
-    buildStatusGroupSection({
-      group,
-      input,
-      reuse,
-      makeRowFromEntry: rows.fromEntry,
-    }),
-  );
-  let body: readonly Block[];
-  if (statusSections.length > 0) {
-    body = [{ kind: "sections", items: statusSections, order: null }];
-  } else if (input.isInitialLoad) {
-    body = [{ kind: "empty", view: "loading" }];
-  } else {
-    body = EMPTY_BLOCKS;
-  }
-  return reuseSection(reuse, {
-    key: "section:workspaces",
-    orderKey: null,
-    expandKey: null,
-    layout: "section",
-    header: makeWorkspacesHeader({ collapsed: false, ruled: hasPinnedSection, t: input.t }),
-    rows: null,
-    body,
-    bodySpacing: { first: statusSections.length > 0 ? "groupHeader" : "row" },
-  });
-}
-
-function buildFlatWorkspacesSection(args: {
-  input: ProjectionInput;
-  reuse: ProjectionReuseIndex;
-  dynamic: DynamicGroupingResult;
-  hasPinnedSection: boolean;
-  rows: RowBuilders;
-}): SidebarSection {
-  const { input, reuse, dynamic, hasPinnedSection, rows } = args;
-  if (input.workspacesCollapsed) {
-    const hiddenItems = dynamic.ungroupedRows.map((entry) =>
-      rows.fromEntry("section:workspaces", entry),
-    );
-    return buildCollapsedWorkspacesSection({ reuse, hasPinnedSection, hiddenItems, t: input.t });
-  }
-  if (input.sidebarFilterEmpty) {
-    return buildFilterEmptyWorkspacesSection({ reuse, hasPinnedSection, t: input.t });
-  }
-  const flatSection =
-    dynamic.ungroupedRows.length > 0
-      ? buildFlatUngroupedSection({
-          rows: dynamic.ungroupedRows,
-          input,
-          reuse,
-          makeRowFromEntry: rows.fromEntry,
-        })
-      : null;
-
-  let body: readonly Block[];
-  if (flatSection) {
-    body = [{ kind: "sections", items: [flatSection], order: null }];
-  } else if (input.isInitialLoad) {
-    body = [{ kind: "empty", view: "loading" }];
-  } else {
-    body = EMPTY_BLOCKS;
-  }
-
-  return reuseSection(reuse, {
-    key: "section:workspaces",
-    orderKey: null,
-    expandKey: null,
-    layout: "section",
-    header: makeWorkspacesHeader({ collapsed: false, ruled: hasPinnedSection, t: input.t }),
-    rows: null,
-    body,
-    bodySpacing: { first: "row" },
-  });
 }
 
 function buildWorkspacesSection(args: {
@@ -981,18 +738,51 @@ function buildWorkspacesSection(args: {
   reuse: ProjectionReuseIndex;
   pinnedGroups: PinnedSidebarGroups;
   dynamic: DynamicGroupingResult;
-  hasPinnedSection: boolean;
   rows: RowBuilders;
 }): SidebarSection {
-  switch (args.input.groupMode) {
-    case "project":
-      return buildProjectWorkspacesSection(args);
-    case "status":
-    case "statusAndProject":
-      return buildStatusWorkspacesSection(args);
-    case "none":
-      return buildFlatWorkspacesSection(args);
+  const { input, reuse, pinnedGroups, dynamic, rows } = args;
+  const { unpinnedProjects, unpinnedUnownedWorkspaces } = pinnedGroups;
+  let body: readonly Block[];
+  if (input.sidebarFilterEmpty) {
+    body = [{ kind: "empty", view: "clearFilters" }];
+  } else if (sidebarGroupModeIncludes(input.groupMode, "project")) {
+    if (input.projects.length === 0 && unpinnedUnownedWorkspaces.length === 0) {
+      body = [{ kind: "empty", view: input.isInitialLoad ? "loading" : "addOrImport" }];
+    } else {
+      body = buildProjectModeBody({
+        input,
+        reuse,
+        unpinnedProjects,
+        unpinnedUnownedWorkspaces,
+        makeRowFromPlacement: rows.fromPlacement,
+      });
+      if (dynamic.statusGroups.length > 0) {
+        body = [buildStatusBlock(args), ...body];
+      }
+    }
+  } else if (dynamic.statusGroups.length > 0) {
+    body = [buildStatusBlock(args)];
+  } else if (dynamic.ungroupedRows.length > 0) {
+    const flatSection = buildFlatUngroupedSection({
+      rows: dynamic.ungroupedRows,
+      input,
+      reuse,
+      makeRowFromEntry: rows.fromEntry,
+    });
+    body = [{ kind: "sections", items: [flatSection], order: null }];
+  } else {
+    body = input.isInitialLoad ? [{ kind: "empty", view: "loading" }] : EMPTY_BLOCKS;
   }
+
+  return reuseSection(reuse, {
+    key: "section:workspaces",
+    orderKey: null,
+    expandKey: null,
+    layout: "section",
+    header: null,
+    rows: null,
+    body,
+  });
 }
 
 function buildProjectModeBody(args: {
@@ -1073,7 +863,6 @@ function buildProjectModeBody(args: {
         fold: { kind: "group", key: NO_PROJECT_GROUP_KEY },
         collapsed: noProjectCollapsed,
         chevron: "adaptive",
-        displayMenu: false,
         create: fallbackServerId
           ? {
               kind: "noProject",
@@ -1161,7 +950,6 @@ function buildProjectModeBody(args: {
         fold: { kind: "project", viewKey: project.viewKey },
         collapsed,
         chevron: "adaptive",
-        displayMenu: false,
         create: createTarget,
         menu: {
           viewKey: project.viewKey,
@@ -1221,7 +1009,6 @@ function buildStatusGroupSection(args: {
       fold: { kind: "group", key: group.bucket },
       collapsed,
       chevron: "trailing",
-      displayMenu: false,
       create: null,
       menu: null,
       testID: `sidebar-status-group-${group.bucket}`,

@@ -114,7 +114,6 @@ import {
 } from "./runtime-subscription.js";
 import { PluginSessionSocket } from "./session-socket.js";
 import { InternalPluginChild } from "./internal-child.js";
-import { evaluateBundle } from "./bundle-evaluator.js";
 import {
   PluginNotificationDispatcher,
   type PluginNotificationDelivery,
@@ -633,7 +632,7 @@ export class PluginRuntime {
       name: manifest.name ?? input.id,
       pluginDirectory: directory,
       requirements: manifest.requirements,
-      child: new InternalPluginChild(evaluateBundle(bundles.serverBundle)),
+      child: new InternalPluginChild(bundles.serverBundle),
       bundle: "",
       clientBundle: bundles.clientBundle ?? "",
     });

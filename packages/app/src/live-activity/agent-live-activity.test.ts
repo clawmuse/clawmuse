@@ -89,6 +89,16 @@ describe("buildAgentLiveActivitySummary", () => {
     ).toBe(0);
   });
 
+  it("hides the item at the exact instant its refresh timer stops", () => {
+    const items = [activity("done", "completed"), activity("failed", "error")];
+    const completedAt = NOW + AGENT_LIVE_ACTIVITY_COMPLETED_DWELL_MS;
+    const failedAt = NOW + AGENT_LIVE_ACTIVITY_ERROR_DWELL_MS;
+    expect(buildAgentLiveActivitySummary(items, completedAt).total).toBe(1);
+    expect(nextAgentLiveActivityRefreshAt(items, completedAt)).toBe(failedAt);
+    expect(buildAgentLiveActivitySummary(items, failedAt).total).toBe(0);
+    expect(nextAgentLiveActivityRefreshAt(items, failedAt)).toBeNull();
+  });
+
   it("caps the item list and reports the overflow", () => {
     const activities = Array.from({ length: 4 }, (_unused, index) =>
       activity(`working-${index}`, "working"),

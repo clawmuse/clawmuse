@@ -9,7 +9,9 @@ import {
 import { resolveModelSourceHost } from "@/clawmuse-status/goals/target";
 import type { GoalRepo, GoalTarget } from "@/clawmuse-status/goals/types";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
-import { useDictation } from "@/hooks/use-dictation";
+import { awaitsDictationDecision } from "@/hooks/use-dictation";
+import { useDictationWithToasts } from "@/hooks/use-dictation-with-toasts";
+import { useIsDictationReady } from "@/hooks/use-is-dictation-ready";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
@@ -59,12 +61,14 @@ export function GoalDictationInput({
     },
     [onChangeText],
   );
-  const dictation = useDictation({
+  const ready = useIsDictationReady({ serverId: source?.serverId ?? "" });
+  const dictation = useDictationWithToasts({
     client,
     targetKey: `goal:${source?.serverId ?? "none"}`,
     onTranscript,
     enableDuration: true,
   });
+  const awaitingDecision = awaitsDictationDecision(dictation.status);
   const start = useCallback(() => {
     void dictation.startDictation();
   }, [dictation]);
@@ -90,18 +94,24 @@ export function GoalDictationInput({
         style={styles.input}
       />
       <View style={styles.controls}>
-        {dictation.isRecording ? (
+        {dictation.isRecording || dictation.isProcessing || awaitingDecision ? (
           <>
-            <Button
-              size="sm"
-              variant="outline"
-              onPress={stop}
-              loading={dictation.isProcessing}
-              testID={`${testID}-stop`}
-            >
-              {t("clawmuseStatus.goals.stopDictation")} ({dictation.duration}s)
-            </Button>
-            <Button size="sm" variant="ghost" onPress={cancel} disabled={dictation.isProcessing}>
+            {awaitingDecision ? (
+              <Button size="sm" variant="outline" onPress={retry}>
+                {t("message.dictation.retry")}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={stop}
+                loading={dictation.isProcessing}
+                testID={`${testID}-stop`}
+              >
+                {t("clawmuseStatus.goals.stopDictation")} ({dictation.duration}s)
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onPress={cancel}>
               {t("clawmuseStatus.goals.cancelDictation")}
             </Button>
           </>
@@ -110,19 +120,16 @@ export function GoalDictationInput({
             size="sm"
             variant="outline"
             onPress={start}
-            disabled={(!isAppleLocalDictation && !client?.isConnected) || dictation.isProcessing}
+            disabled={!ready || (!isAppleLocalDictation && !source)}
             testID={`${testID}-record`}
           >
             {t("clawmuseStatus.goals.dictate")}
           </Button>
         )}
-        {dictation.status.kind === "failed" ? (
-          <Button size="sm" variant="outline" onPress={retry}>
-            {t("message.dictation.retry")}
-          </Button>
-        ) : null}
       </View>
-      {dictation.error ? <Text style={styles.error}>{dictation.error}</Text> : null}
+      {dictation.startError ? (
+        <Text style={styles.error}>{t(`message.dictation.${dictation.startError}`)}</Text>
+      ) : null}
     </View>
   );
 }

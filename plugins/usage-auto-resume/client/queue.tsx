@@ -1,15 +1,18 @@
 import {
   useRpc,
+  useSettings,
   useTranslation,
   type PluginButtonContentProps,
   type PluginHostProps,
 } from "@getpaseo/plugin/client";
-import { TextInput, useToast } from "@getpaseo/plugin/client/react-native";
 import {
+  ScrollView,
   SettingsAction,
   SettingsCard,
   SettingsRow,
   SettingsSection,
+  TextInput,
+  useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -24,6 +27,7 @@ import {
   type QueuedMessage,
   type ScheduledJob,
 } from "../shared/rpc";
+import { providerSettings } from "../shared/settings";
 import { messages } from "./messages";
 import { getQueueDraft } from "./queue-draft";
 import { queueErrorMessage } from "./queue-error";
@@ -32,6 +36,7 @@ import { reasonLabel, type T } from "./format";
 export const queueQueryKey = (hostId: string) => ["usage-auto-resume", "queues", hostId];
 
 const stacks = { form: { gap: 8 }, card: { gap: 12 }, section: { gap: 16 } };
+const popoverContent = { padding: 12, gap: 12 };
 
 const QUEUE_STATUS_KEYS = {
   waiting: "queueStatusWaiting",
@@ -64,10 +69,12 @@ function useQueueStyles(theme: PluginHostProps["theme"]) {
         maxHeight: 240,
         borderWidth: 1,
         borderColor: theme.colors.border,
-        borderRadius: 6,
+        borderRadius: 8,
+        backgroundColor: theme.colors.surface1,
         padding: 12,
         color: theme.colors.foreground,
-        fontSize: 14,
+        fontSize: 16,
+        lineHeight: 22,
         textAlignVertical: "top" as const,
       },
     }),
@@ -149,9 +156,16 @@ function QueueControls({
   const skip = useCallback(() => void act({ kind: "resume", uncertain: "skip" }), [act]);
   const resume = useCallback(() => void act({ kind: "resume" }), [act]);
   const pause = useCallback(() => void act({ kind: "pause" }), [act]);
+  const status =
+    queue.status === "running" && !queue.messages.some((message) => message.state === "running")
+      ? t("queueStatusRunningTask")
+      : queueStatusLabel(t, queue.status);
+  const label = t("queueRowStatus", { status, count: queue.messages.length });
+  const reason = queue.reason ? reasonLabel(t, queue.reason) : undefined;
   if (queue.uncertainMessageId)
     return (
       <>
+        <SettingsRow label={label} hint={reason} />
         <SettingsAction
           label={t("queueRetryUncertain")}
           hint={t("queueRetryUncertainHint")}
@@ -171,8 +185,8 @@ function QueueControls({
   if (queue.status === "paused")
     return (
       <SettingsAction
-        label={t("queueResume")}
-        hint={t("queueResumeHint")}
+        label={label}
+        hint={reason ?? t("queueResumeHint")}
         actionLabel={pending ? t("queueWorking") : t("queueResume")}
         disabled={pending}
         onPress={resume}
@@ -180,8 +194,8 @@ function QueueControls({
     );
   return (
     <SettingsAction
-      label={t("queuePause")}
-      hint={t("queuePauseHint")}
+      label={label}
+      hint={reason ?? t("queuePauseHint")}
       actionLabel={pending ? t("queueWorking") : t("queuePause")}
       disabled={pending}
       onPress={pause}
@@ -215,14 +229,16 @@ function QueuedMessageRow({
 }
 
 function QueueCard(
-  props: PluginHostProps & { agentId: string; title: string; queue: MessageQueue | null },
+  props: PluginHostProps & {
+    agentId: string;
+    title?: string;
+    queue: MessageQueue | null;
+    canAdd?: boolean;
+  },
 ) {
   const { agentId, title, queue, host, theme } = props;
   const { t } = useTranslation(messages);
   const styles = useQueueStyles(theme);
-  let status = queue ? queueStatusLabel(t, queue.status) : "";
-  if (queue?.status === "running" && !queue.messages.some((message) => message.state === "running"))
-    status = t("queueStatusRunningTask");
   const pause = useRpc(pauseQueueRpc);
   const resume = useRpc(resumeQueueRpc);
   const remove = useRpc(removeQueuedMessageRpc);
@@ -253,39 +269,34 @@ function QueueCard(
     },
     [agentId, host.id, pause, queryClient, remove, resume, t],
   );
-  return (
-    <SettingsSection title={title}>
-      <View style={stacks.card}>
-        {queue ? (
-          <SettingsCard>
-            <SettingsRow
-              label={t("queueRowStatus", { status, count: queue.messages.length })}
-              hint={queue.reason ? reasonLabel(t, queue.reason) : undefined}
+  const body = (
+    <View style={stacks.card}>
+      {queue ? (
+        <SettingsCard>
+          <QueueControls queue={queue} pending={pending} act={act} t={t} />
+          {queue.messages.map((message, index) => (
+            <QueuedMessageRow
+              key={message.id}
+              message={message}
+              index={index}
+              pending={pending}
+              act={act}
+              t={t}
             />
-            <QueueControls queue={queue} pending={pending} act={act} t={t} />
-            {queue.messages.map((message, index) => (
-              <QueuedMessageRow
-                key={message.id}
-                message={message}
-                index={index}
-                pending={pending}
-                act={act}
-                t={t}
-              />
-            ))}
-          </SettingsCard>
-        ) : (
-          <Text style={styles.hint}>{t("queueEmpty")}</Text>
-        )}
-        {error ? (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        ) : null}
-        <QueueComposer {...props} />
-      </View>
-    </SettingsSection>
+          ))}
+        </SettingsCard>
+      ) : (
+        <Text style={styles.hint}>{t("queueEmpty")}</Text>
+      )}
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+      {props.canAdd !== false ? <QueueComposer {...props} /> : null}
+    </View>
   );
+  return title ? <SettingsSection title={title}>{body}</SettingsSection> : body;
 }
 
 function QueueHint({ theme }: Pick<PluginHostProps, "theme">) {
@@ -324,26 +335,36 @@ function AgentQueue(props: PluginHostProps & { agentId: string }) {
   });
   const queue = query.data?.[0] ?? null;
   return (
-    <View style={stacks.section}>
-      <QueueHint theme={props.theme} />
+    <ScrollView contentContainerStyle={popoverContent} keyboardShouldPersistTaps="handled">
+      {query.data && !queue ? <QueueHint theme={props.theme} /> : null}
       {query.isPending ? <ActivityIndicator color={props.theme.colors.foregroundMuted} /> : null}
       {query.isError ? <QueueLoadError error={query.error} retry={query.refetch} /> : null}
-      <QueueCard {...props} title={queue?.title ?? t("queueTitleFallback")} queue={queue} />
-    </View>
+      {query.data ? (
+        <QueueCard
+          {...props}
+          title={props.layout.compact ? undefined : t("queueSectionTitle")}
+          queue={queue}
+        />
+      ) : null}
+    </ScrollView>
   );
 }
 
 /** Includes scheduled agents without a queue, so a waiting job can receive its first follow-up. */
 export function QueueOverview(props: PluginHostProps & { jobs: ScheduledJob[] }) {
   const { t } = useTranslation(messages);
+  const settings = useSettings(providerSettings);
+  const showQueue = settings.status === "ready" && settings.values.showQueue === true;
   const styles = useQueueStyles(props.theme);
   const list = useRpc(listQueuesRpc);
   const query = useQuery({
     queryKey: queueQueryKey(props.host.id),
     queryFn: async () => (await list({})).queues,
-    refetchInterval: 5_000,
+    refetchInterval: ({ state }) => (showQueue || state.data?.length ? 5_000 : false),
   });
   const queues = query.data ?? [];
+  // Keep previously saved work manageable even when the entry point is hidden.
+  if (!showQueue && queues.length === 0) return null;
   const ids = new Set(queues.map((queue) => queue.agentId));
   return (
     <View style={stacks.section}>
@@ -359,19 +380,21 @@ export function QueueOverview(props: PluginHostProps & { jobs: ScheduledJob[] })
           agentId={queue.agentId}
           title={queue.title ?? t("agentUntitled")}
           queue={queue}
+          canAdd={showQueue}
         />
       ))}
-      {props.jobs
-        .filter((job) => !ids.has(job.agentId))
-        .map((job) => (
-          <QueueCard
-            key={job.agentId}
-            {...props}
-            agentId={job.agentId}
-            title={job.title ?? t("agentUntitled")}
-            queue={null}
-          />
-        ))}
+      {showQueue &&
+        props.jobs
+          .filter((job) => !ids.has(job.agentId))
+          .map((job) => (
+            <QueueCard
+              key={job.agentId}
+              {...props}
+              agentId={job.agentId}
+              title={job.title ?? t("agentUntitled")}
+              queue={null}
+            />
+          ))}
       {!query.isPending && !query.isError && queues.length === 0 && props.jobs.length === 0 ? (
         <Text style={styles.hint}>{t("queueHowToAdd")}</Text>
       ) : null}

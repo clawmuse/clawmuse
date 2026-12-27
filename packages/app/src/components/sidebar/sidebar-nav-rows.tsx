@@ -2,11 +2,13 @@ import { router } from "expo-router";
 import { useCallback, useMemo, useRef } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { useGetCurrentRouteLocation } from "@/navigation/route-location";
+import { resolveNewWorkspaceHost } from "@/hooks/use-open-new-workspace";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
 import { selectHostFeature } from "@/runtime/host-features";
 import { shownSidebarItems, useSidebarArrangement } from "@/sidebar-nav";
 import { useSessionStore } from "@/stores/session-store";
+import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 
@@ -55,7 +57,12 @@ export function resolveOpenNewWorkspaceRoute(
   sessionState: ReturnType<typeof useSessionStore.getState>,
   serverId: string | null,
   workspaceId: string | null,
+  hostFilters: readonly string[] = [],
 ) {
+  const target = resolveNewWorkspaceHost({ activeServerId: serverId, hostFilters });
+  if (!target.keepActiveWorkspace && target.serverId) {
+    return buildNewWorkspaceRoute({ serverId: target.serverId });
+  }
   if (!serverId) {
     return buildNewWorkspaceRoute();
   }
@@ -102,6 +109,7 @@ export function useOpenNewWorkspace(onBeforeNavigate?: () => void): () => void {
         useSessionStore.getState(),
         activeWorkspaceSelection?.serverId ?? null,
         activeWorkspaceSelection?.workspaceId ?? null,
+        useSidebarViewStore.getState().hostFilters,
       ),
     );
   }, [getRouteLocation, onBeforeNavigate]);

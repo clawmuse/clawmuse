@@ -179,7 +179,6 @@ function seedSidebarSession(hosts: SidebarHostFixture[] = DEFAULT_HOSTS): void {
     });
     useSidebarCollapsedSectionsStore.setState({
       collapsedPinned: false,
-      collapsedWorkspaces: false,
       collapsedProjectKeys: new Set(),
       collapsedWorkspaceGroupKeys: new Set(),
     });
@@ -291,7 +290,7 @@ function centerX(rect: DOMRect): number {
 }
 
 describe("mobile sidebar project row cleanup", () => {
-  it("removes phone project kebab, moves section and project chevrons inline, and aligns right-rail controls on x=368 with zero overlap", async () => {
+  it("removes phone project kebab, moves project chevrons inline, and aligns right-rail controls on x=368 with zero overlap", async () => {
     const container = await mountSidebarList(true);
 
     // 1. Touch-only ProjectKebabMenu is deleted.
@@ -299,23 +298,8 @@ describe("mobile sidebar project row cleanup", () => {
       container.querySelector(`[data-testid="sidebar-project-kebab-${PROJECT_ID}"]`),
     ).toBeNull();
 
-    // 2. Workspaces header chevron is inline after title and visible without hover; Sliders moved out of Workspaces header on compact.
-    const workspacesTitle = container.querySelector<HTMLElement>(
-      '[data-testid="sidebar-workspaces-section-header-title"]',
-    );
-    const workspacesChevron = container.querySelector<HTMLElement>(
-      '[data-testid="sidebar-workspaces-section-header-chevron"]',
-    );
-    const sliders = container.querySelector<HTMLElement>(
-      '[data-testid="sidebar-display-preferences-menu"]',
-    );
-    expect(workspacesTitle).not.toBeNull();
-    expect(workspacesChevron).not.toBeNull();
-    expect(sliders).toBeNull();
-
-    const workspacesTitleRect = workspacesTitle!.getBoundingClientRect();
-    const workspacesChevronRect = workspacesChevron!.getBoundingClientRect();
-    expect(workspacesChevronRect.left).toBeGreaterThanOrEqual(workspacesTitleRect.right);
+    expect(container.querySelector('[data-testid="sidebar-workspaces-section-header"]')).toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-display-preferences-menu"]')).toBeNull();
 
     // 3. Project header chevron is inline after project name (not on right edge).
     const projectRow = container.querySelector<HTMLElement>(
@@ -366,12 +350,10 @@ describe("mobile sidebar project row cleanup", () => {
     expect(firstKebabHitBottom).toBeLessThanOrEqual(secondKebabHitTop + 0.5);
   });
 
-  it("keeps trailing chevron and display preferences menu on desktop/pointer headers", async () => {
+  it("keeps the trailing chevron on desktop projects without a list header", async () => {
     const container = await mountSidebarList(false);
 
-    expect(
-      container.querySelector('[data-testid="sidebar-display-preferences-menu"]'),
-    ).not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-workspaces-section-header"]')).toBeNull();
     const projectRow = container.querySelector<HTMLElement>(
       `[data-testid="sidebar-project-row-${PROJECT_ID}"]`,
     )!;

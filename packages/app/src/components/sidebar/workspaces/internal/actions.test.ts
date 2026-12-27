@@ -12,7 +12,6 @@ describe("sidebar workspaces actions", () => {
     });
     useSidebarCollapsedSectionsStore.setState({
       collapsedPinned: false,
-      collapsedWorkspaces: false,
       collapsedProjectKeys: new Set(),
       collapsedWorkspaceGroupKeys: new Set(),
     });
@@ -88,13 +87,11 @@ describe("sidebar workspaces actions", () => {
 
   it("toggles each fold kind against sidebar-collapsed-sections-store", () => {
     toggleSidebarFold({ kind: "pinned" });
-    toggleSidebarFold({ kind: "workspaces" });
     toggleSidebarFold({ kind: "project", viewKey: "proj:alpha" });
     toggleSidebarFold({ kind: "group", key: "running" });
 
     const state = useSidebarCollapsedSectionsStore.getState();
     expect(state.collapsedPinned).toBe(true);
-    expect(state.collapsedWorkspaces).toBe(true);
     expect(state.collapsedProjectKeys.has("proj:alpha")).toBe(true);
     expect(state.collapsedWorkspaceGroupKeys.has("running")).toBe(true);
   });

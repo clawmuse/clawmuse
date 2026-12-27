@@ -646,17 +646,18 @@ export const ru: TranslationResources = {
       noMicrophone: "Подключите микрофон и попробуйте снова.",
       permissionDenied: "Разрешите доступ к микрофону и попробуйте снова.",
       startFailed: "Не удалось начать диктовку. Попробуйте снова.",
-      paused: "Микрофон прерван. Ожидание возобновления…",
-      start: "Начать диктовку голосом",
       cancel: "Отменить диктовку",
+      discard: "Удалить запись",
       retry: "Повторить диктовку",
       insert: "Вставить транскрипцию",
       insertAndSend: "Вставить транскрипцию и отправить",
-      failed: "Диктовка не удалась: {{error}}",
-      failedRetry: "Диктовка не удалась. Нажмите «Повторить».",
+      transcriptionFailed: "Ошибка транскрипции",
+      transcriptionFailedReason: "Ошибка транскрипции: {{reason}}",
+      recordingInterrupted: "Запись прервана",
+      recordingPaused: "Запись приостановлена",
       empty: {
-        noAudio: "Звук не записан. Возможно, микрофон занят другим приложением?",
-        noTranscript: "Текст не получен. Нажмите «Повторить».",
+        noTranscript: "Речь не распознана",
+        noAudio: "Звук не записан",
       },
     },
     contentTranslation: {
@@ -1008,6 +1009,8 @@ export const ru: TranslationResources = {
       fileUploaded: "Файл загружен",
       pasteFileFailed: "Не удалось вставить файл: {{reason}}",
       uploadingFile: "Загрузка файла…",
+      startFailedTitle: "Не удалось запустить терминал",
+      directoryUnavailable: "Каталог рабочего пространства не найден.",
     },
     sheet: {
       openAsTab: "Открыть во вкладке",
@@ -1142,8 +1145,6 @@ export const ru: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "Путь к рабочему пространству пока недоступен.",
         branchNameUnavailable: "Имя ветки недоступно",
-        terminalQueued:
-          "Рабочее пространство подготавливается. Терминал откроется, когда оно будет готово...",
         workspacePathCopiedLabel: "Путь к рабочему пространству",
         branchNameCopiedLabel: "Имя ветки",
       },
@@ -1704,9 +1705,6 @@ export const ru: TranslationResources = {
     plugins: {
       title: "Плагины",
     },
-    workspaces: {
-      title: "Рабочие пространства",
-    },
     host: {
       noHost: "Нет хоста",
       switchTitle: "Сменить хост",
@@ -2246,6 +2244,7 @@ export const ru: TranslationResources = {
     chooseModelForCommands: "Выберите модель, чтобы увидеть команды",
   },
   loadOlderHistory: {
+    action: "Загрузить ранее",
     failed: "Не удалось загрузить старую историю.",
   },
   imageAttachmentPicker: {
@@ -3150,6 +3149,7 @@ export const ru: TranslationResources = {
   },
   turnSummary: {
     details: "Показать подробности хода",
+    partial: "Частично",
     sentBy: "Отправлено агентом {{name}}",
     showMore: "Показать больше",
     showLess: "Свернуть",

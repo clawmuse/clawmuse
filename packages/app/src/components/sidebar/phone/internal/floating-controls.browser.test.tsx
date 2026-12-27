@@ -9,9 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { APP_SETTINGS_KEY, DEFAULT_CLIENT_SETTINGS } from "@/hooks/use-settings";
 import { i18n } from "@/i18n/i18next";
-import { type PluginSidebarNavItem, type SidebarPlace } from "@/sidebar-nav";
+import { type SidebarArrangement } from "@/sidebar-nav";
 import { UsageSidebarRoot } from "@/usage";
-import { PhoneFloatingControls } from "./floating-controls";
+import { PhoneFloatingControls, shouldStackPhoneControls } from "./floating-controls";
 
 // App sources compile against the classic JSX runtime, which expects React on the global.
 beforeEach(() => {
@@ -43,16 +43,19 @@ const NOOP_ACTIONS = {
   onManageHosts: NOOP,
   onOpenHostSettings: NOOP,
 };
-const EMPTY_MORE_PLACE: SidebarPlace<PluginSidebarNavItem<"footer">> = {
-  id: "more",
-  title: "More",
-  info: undefined,
-  entries: [],
+const EMPTY_ARRANGEMENT: SidebarArrangement<"compact"> = {
+  plugins: { id: "plugins", title: "Plugins", info: undefined, entries: [] },
+  more: { id: "more", title: "More", info: undefined, entries: [] },
 };
 
-function mountControls(props?: { bottomSafeArea?: number; scrimOverhang?: number }) {
+function mountControls(props?: {
+  width?: number;
+  bottomSafeArea?: number;
+  scrimOverhang?: number;
+}) {
   const container = document.createElement("div");
-  container.style.cssText = "position:relative;width:390px;height:200px";
+  const width = props?.width ?? 390;
+  container.style.cssText = `position:relative;width:${width}px;height:200px`;
   document.body.appendChild(container);
   const queryClient = new QueryClient();
   const root = createRoot(container);
@@ -64,7 +67,8 @@ function mountControls(props?: { bottomSafeArea?: number; scrimOverhang?: number
             <PortalProvider>
               <UsageSidebarRoot>
                 <PhoneFloatingControls
-                  more={EMPTY_MORE_PLACE}
+                  arrangement={EMPTY_ARRANGEMENT}
+                  stacked={shouldStackPhoneControls(width)}
                   actions={NOOP_ACTIONS}
                   bottomSafeArea={props?.bottomSafeArea ?? 0}
                   scrimOverhang={props?.scrimOverhang}
@@ -89,13 +93,20 @@ function queryButton(container: HTMLElement, testID: string): HTMLElement {
 }
 
 describe("PhoneFloatingControls", () => {
-  it("omits Usage from MoreSheet when Usage in sidebar is enabled", async () => {
+  it("places Usage and Plugins beside Search and keeps More free of duplicates", async () => {
     const container = mountControls();
+    const bar = queryButton(container, "sidebar-floating-bar");
+    const buttons = ["search", "usage", "plugins", "settings", "more", "global-new-workspace"].map(
+      (id) => queryButton(bar, "sidebar-" + id).getBoundingClientRect(),
+    );
+    for (let i = 1; i < buttons.length; i++) {
+      expect(buttons[i]!.left).toBeGreaterThanOrEqual(buttons[i - 1]!.right);
+    }
     fireEvent.click(queryButton(container, "sidebar-more"));
     await waitFor(() => {
       expect(document.querySelector('[data-testid="sidebar-more-archived"]')).not.toBeNull();
     });
-    expect(document.querySelector('[data-testid="sidebar-usage"]')).toBeNull();
+    expect(document.querySelectorAll('[data-testid="sidebar-usage"]')).toHaveLength(1);
     expect(document.querySelector('[data-testid="sidebar-usage-icon"]')).toBeNull();
     const sheet = document.querySelector(
       '[data-testid="sidebar-more-sheet-content"], [data-testid="sidebar-more-sheet"]',
@@ -103,13 +114,18 @@ describe("PhoneFloatingControls", () => {
     const menuItems = Array.from(sheet.querySelectorAll('[role="menuitem"]')).map((node) =>
       node.textContent?.trim(),
     );
-    expect(menuItems).toEqual([
-      "Archived",
-      "Schedules",
-      "Plugins",
-      "Add project",
-      "Help and support",
-    ]);
+    expect(menuItems).toEqual(["Archived", "Schedules", "Add project", "Help and support"]);
+  });
+
+  it("keeps both shortcuts clear of the launcher on narrow phones", () => {
+    const container = mountControls({ width: 220 });
+    const box = (id: string) => queryButton(container, "sidebar-" + id).getBoundingClientRect();
+    expect(box("plugins").left).toBeGreaterThanOrEqual(box("usage").right);
+    expect(box("plugins").bottom).toBeLessThanOrEqual(box("search").top);
+    expect(box("more").right).toBeLessThanOrEqual(box("global-new-workspace").left);
+    expect(box("global-new-workspace").right).toBeLessThanOrEqual(
+      container.getBoundingClientRect().right,
+    );
   });
 
   it("keeps the plain Usage item in MoreSheet when Usage in sidebar is disabled and opens Usage", async () => {
@@ -136,7 +152,6 @@ describe("PhoneFloatingControls", () => {
       "Usage",
       "Archived",
       "Schedules",
-      "Plugins",
       "Add project",
       "Help and support",
     ]);

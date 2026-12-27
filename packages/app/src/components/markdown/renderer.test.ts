@@ -1369,6 +1369,15 @@ it("shows native SVG badges as alt text without reserving an image box", () => {
   expect(prepared.images).toEqual([]);
 });
 
+it("explains unavailable provider images without replacing authored descriptions", () => {
+  const url = "file:///C:/repo/tmp/screenshot.png";
+  const prepared = prepareMarkdownSource(`![Image](${url}) and ![Sign in](${url})`);
+  expect(prepared.render(new Map(), new Set([url]))).toBe("Image unavailable and Sign in");
+  expect(prepared.render(new Map([[url, "blob:shot"]]))).toBe(
+    "![Image](<blob:shot>) and ![Sign in](<blob:shot>)",
+  );
+});
+
 it("collapses images that fail to load or decode to their alt text", () => {
   const prepared = prepareMarkdownSource(
     "![Remote](https://example.com/broken.png) and ![Local](broken.png)",

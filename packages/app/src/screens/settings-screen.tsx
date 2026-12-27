@@ -11,7 +11,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
 import {
   Alert,
-  useWindowDimensions,
   Platform,
   Pressable,
   ScrollView,
@@ -25,6 +24,7 @@ import { resolveDesktopSidebarWidth } from "@/components/desktop-sidebar-layout"
 import { usePanelStore } from "@/stores/panel-store";
 import { useNavigation, useRouter } from "expo-router";
 import { useFocusEffect, usePreventRemove } from "expo-router/react-navigation";
+import { useContentArea } from "@/shell-layout";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -1355,12 +1355,12 @@ function SettingsSidebar({
   const insets = useSafeAreaInsets();
   const isCompact = useIsCompactFormFactor();
   const isDesktop = layout === "desktop";
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: contentAreaWidth } = useContentArea();
   const requestedWidth = usePanelStore((state) => state.sidebarWidth);
   const setSidebarWidth = usePanelStore((state) => state.setSidebarWidth);
   const width = resolveDesktopSidebarWidth({
     requestedWidth,
-    viewportWidth: windowWidth - insets.left - insets.right,
+    viewportWidth: contentAreaWidth,
   });
   const startWidth = useRef(width);
   const pendingWidth = useRef(width);
@@ -1380,7 +1380,7 @@ function SettingsSidebar({
         .onUpdate((event) => {
           pendingWidth.current = resolveDesktopSidebarWidth({
             requestedWidth: startWidth.current + event.translationX,
-            viewportWidth: windowWidth - insets.left - insets.right,
+            viewportWidth: contentAreaWidth,
           });
           setPreviewWidth(pendingWidth.current);
         })
@@ -1389,7 +1389,7 @@ function SettingsSidebar({
           setResizePressed(false);
           setPreviewWidth(null);
         }),
-    [width, windowWidth, insets.left, insets.right, setSidebarWidth],
+    [width, contentAreaWidth, setSidebarWidth],
   );
   const actionItemStyle = useMemo(
     () => makeSidebarItemStyle({ isCompact, isSelected: false }),
@@ -1403,13 +1403,13 @@ function SettingsSidebar({
   const outerContainerStyle = useMemo(
     () => [
       isDesktop ? sidebarStyles.desktopContainer : sidebarStyles.mobileContainer,
-      isDesktop ? { width: (previewWidth ?? width) + insets.left } : null,
+      isDesktop ? { width: previewWidth ?? width } : null,
     ],
-    [isDesktop, width, previewWidth, insets.left],
+    [isDesktop, width, previewWidth],
   );
   const innerContainerStyle = useMemo(
-    () => [{ flex: 1 }, isDesktop ? { paddingTop: insets.top, paddingLeft: insets.left } : null],
-    [insets.top, insets.left, isDesktop],
+    () => [{ flex: 1 }, isDesktop ? { paddingTop: insets.top } : null],
+    [insets.top, isDesktop],
   );
   let selectedSectionId: SettingsSectionSlug | null = null;
   if (view.kind === "section") {

@@ -2,7 +2,6 @@ import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plug
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { AutoResumeScreen } from "./client/screen";
 import { ProviderSettingsScreen } from "./client/settings";
-import { registerQueuePills } from "./client/register-queue";
 import { registerResumePills } from "./client/register-resume-pill";
 import { registerResumeNoticeRenderer } from "./client/resume-notice";
 import { messages } from "./client/messages";
@@ -38,11 +37,9 @@ export default function contribute(client: PluginClientContext) {
     Component: AutoResumeItem,
   });
   const removeNoticeRenderer = registerResumeNoticeRenderer(client);
-  const removeQueuePills = registerQueuePills(client);
   const removeResumePills = registerResumePills(client);
   return async () => {
     removeResumePills();
-    removeQueuePills();
     await removeNoticeRenderer();
     await removeSettings();
     await removeSidebarItem();

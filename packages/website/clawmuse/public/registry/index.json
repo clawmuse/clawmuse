@@ -82,11 +82,11 @@
     {
       "id": "clawmuse/usage-auto-resume",
       "name": "Usage Auto Resume",
-      "description": "Continue the same conversation after Claude’s five-hour limit or another supported subscription limit resets. Queue follow-ups while you wait.",
+      "description": "Automatically continue conversations after Claude, Codex or Antigravity quota resets. The optional follow-up queue button is off by default.",
       "translations": {
         "zh-CN": {
           "name": "额度恢复自动续跑",
-          "description": "Claude 五小时额度用尽后，等待重置并确认额度恢复，在原会话自动继续；也支持 Codex 和 Antigravity，可在等待期间添加补充消息。"
+          "description": "Claude、Codex 或 Antigravity 订阅额度恢复后，自动继续原会话。补充队列入口默认关闭，可在插件设置中开启。"
         }
       },
       "license": "MIT",
@@ -100,20 +100,20 @@
       },
       "repository": {
         "url": "https://github.com/endvin/clawmuse-plugins",
-        "commit": "119588e865ace4390010603726b72143a06ea55a"
+        "commit": "e41484f54306c593fe1affd9b77c8bce225846ba"
       },
       "artifact": {
         "kind": "git",
         "remote": "https://github.com/endvin/clawmuse-plugins.git",
-        "commit": "119588e865ace4390010603726b72143a06ea55a",
+        "commit": "e41484f54306c593fe1affd9b77c8bce225846ba",
         "pluginPath": "usage-auto-resume"
       },
       "media": [
-        "https://raw.githubusercontent.com/endvin/clawmuse-plugins/119588e865ace4390010603726b72143a06ea55a/usage-auto-resume/assets/auto-resume.png"
+        "https://raw.githubusercontent.com/endvin/clawmuse-plugins/e41484f54306c593fe1affd9b77c8bce225846ba/usage-auto-resume/assets/auto-resume.png"
       ],
       "submittedAt": "2026-12-11T08:44:47Z",
-      "reviewedAt": "2026-12-25T01:50:42Z",
-      "updatedAt": "2026-12-25T01:50:42Z",
+      "reviewedAt": "2026-12-27T13:11:23Z",
+      "updatedAt": "2026-12-27T13:11:23Z",
       "publishedAt": "2026-12-11T08:44:47Z"
     },
     {
@@ -157,5 +157,5 @@
     }
   ],
   "featured": ["clawmuse/device-preview"],
-  "generatedAt": "2026-12-25T01:50:42Z"
+  "generatedAt": "2026-12-27T13:11:23Z"
 }

@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { Platform, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useMutation } from "@tanstack/react-query";
-import { useFetchQuery } from "@/data/query";
+import { useLocalQuery } from "@/data/query";
 import { StyleSheet } from "react-native-unistyles";
 import { SettingsCard, SettingsSection } from "@/components/settings";
 import { Field } from "@/components/ui/form-field";
@@ -24,7 +24,7 @@ function AppleVoiceInputSettings() {
   const { t } = useTranslation();
   const { settings, updateSettings, isLoading } = useAppSettings();
   const voice = useVoiceOptional();
-  const available = useFetchQuery({
+  const available = useLocalQuery({
     queryKey: ["apple-speech-available"],
     queryFn: isAppleInputAvailable,
     dataShape: "value",

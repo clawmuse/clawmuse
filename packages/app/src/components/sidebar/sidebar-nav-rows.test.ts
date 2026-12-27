@@ -38,6 +38,12 @@ describe("resolveOpenNewWorkspaceRoute", () => {
     useSessionStore.getState().clearSession(SERVER_ID);
   });
 
+  it("uses the newly selected computer even before its list renders, dropping the previous project", () => {
+    expect(
+      resolveOpenNewWorkspaceRoute(useSessionStore.getState(), SERVER_ID, "ws-1", ["other"]),
+    ).toEqual(buildNewWorkspaceRoute({ serverId: "other" }));
+  });
+
   it("reads the latest active workspace from session state without subscription", () => {
     seedSessionWorkspaces(
       SERVER_ID,

@@ -7,7 +7,11 @@ import type {
   PluginUpdateProposal,
 } from "@getpaseo/protocol/messages";
 import { patchDaemonConfig } from "@/data/daemon-config";
-import { pluginListQueryKey, pluginUpdatesQueryKey } from "@/plugins/plugin-list";
+import {
+  invalidateHostPlugins,
+  pluginListQueryKey,
+  pluginUpdatesQueryKey,
+} from "@/plugins/plugin-list";
 import { pluginErrorText } from "./error-text";
 
 export type PluginOperationKind =
@@ -255,6 +259,10 @@ async function installInOrder(
     } catch (cause) {
       settle({ serverId, subject, status: "failed", error: pluginErrorText(cause) });
     }
+  }
+  // Another client may have installed the plugin since the host picker opened.
+  if (outcomes.some((outcome) => outcome.status === "failed")) {
+    invalidateHostPlugins(access.queryClient, serverId);
   }
   return outcomes;
 }

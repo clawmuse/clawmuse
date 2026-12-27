@@ -645,17 +645,18 @@ export const ptBR: TranslationResources = {
       noMicrophone: "Conecte um microfone e tente novamente.",
       permissionDenied: "Permita o acesso ao microfone e tente novamente.",
       startFailed: "Não foi possível iniciar o ditado. Tente novamente.",
-      paused: "Microfone interrompido. Aguardando para retomar…",
-      start: "Iniciar ditado por voz",
       cancel: "Cancelar ditado",
+      discard: "Descartar gravação",
       retry: "Tentar ditado novamente",
       insert: "Inserir transcrição",
       insertAndSend: "Inserir transcrição e enviar",
-      failed: "Falha no ditado: {{error}}",
-      failedRetry: "Falha no ditado. Toque para tentar novamente.",
+      transcriptionFailed: "Falha na transcrição",
+      transcriptionFailedReason: "Falha na transcrição: {{reason}}",
+      recordingInterrupted: "Gravação interrompida",
+      recordingPaused: "Gravação pausada",
       empty: {
-        noAudio: "Nenhum áudio foi gravado. Outro app está usando o microfone?",
-        noTranscript: "Nenhuma transcrição foi retornada. Toque para tentar novamente.",
+        noTranscript: "Nenhuma fala detectada",
+        noAudio: "Nenhum áudio captado",
       },
     },
     contentTranslation: {
@@ -1005,6 +1006,8 @@ export const ptBR: TranslationResources = {
       fileUploaded: "Arquivo enviado",
       pasteFileFailed: "Falha ao colar o arquivo: {{reason}}",
       uploadingFile: "Enviando arquivo…",
+      startFailedTitle: "Falha ao iniciar o terminal",
+      directoryUnavailable: "Diretório do workspace não encontrado.",
     },
     sheet: {
       openAsTab: "Abrir como aba",
@@ -1138,7 +1141,6 @@ export const ptBR: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "O caminho do workspace ainda não está disponível",
         branchNameUnavailable: "Nome da branch indisponível",
-        terminalQueued: "Preparando workspace, abrindo terminal quando estiver pronto...",
         workspacePathCopiedLabel: "Caminho do workspace",
         branchNameCopiedLabel: "Nome da branch",
       },
@@ -1708,9 +1710,6 @@ export const ptBR: TranslationResources = {
     plugins: {
       title: "Plugins",
     },
-    workspaces: {
-      title: "Espaços de trabalho",
-    },
     host: {
       noHost: "Nenhum host",
       switchTitle: "Trocar host",
@@ -2239,6 +2238,7 @@ export const ptBR: TranslationResources = {
     chooseModelForCommands: "Selecione um modelo para ver os comandos",
   },
   loadOlderHistory: {
+    action: "Carregar anteriores",
     failed: "Não foi possível carregar o histórico mais antigo",
   },
   imageAttachmentPicker: {
@@ -3136,6 +3136,7 @@ export const ptBR: TranslationResources = {
   },
   turnSummary: {
     details: "Ver detalhes do turno",
+    partial: "Parcial",
     sentBy: "Enviado por {{name}}",
     showMore: "Mostrar mais",
     showLess: "Mostrar menos",

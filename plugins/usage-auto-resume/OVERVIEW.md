@@ -18,4 +18,4 @@ The plugin reads agent state, recent notices, provider configuration and CLI cre
 
 New messages, active turns, archived agents and pending permissions cancel resumes. Unverified Codex/Claude authentication or usage waits. Reservations survive restarts. Checks start when the plugin loads on hosts with a dedicated plugin connection. Older hosts wait for an agent event or for you to open Auto Resume. Subagent continuation depends on the parent's tools.
 
-ClawMuse adds a durable text queue: save follow-ups while quota is exhausted; the existing continue prompt completes first, then queued messages run one turn at a time. Manage the queue from the composer or Auto Resume.
+The follow-up queue button is off by default. Turn on **Show follow-up queue** in the plugin settings to save text beside the chat input. After quota resets, the original task finishes first, then follow-ups run in order. Hiding the button keeps saved tasks and their schedules in **Auto Resume**.

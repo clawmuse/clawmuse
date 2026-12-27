@@ -1449,10 +1449,12 @@ test.describe("Settings i18n", () => {
     await withWorkspace({ prefix: "settings-i18n-" });
 
     await gotoAppShell(page);
-    const workspacesTitle = page.getByTestId("sidebar-workspaces-section-header-title");
-    await expect(workspacesTitle).toHaveText("Workspaces", { timeout: 30_000 });
+    const displayPreferences = page.getByTestId("sidebar-display-preferences-menu");
+    await expect(displayPreferences).toHaveAccessibleName("Display preferences", {
+      timeout: 30_000,
+    });
 
-    await test.step("French translates the sidebar Workspaces header and tooltip", async () => {
+    await test.step("French translates the sidebar display button and tooltip", async () => {
       await openSettings(page);
       await openSettingsSection(page, "general");
       await page.getByRole("button", { name: "System", exact: true }).click();
@@ -1460,9 +1462,9 @@ test.describe("Settings i18n", () => {
       await expect(page.getByRole("navigation", { name: "Paramètres" })).toBeVisible();
 
       await gotoAppShell(page);
-      await expect(workspacesTitle).toHaveText("Espaces de travail", { timeout: 30_000 });
-      const displayPreferences = page.getByLabel("Préférences d’affichage", { exact: true });
-      await expect(displayPreferences).toBeVisible();
+      await expect(displayPreferences).toHaveAccessibleName("Préférences d’affichage", {
+        timeout: 30_000,
+      });
       await displayPreferences.hover();
       await expect(page.getByRole("tooltip")).toHaveText("Préférences d’affichage");
 

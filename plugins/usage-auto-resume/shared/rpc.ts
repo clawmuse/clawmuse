@@ -19,16 +19,22 @@ export const ScheduledJobSchema = z.object({
 
 export type ScheduledJob = z.infer<typeof ScheduledJobSchema>;
 
+const ScheduleSnapshotSchema = z.object({
+  jobs: z.array(ScheduledJobSchema),
+  showQueue: z.boolean().optional(),
+});
+export type ScheduleSnapshot = z.infer<typeof ScheduleSnapshotSchema>;
+
 export const listScheduledRpc = defineRpc({
   name: "auto-resume.list",
   input: z.object({}),
-  output: z.object({ jobs: z.array(ScheduledJobSchema) }),
+  output: ScheduleSnapshotSchema,
 });
 
 export const scheduledJobsSubscription = defineSubscription({
   name: "auto-resume.jobs.watch",
   input: z.object({}),
-  event: z.object({ jobs: z.array(ScheduledJobSchema) }),
+  event: ScheduleSnapshotSchema,
 });
 
 export const setEnabledRpc = defineRpc({

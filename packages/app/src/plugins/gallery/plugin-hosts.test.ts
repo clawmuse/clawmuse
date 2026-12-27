@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { installedListingId } from "./listing";
 import {
   defaultInstallHosts,
   describeHostFailures,
@@ -10,6 +11,7 @@ import {
   pluginExceptions,
   pluginHostActions,
   pluginsAcrossHosts,
+  pluginsByListing,
   pluginsOnOtherHosts,
   resolvePluginScope,
   type PluginHost,
@@ -105,6 +107,71 @@ describe("pluginsAcrossHosts", () => {
       listingId: "acme/notes",
       source: "acme/notes",
     });
+  });
+});
+
+describe("Auto Resume in the gallery", () => {
+  const id = "usage-auto-resume";
+  const listingId = "clawmuse/usage-auto-resume";
+  const local = localPlugin(id);
+  const dev = pluginHost("dev", [
+    copyOf({ ...local, installation: { identity: { kind: "directory", path: local.path } } }),
+  ]);
+  const empty = pluginHost("empty");
+
+  it("excludes the existing directory from installation without changing its source", () => {
+    const group = [dev, empty];
+    const plugins = pluginsAcrossHosts(group);
+    const entry = pluginsByListing(plugins).get(listingId);
+    const installable = { listingId, source: listingId };
+    expect(installHostState(dev, installable, entry)).toBe("installed");
+    expect(
+      defaultInstallHosts({ hosts: group, scope: { kind: "all" }, installable, entry }),
+    ).toEqual(["empty"]);
+    expect(entry?.source).toBe(listingId);
+    expect(installedListingId(entry!.copies[0]!.plugin)).toBeUndefined();
+    expect(plugins[0]?.source).toBeUndefined();
+    expect(plugins[0]?.listingId).toBeUndefined();
+  });
+
+  it("keeps local copies out of marketplace actions even alongside registry installs", () => {
+    const registry = pluginHost("registry", [copyOf(listedPlugin(listingId, { id }))]);
+    const group = [dev, registry, empty];
+    const plugins = pluginsAcrossHosts(group);
+    const entry = pluginsByListing(plugins).get(listingId)!;
+    const actions = pluginHostActions(entry, group);
+    expect(names(actions.install)).toEqual(["empty"]);
+    expect(copyNames(actions.remove)).toEqual(["registry"]);
+    expect(copyNames(actions.turnOff)).toEqual(["registry"]);
+    expect(copyNames(pluginHostActions(plugins[0]!, group).remove)).toEqual(["dev", "registry"]);
+  });
+
+  it("does not offer a retry for a disabled copy without source metadata", () => {
+    const off = pluginHost("off", [copyOf({ ...local, enabled: false, status: "disabled" })]);
+    const group = [off, empty];
+    const entry = pluginsByListing(pluginsAcrossHosts(group)).get(listingId)!;
+    expect(
+      defaultInstallHosts({
+        hosts: group,
+        scope: { kind: "host", host: off },
+        installable: entry,
+        entry,
+        failedOn: ["off"],
+      }),
+    ).toEqual([]);
+    expect(pluginHostActions(entry, group).turnOn).toEqual([]);
+    expect(pluginsByListing(pluginsAcrossHosts([box, empty])).has(listingId)).toBe(false);
+  });
+
+  it("prefers a registry install under another ID only on the host that has it", () => {
+    const alias = listedPlugin(listingId, { id: "auto-resume-marketplace" });
+    const both = pluginHost("both", [copyOf(alias), ...dev.copies]);
+    const group = [dev, both, empty];
+    const entry = pluginsByListing(pluginsAcrossHosts(group)).get(listingId)!;
+    expect(entry.copies.find((copy) => copy.host === both)?.plugin).toBe(alias);
+    expect(entry.copies).toHaveLength(2);
+    expect(names(pluginHostActions(entry, group).install)).toEqual(["empty"]);
+    expect(copyNames(pluginHostActions(entry, group).remove)).toEqual(["both"]);
   });
 });
 

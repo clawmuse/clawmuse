@@ -18,6 +18,7 @@ import {
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useOpenNewWorkspace } from "@/hooks/use-open-new-workspace";
 import { useImportSession } from "@/hooks/use-import-session";
+import { useIsMobilePanelActive } from "@/mobile-panels/settled-panel";
 import { ClawMuseAccountButton } from "@/clawmuse/account-button";
 import { AiAgentArchiveButton } from "@/components/ai-agent-archive";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
@@ -29,11 +30,29 @@ interface MobileHomeProps {
 
 export function MobileHomeScreen(props: MobileHomeProps) {
   const focused = useIsFocused();
+  const covered = useIsMobilePanelActive("agent-list");
   if (!focused) return <View style={styles.container} />;
   return (
-    <SidebarModelProvider>
+    <SidebarModelProvider active={!covered}>
       <MobileHomeContent {...props} />
     </SidebarModelProvider>
+  );
+}
+
+// The button follows the current host even when Home's list is covered.
+// Keep that subscription out of the list's parent.
+function HomeNewWorkspaceButton({ bottomInset }: { bottomInset: number }) {
+  const { t } = useTranslation();
+  const openNewWorkspace = useOpenNewWorkspace();
+  return (
+    <FloatingActionButton
+      icon={SquarePen}
+      accessibilityLabel={t("newWorkspace.title")}
+      onPress={openNewWorkspace}
+      bottomInset={bottomInset}
+      variant="primary"
+      testID="mobile-home-new-workspace"
+    />
   );
 }
 
@@ -41,7 +60,6 @@ function MobileHomeContent({ supportContent, showSignIn }: MobileHomeProps) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const model = useSidebarModel();
-  const openNewWorkspace = useOpenNewWorkspace();
   const openAddProject = useOpenAddProject();
   const importSession = useImportSession();
   const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
@@ -107,14 +125,7 @@ function MobileHomeContent({ supportContent, showSignIn }: MobileHomeProps) {
             listFooterComponent={listFooter}
           />
         )}
-        <FloatingActionButton
-          icon={SquarePen}
-          accessibilityLabel={t("newWorkspace.title")}
-          onPress={openNewWorkspace}
-          bottomInset={insets.bottom}
-          variant="primary"
-          testID="mobile-home-new-workspace"
-        />
+        <HomeNewWorkspaceButton bottomInset={insets.bottom} />
       </View>
       {importSession.sheet}
     </View>

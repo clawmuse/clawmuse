@@ -13,7 +13,8 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
+import { useLocalQuery } from "@/data/query";
 import { useHostRuntimeClient, getHostRuntimeStore } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
@@ -32,13 +33,10 @@ function useRemoteAccess(serverId: string, onPendingAppear?: () => void) {
   const [hasActiveInvitation, setHasActiveInvitation] = useState(false);
   const knownPendingIdsRef = useRef<Set<string> | null>(null);
   const pendingIdsBeforeInviteRef = useRef<Set<string> | null>(null);
-  const state = useFetchQuery({
+  const state = useHostQuery({
+    serverId,
     queryKey: ["remote-access", serverId],
-    queryFn: async () => {
-      if (!client) throw new Error(t("remoteAccess.disconnected"));
-      return (await client.getRemoteAccessState()).state;
-    },
-    enabled: Boolean(client?.isConnected),
+    read: async (hostClient) => (await hostClient.getRemoteAccessState()).state,
     refetchInterval: hasActiveInvitation ? 1000 : 2000,
     dataShape: "value",
     staleTimeMs: 0,
@@ -311,7 +309,7 @@ function InvitationLink({
   model: AccessModel;
 }) {
   const { t } = useTranslation();
-  const qr = useFetchQuery({
+  const qr = useLocalQuery({
     queryKey: ["remote-access-qr", url],
     queryFn: () => QRCode.toString(url, { type: "svg", errorCorrectionLevel: "M", margin: 1 }),
     dataShape: "value",

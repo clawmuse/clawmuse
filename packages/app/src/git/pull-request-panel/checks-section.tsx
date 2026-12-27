@@ -1,3 +1,4 @@
+import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
 import { useCallback, useMemo } from "react";
 import { Pressable, Text, View, type GestureResponderEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -67,8 +68,16 @@ export function ChecksSection({
   onAddLogsToChat,
 }: ChecksSectionProps) {
   const { t } = useTranslation();
+  const surfaceStyles = useSidebarSurfaceStyles();
   const summary = useMemo(() => summarizeChecks(checks, t), [checks, t]);
   const { collapsedGroups, toggle: handleToggleGroup } = useCheckGroupState();
+  const headerPressableStyle = useCallback(
+    ({ hovered }: { hovered?: boolean }) => [
+      styles.header,
+      Boolean(hovered) && surfaceStyles.hover,
+    ],
+    [surfaceStyles.hover],
+  );
 
   return (
     <View testID="pr-pane-checks">
@@ -180,6 +189,14 @@ function CheckRow({
   onAddLogsToChat: (check: PrPaneCheck) => void;
 }) {
   const { t } = useTranslation();
+  const surfaceStyles = useSidebarSurfaceStyles();
+  const rowPressableStyle = useCallback(
+    ({ hovered }: { hovered?: boolean }) => [
+      sectionKitStyles.checkRow,
+      Boolean(hovered) && surfaceStyles.hover,
+    ],
+    [surfaceStyles.hover],
+  );
   const handlePress = useCallback(() => {
     void openForgeUrl(check.url);
   }, [check.url]);
@@ -222,14 +239,6 @@ function CheckRow({
   );
 }
 
-function headerPressableStyle({ hovered }: { hovered?: boolean }) {
-  return [styles.header, Boolean(hovered) && styles.hoverable];
-}
-
-function rowPressableStyle({ hovered }: { hovered?: boolean }) {
-  return [sectionKitStyles.checkRow, Boolean(hovered) && styles.hoverable];
-}
-
 const styles = StyleSheet.create((theme) => ({
   header: {
     flexDirection: "row",
@@ -267,9 +276,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.foregroundMuted,
-  },
-  hoverable: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
   },
   addButton: {
     paddingHorizontal: theme.spacing[1],

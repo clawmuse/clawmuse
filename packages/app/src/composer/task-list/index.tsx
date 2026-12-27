@@ -7,21 +7,25 @@ import { TaskListRow } from "@/components/task-list-row";
 import type { TodoEntry } from "@/types/stream";
 
 export const AgentTaskList = memo(function AgentTaskList({
+  targetKey,
   tasks,
   rail = false,
 }: {
+  targetKey?: string;
   tasks: TodoEntry[] | undefined;
   /** Inside the composer's action rail — see `ComposerTrackPill`'s `rail`. */
   rail?: boolean;
 }) {
   if (!tasks?.length) return null;
-  return <TaskListCard tasks={tasks} rail={rail} />;
+  return <TaskListCard targetKey={targetKey} tasks={tasks} rail={rail} />;
 });
 
 const TaskListCard = memo(function TaskListCard({
+  targetKey,
   tasks,
   rail,
 }: {
+  targetKey?: string;
   tasks: TodoEntry[];
   rail: boolean;
 }) {
@@ -37,6 +41,7 @@ const TaskListCard = memo(function TaskListCard({
 
   return (
     <ComposerTrackPill
+      targetKey={targetKey}
       testID="agent-task-list-header"
       segments={segments}
       panelTitle={t("message.todo.title")}

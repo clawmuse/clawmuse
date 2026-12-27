@@ -74,7 +74,8 @@ export class VoiceSessions {
     const existing = this.sources.get(source);
     if (existing?.closing) return existing.owner.release().then(() => this.handleMessage(message));
     const active = existing ?? this.startSource(source);
-    const dispatch = () => (active.closing ? undefined : this.dispatch(active, message));
+    const dispatch = () =>
+      active.closing ? this.emitClosingDictationError(message) : this.dispatch(active, message);
     const pending = (
       message.type === "set_voice_mode" ? active.controlTail : Promise.resolve()
     ).then(dispatch);
@@ -128,6 +129,35 @@ export class VoiceSessions {
       .catch((error) =>
         this.options.logger.error({ err: error }, "Failed to release voice source"),
       );
+  }
+
+  private async emitClosingDictationError(message: VoiceMessage): Promise<void> {
+    if (
+      message.type !== "dictation_stream_start" &&
+      message.type !== "dictation_stream_chunk" &&
+      message.type !== "dictation_stream_finish"
+    ) {
+      return;
+    }
+    let owner: OwnedOperation;
+    try {
+      owner = this.delivery.operation(isVoiceOutput, () => {});
+    } catch {
+      // Socket is already detached/closed; nothing can be delivered.
+      return;
+    }
+    try {
+      owner.emit({
+        type: "dictation_stream_error",
+        payload: {
+          dictationId: message.dictationId,
+          error: "Voice session is closing",
+          retryable: true,
+        },
+      });
+    } finally {
+      await owner.release();
+    }
   }
 
   private async setAssistantMode(

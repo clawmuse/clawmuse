@@ -24,6 +24,7 @@ const TAILNET = { hostPort: "100.101.102.103:6767", useTls: false };
 
 const RELAY_ONLY: InviteEndpoints = {
   admission: null,
+  current: true,
   relayPairingUrl: OFFER_URL,
   canEnableRelay: false,
   directEndpoints: [],

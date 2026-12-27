@@ -3,7 +3,6 @@ import type {
   ResolvedSidebarRowVisibility,
   SidebarRowVisibility,
 } from "@/components/sidebar/sidebar-group-visibility";
-import type { SidebarItemKind } from "@/components/sidebar/sidebar-metrics";
 import type { SidebarSort } from "@/components/sidebar/sidebar-sort";
 import type { StatusBucket } from "@/hooks/sidebar-status-view-model";
 import type { PinnedSidebarKeys } from "@/hooks/use-sidebar-pins";
@@ -21,7 +20,7 @@ import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
 export type WorkspaceRef = Pick<SidebarWorkspaceEntry, "serverId" | "workspaceId">;
 
 export type Fold =
-  | { kind: "pinned" | "workspaces" }
+  | { kind: "pinned" }
   | { kind: "project"; viewKey: string }
   | { kind: "group"; key: string };
 
@@ -68,7 +67,6 @@ export interface Header {
   chevron: "afterTitle" | "adaptive" | "trailing";
   ruled?: boolean;
   showRule?: boolean;
-  displayMenu: boolean;
   create: CreateTarget | null;
   menu: ProjectHeaderMenu | null;
   testID: string;
@@ -96,11 +94,6 @@ export type Block =
   | { kind: "empty"; view: "clearFilters" | "addOrImport" | "loading" }
   | { kind: "create"; target: Extract<CreateTarget, { kind: "inProject" }> };
 
-export interface SectionBodySpacing {
-  first: SidebarItemKind;
-  last?: SidebarItemKind;
-}
-
 export interface SidebarSection {
   /** Namespaced UI identity, separate from persisted fold keys. */
   key: string;
@@ -113,7 +106,6 @@ export interface SidebarSection {
   rows: SectionRowVisibility | null;
   body: readonly Block[];
   layout: "section" | "group";
-  bodySpacing?: SectionBodySpacing;
   accessibilityLabel?: string;
   testID?: string;
 }
@@ -141,8 +133,6 @@ export interface SidebarProjectionInput {
   /** False when a host predates the Created and Last prompt times. */
   workspaceSortSupported: boolean;
   pinnedCollapsed: boolean;
-  /** The Workspaces section is folded to its header, so none of its rows are reachable. */
-  workspacesCollapsed: boolean;
   collapsedProjectKeys: ReadonlySet<string>;
   collapsedWorkspaceGroupKeys: ReadonlySet<string>;
   t: TFunction;
@@ -156,7 +146,6 @@ export type ProjectionInput = SidebarProjectionInput & {
   allServerIds?: readonly string[];
   connected: ReadonlySet<string>;
   capabilities: ReadonlyMap<string, HostSidebarCapabilities>;
-  hasActiveFilter: boolean;
   sidebarFilterEmpty: boolean;
   isInitialLoad: boolean;
 };

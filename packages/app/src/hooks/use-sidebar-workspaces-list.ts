@@ -78,8 +78,7 @@ export function useSidebarWorkspacesList(options?: {
   const visibleHosts = useVisibleHosts();
   const allServerIds = useMemo(() => visibleHosts.map((h) => h.serverId), [visibleHosts]);
 
-  const storeHostFilters = useSidebarViewStore((state) => state.hostFilters);
-  const hostFilters = options?.hostFilters ?? storeHostFilters;
+  const hostFilters = useSidebarViewStore((state) => options?.hostFilters ?? state.hostFilters);
   const reconcileHostFilters = useSidebarViewStore((state) => state.reconcileHostFilters);
   const isActive = options?.enabled !== false;
   const isDemandActive = options?.demandEnabled ?? isActive;

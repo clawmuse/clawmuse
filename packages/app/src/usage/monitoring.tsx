@@ -3,10 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { StyleSheet } from "react-native-unistyles";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import type { UsageMonitoringMode, UsageMonitoringSource } from "@getpaseo/protocol/messages";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -26,15 +26,15 @@ function HostMonitoringSettings({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const compact = useIsCompactFormFactor();
   const queryClient = useQueryClient();
-  const client = useHostRuntimeClient(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
   const { patchConfig } = useDaemonConfig(serverId);
   const queryKey = ["usage-monitoring", serverId];
-  const query = useFetchQuery({
+  const query = useHostQuery({
+    serverId,
     queryKey,
     dataShape: "list",
     staleTimeMs: 60_000,
-    queryFn: async () => {
-      if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
+    read: async (client) => {
       const result = await client.getUsageMonitoring();
       if (result.error) throw new Error(result.error);
       return result.sources;
@@ -64,7 +64,12 @@ function HostMonitoringSettings({ serverId }: { serverId: string }) {
     (id: string, mode: UsageMonitoringMode) => mutate({ id, mode }),
     [mutate],
   );
-  if (query.isPending) return <Text style={styles.hint}>{t("providerUsage.loading")}</Text>;
+  if (query.isPending)
+    return (
+      <Text style={styles.hint}>
+        {isConnected ? t("providerUsage.loading") : t("workspace.terminal.hostDisconnected")}
+      </Text>
+    );
   if (query.isError) return <Alert variant="error" size="sm" description={query.error.message} />;
   return (
     <View style={styles.container} testID={`usage-monitoring-${serverId}`}>
@@ -78,7 +83,7 @@ function HostMonitoringSettings({ serverId }: { serverId: string }) {
           source={source}
           serverId={serverId}
           compact={compact}
-          pending={mutation.isPending}
+          pending={!isConnected || mutation.isPending}
           onChange={changeMode}
         />
       ))}

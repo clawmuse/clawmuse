@@ -71,6 +71,8 @@ export interface PluginHost {
 
 export interface HostCopy extends PluginCopy {
   host: PluginHost;
+  /** This copy blocks a duplicate install but can only be managed from Installed. */
+  listingConflict?: boolean;
 }
 
 /** One plugin and every ready host that has it. */
@@ -186,11 +188,35 @@ export function pluginsAcrossHosts(hosts: readonly PluginHost[]): PluginAcrossHo
     .sort((left, right) => sortName(left).localeCompare(sortName(right)));
 }
 
-/** Plugins by the directory listing they came from. */
+/** Copies that occupy a listing's install slot, including ClawMuse's pre-registry Auto Resume. */
 export function pluginsByListing(plugins: readonly PluginAcrossHosts[]) {
-  return new Map(
+  const byListing = new Map(
     plugins.flatMap((entry) => (entry.listingId ? [[entry.listingId, entry] as const] : [])),
   );
+  // The daemon rejects a duplicate runtime ID regardless of source or whether the plugin is on.
+  // Only Browse can offer the registry source. Keep the actual installation and Installed tab intact.
+  const listingId = "clawmuse/usage-auto-resume";
+  const existing = plugins.find((entry) => entry.id === "usage-auto-resume");
+  if (existing) {
+    const listed = byListing.get(listingId);
+    const byHost = new Map<string, HostCopy>();
+    for (const copy of existing.copies) {
+      byHost.set(copy.host.serverId, { ...copy, listingConflict: true });
+    }
+    // A registry install can have a custom ID on the same host as the old directory.
+    for (const copy of listed?.copies ?? []) {
+      if (installedListingId(copy.plugin) === listingId) byHost.set(copy.host.serverId, copy);
+    }
+    const copies = [...byHost.values()];
+    byListing.set(listingId, {
+      ...(listed ?? existing),
+      listingId,
+      source: listingId,
+      copies,
+      outdated: copies.filter((copy) => !copy.listingConflict && copy.update),
+    });
+  }
+  return byListing;
 }
 
 /** What can be installed: a directory listing, or a source from another host's copy. */
@@ -274,7 +300,7 @@ export function pluginExceptions(entry: PluginAcrossHosts) {
 
 /** The hosts each change to a plugin would reach. */
 export function pluginHostActions(entry: PluginAcrossHosts, hosts: readonly PluginHost[]) {
-  const copies = entry.copies.filter((copy) => copy.host.canManage);
+  const copies = entry.copies.filter((copy) => copy.host.canManage && !copy.listingConflict);
   return {
     install: hosts.filter((host) => installHostState(host, entry, entry) === "available"),
     update: entry.outdated,

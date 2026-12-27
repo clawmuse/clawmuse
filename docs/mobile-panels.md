@@ -90,8 +90,13 @@ a ShadowTree commit. What follows from that:
   pointer events, goes on a separate node.
 - Native `Animated` ignores the system Reduce Motion setting, so reduced motion is decided where a
   slide is planned (`getMobilePanelSlideStart`), for both drivers.
-- A docked panel keeps constant interpolations. A view that drops its native-driven style keeps the
-  last value the driver wrote.
+- Closed overlays rest offscreen in static layout (`left: -width` / `right: -width` inside an
+  `overflow: "hidden"` host), so both closed overlays and docked panels share `translateX = 0` and
+  `backdrop.opacity = 0` at position `0`. The native driver keeps one immutable
+  `Animated.multiply(progress, widthValue)` graph for the lifetime of `MobilePanelOverlay` and
+  never animates overlay container opacity, so `dock <-> overlay` transitions commit atomically in
+  Fabric without out-of-band native writes, dual-graph overwrites, or iOS `UIGlassEffect`
+  cold-launch breakage.
 
 ## Why one position
 
@@ -172,6 +177,11 @@ definition, no longer eligible to begin.
   terminals, code blocks, and diff scrollers. Native drawers and the wide overlay open from anywhere
   outside the iOS bottom home-indicator safe area. Horizontal-scroll ownership and the open-gesture
   blocker still take precedence.
+- Android reserves both edges for Back. On compact workspaces, the middle 200dp of the left edge
+  requests Android's gesture exclusion so the sidebar can track the finger. Elsewhere Android can
+  cancel the pan before delivering Back on release. React Native's Back event has no edge information,
+  so only a recent cancelled left-edge touch on the same panel revision can open the sidebar.
+  A cancellation alone must never open it. Preserve ordinary Back for the right edge and buttons.
 - A focused interactive surface may block panel-opening gestures through
   `useBlockMobilePanelOpenGestures`. Register only while the conflicting interaction is active and
   unregister when the surface is hidden or unfocused. The blocker never disables gestures that close

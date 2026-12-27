@@ -11,10 +11,10 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { PressRow } from "@/components/ui/press-row";
+import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
 import {
   SidebarGroupChevron,
   SidebarInlineChevron,
-  sidebarGroupStyles,
 } from "@/components/sidebar/sidebar-group-header";
 import { controlSizingForLayout } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -27,7 +27,7 @@ const LIST_INSET = 8;
 const EDGE_INSET = 16;
 
 /**
- * The header of a sidebar section: Pinned, Workspaces and Archived. A rule runs edge to edge on
+ * The header for Pinned or Archived. A rule runs edge to edge on
  * top of it, the title and actions sit on the rows' outer rails, and the whole bar collapses or
  * expands its section. Hover brightens the title and icon, and shows the chevron.
  *
@@ -107,6 +107,7 @@ export function SidebarSectionHeader({
   testID?: string;
 }) {
   const revealsWithoutHover = useRevealsWithoutHover();
+  const surfaceStyles = useSidebarSurfaceStyles();
   const [hovered, setHovered] = useState(false);
   const handleHoverIn = useCallback(() => setHovered(true), []);
   const handleHoverOut = useCallback(() => setHovered(false), []);
@@ -170,7 +171,7 @@ export function SidebarSectionHeader({
       hitSlop={hitSlop}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
-      highlightStyle={sidebarGroupStyles.headerPressed}
+      highlightStyle={surfaceStyles.selected}
       pressTestID={testID}
       contentStyle={styles.content}
       actions={actionSlot}
@@ -299,7 +300,7 @@ export function SidebarSectionBody({
   children,
 }: {
   first: SidebarItemKind;
-  /** Omit when the items end themselves, as the Workspaces groups do. */
+  /** Omit when the items provide their own end spacing. */
   last?: SidebarItemKind;
   opens?: "down" | "up";
   children: ReactNode;

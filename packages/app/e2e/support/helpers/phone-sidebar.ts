@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
- * The phone sidebar's floating controls: Search, Settings and More in a capsule, and the New
+ * The phone sidebar's floating controls: Search, Usage, Plugins, Settings and More in a capsule, and the New
  * workspace plus. The sidebar drawer has to be open.
  */
 export function phoneFloatingControls(page: Page): Locator {
@@ -62,17 +62,7 @@ export async function expectPhoneListOrder(page: Page, testIDs: readonly string[
     .toEqual(testIDs);
 }
 
-export function phonePluginsHeader(page: Page): Locator {
-  return page.locator('[data-testid="sidebar-plugins-header"]:visible');
-}
-
-/** Folds or unfolds the phone list's Plugins group from its header. */
-export async function togglePhonePlugins(page: Page): Promise<void> {
-  await phonePluginsHeader(page).click();
-}
-
-export async function expectPhonePluginsFolded(page: Page, folded: boolean): Promise<void> {
-  await expect(phonePluginsHeader(page)).toHaveAttribute("aria-expanded", String(!folded));
-  const rows = page.locator('[data-testid="sidebar-plugins"]:visible');
-  await expect(rows).toHaveCount(folded ? 0 : 1);
+export async function openPhonePluginsSheet(page: Page): Promise<void> {
+  await phoneFloatingControls(page).getByTestId("sidebar-plugins").click();
+  await expect(page.getByTestId("sidebar-plugins-sheet-content")).toBeVisible();
 }

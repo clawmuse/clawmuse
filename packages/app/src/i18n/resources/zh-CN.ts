@@ -955,17 +955,18 @@ export const zhCN: TranslationResources = {
       noMicrophone: "请连接麦克风，然后重试。",
       permissionDenied: "请允许访问麦克风，然后重试。",
       startFailed: "无法开始听写。请重试。",
-      paused: "麦克风已中断，正在等待恢复…",
-      start: "开始语音听写",
       cancel: "取消听写",
+      discard: "丢弃录音",
       retry: "重试听写",
       insert: "插入转写",
       insertAndSend: "插入转写并发送",
-      failed: "听写失败：{{error}}",
-      failedRetry: "听写失败。点按重试。",
+      transcriptionFailed: "转写失败",
+      transcriptionFailedReason: "转写失败：{{reason}}",
+      recordingInterrupted: "录音已中断",
+      recordingPaused: "录音已暂停",
       empty: {
-        noAudio: "未录到音频。是否有其他应用正在使用麦克风？",
-        noTranscript: "未返回转写文本。点按重试。",
+        noTranscript: "未检测到语音",
+        noAudio: "未录到音频",
       },
     },
     contentTranslation: {
@@ -1314,6 +1315,8 @@ export const zhCN: TranslationResources = {
       fileUploaded: "文件已上传",
       pasteFileFailed: "无法粘贴文件：{{reason}}",
       uploadingFile: "正在上传文件…",
+      startFailedTitle: "终端启动失败",
+      directoryUnavailable: "未找到工作区目录。",
     },
     sheet: {
       openAsTab: "作为标签页打开",
@@ -1443,7 +1446,6 @@ export const zhCN: TranslationResources = {
       toasts: {
         workspacePathUnavailable: "工作区路径尚不可用",
         branchNameUnavailable: "分支名称不可用",
-        terminalQueued: "正在准备工作区，终端准备好后会打开...",
         workspacePathCopiedLabel: "工作区路径",
         branchNameCopiedLabel: "分支名称",
       },
@@ -1984,9 +1986,6 @@ export const zhCN: TranslationResources = {
     plugins: {
       title: "插件",
     },
-    workspaces: {
-      title: "工作区",
-    },
     host: {
       noHost: "没有主机",
       switchTitle: "切换主机",
@@ -2511,6 +2510,7 @@ export const zhCN: TranslationResources = {
     chooseModelForCommands: "选择模型以查看命令",
   },
   loadOlderHistory: {
+    action: "加载更早内容",
     failed: "无法加载更早历史",
   },
   imageAttachmentPicker: {
@@ -3379,6 +3379,7 @@ export const zhCN: TranslationResources = {
   },
   turnSummary: {
     details: "查看轮次详情",
+    partial: "部分",
     sentBy: "由 {{name}} 发送",
     showMore: "展开",
     showLess: "收起",

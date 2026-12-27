@@ -29,6 +29,12 @@ vi.mock("@react-native-async-storage/async-storage", () => {
 // Only host transport/settings are adapters; React and Query cache/observers run unchanged.
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => true,
+  useHostRuntimeConnectionStatus: () => "online",
+  useHostRuntimeConnectionStatuses: (ids: string[]) => new Map(ids.map((id) => [id, "online"])),
+  useHostRuntimeStore: () => ({
+    getClient: () => ({ listUsageReports }),
+    getSnapshot: () => ({ connectionStatus: "online" }),
+  }),
   useHostRuntimeClient: () => ({ observeEvents: () => feed }),
   getHostRuntimeStore: () => ({ getClient: () => ({ listUsageReports }) }),
 }));

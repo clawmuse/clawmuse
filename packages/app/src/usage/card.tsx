@@ -14,6 +14,7 @@ import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { TFunction } from "i18next";
 import { useCallback } from "react";
 import { UsageBalanceBar } from "./balance-bar";
@@ -78,6 +79,7 @@ export function UsageCard({
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const revealsWithoutHover = useRevealsWithoutHover();
+  const isConnected = useHostRuntimeIsConnected(serverId);
   const { refresh, refreshState } = useReportRefresh(serverId, entry, agentId);
   // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
   const showsFreshnessInline = revealsWithoutHover || !refreshable || entry.sourceId === "copilot";
@@ -146,6 +148,7 @@ export function UsageCard({
             retained={retained}
             deferredRetryAt={deferredRetryAt}
             refreshState={refreshState}
+            disabled={!isConnected}
             onRefresh={refresh}
             compact={isCompact}
           />
@@ -375,6 +378,7 @@ function UsageRefreshButton({
   retained,
   deferredRetryAt,
   refreshState,
+  disabled,
   onRefresh,
   compact,
 }: {
@@ -383,31 +387,35 @@ function UsageRefreshButton({
   retained: boolean;
   deferredRetryAt: string | null;
   refreshState: UsageRefresh;
+  disabled: boolean;
   onRefresh: () => void;
   compact: boolean;
 }) {
   const { t } = useTranslation();
   const isPending = refreshState === "pending";
   const iconSize = paneContentToolbarIconSize(compact);
-  const freshness = useMemo(
-    () => (
-      <UsageFreshness
-        successfulAt={successfulAt}
-        retained={retained}
-        deferredRetryAt={deferredRetryAt}
-        style={styles.tooltipText}
-        testID="usage-freshness-tooltip"
-      />
-    ),
-    [successfulAt, retained, deferredRetryAt],
+  const tooltip = useMemo(
+    () =>
+      disabled && !isPending ? (
+        <Text style={styles.tooltipText}>{t("workspace.terminal.hostDisconnected")}</Text>
+      ) : (
+        <UsageFreshness
+          successfulAt={successfulAt}
+          retained={retained}
+          deferredRetryAt={deferredRetryAt}
+          style={styles.tooltipText}
+          testID="usage-freshness-tooltip"
+        />
+      ),
+    [deferredRetryAt, disabled, isPending, retained, successfulAt, t],
   );
   return (
     <ToolbarButton
       label={`${t("providerUsage.refresh")} ${sourceName}`}
-      tooltip={freshness}
+      tooltip={tooltip}
       tooltipSide="top"
       compact={compact}
-      disabled={isPending}
+      disabled={isPending || disabled}
       onPress={onRefresh}
       style={compact ? styles.refreshButtonCompact : styles.refreshButton}
       testID="usage-refresh"

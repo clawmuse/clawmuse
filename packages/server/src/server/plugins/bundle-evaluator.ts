@@ -27,9 +27,11 @@ function runtimeRequire(name: string): unknown {
   return nodeRequire(name);
 }
 
-export function evaluateBundle(bundle: string): PluginServerContribution {
-  const evaluate: (source: string) => unknown = globalThis.eval;
-  const factory = evaluate(bundle);
+export function evaluateBundle(bundle: string, pluginConsole = console): PluginServerContribution {
+  const evaluate = new Function("console", `return (\n${bundle}\n);`) as (
+    pluginConsole: Console,
+  ) => unknown;
+  const factory = evaluate(pluginConsole);
   if (typeof factory !== "function") throw new Error("Plugin server bundle is not executable");
   const exports = factory(runtimeRequire);
   const setup =

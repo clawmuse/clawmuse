@@ -1,7 +1,9 @@
 import React, {
   createContext,
+  memo,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -12,6 +14,8 @@ import React, {
 } from "react";
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { isNative } from "@/constants/platform";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
 import {
   filterWorkspacesByLabels,
@@ -315,11 +319,13 @@ export interface SidebarModel {
 
 export interface SidebarVisualSnapshot {
   projection: SidebarProjection;
+  displayedHostFilters: readonly string[];
   scrollResetVersion: number;
 }
 
 export interface SidebarListMeta {
   entriesStore: SidebarEntriesStore;
+  hasActiveHostFilter: boolean;
   isInitialLoad: boolean;
   isRevalidating: boolean;
   refreshAll: () => void;
@@ -382,10 +388,12 @@ function createSidebarModelStores(): SidebarModelStores {
     }),
     visualStore: new ExternalValueStore<SidebarVisualSnapshot>({
       projection: EMPTY_PROJECTION,
+      displayedHostFilters: EMPTY_STRINGS,
       scrollResetVersion: 0,
     }),
     listMetaStore: new ExternalValueStore<SidebarListMeta>({
       entriesStore,
+      hasActiveHostFilter: false,
       isInitialLoad: true,
       isRevalidating: false,
       refreshAll: NOOP,
@@ -419,12 +427,17 @@ function areShortcutModelsEqual(a: SidebarModel, b: SidebarModel): boolean {
 }
 
 function areVisualSnapshotsEqual(a: SidebarVisualSnapshot, b: SidebarVisualSnapshot): boolean {
-  return a.projection === b.projection && a.scrollResetVersion === b.scrollResetVersion;
+  return (
+    a.projection === b.projection &&
+    a.displayedHostFilters === b.displayedHostFilters &&
+    a.scrollResetVersion === b.scrollResetVersion
+  );
 }
 
 function areListMetasEqual(a: SidebarListMeta, b: SidebarListMeta): boolean {
   return (
     a.entriesStore === b.entriesStore &&
+    a.hasActiveHostFilter === b.hasActiveHostFilter &&
     a.isInitialLoad === b.isInitialLoad &&
     a.isRevalidating === b.isRevalidating &&
     a.refreshAll === b.refreshAll
@@ -434,17 +447,22 @@ function areListMetasEqual(a: SidebarListMeta, b: SidebarListMeta): boolean {
 const SidebarModelStoresContext = createContext<SidebarModelStores | null>(null);
 
 function useSidebarFilteredData(options: {
+  hostFilters: readonly string[];
   entriesEnabled: boolean;
   demandEnabled: boolean;
   initialPreviousEntries?: ReadonlyMap<string, SidebarWorkspaceEntry>;
 }) {
-  const list = useSidebarWorkspacesList({ enabled: true, demandEnabled: options.demandEnabled });
+  const { hostFilters } = options;
+  const list = useSidebarWorkspacesList({
+    enabled: true,
+    demandEnabled: options.demandEnabled,
+    hostFilters,
+  });
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const groupMode = useSidebarViewStore((state) => state.groupMode);
   const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
   const labelFilter = useSidebarViewStore((state) => state.labelFilter);
   const projectFilters = useSidebarViewStore((state) => state.projectFilters);
-  const hostFilters = useSidebarViewStore((state) => state.hostFilters);
   const labelProjection = useWorkspaceLabelProjection();
 
   const collapsedProjectKeys = useSidebarCollapsedSectionsStore(
@@ -454,9 +472,6 @@ function useSidebarFilteredData(options: {
     (state) => state.collapsedWorkspaceGroupKeys,
   );
   const pinnedCollapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedPinned);
-  const workspacesCollapsed = useSidebarCollapsedSectionsStore(
-    (state) => state.collapsedWorkspaces,
-  );
   const pinnedWorkspaceOrder = useSidebarOrderStore((state) => state.pinnedWorkspaceOrder);
 
   const hasActiveHostFilter = hostFilters.length > 0;
@@ -581,17 +596,15 @@ function useSidebarFilteredData(options: {
 
   return {
     list,
+    hostFilters,
     groupMode,
     workspaceSort,
     hasActiveHostFilter,
-    hasActiveProjectFilter,
-    hasActiveLabelFilter,
     resolvedLabelFilter,
     resolvedProjectFilters,
     collapsedProjectKeys,
     collapsedWorkspaceGroupKeys,
     pinnedCollapsed,
-    workspacesCollapsed,
     pinnedWorkspaceOrder,
     filteredWorkspaceEntriesByKey,
     filteredProjects,
@@ -602,6 +615,11 @@ function useSidebarFilteredData(options: {
 
 type SidebarFilteredData = ReturnType<typeof useSidebarFilteredData>;
 
+interface SidebarVisualProducerProps {
+  stores: SidebarModelStores;
+  demandEnabled: boolean;
+}
+
 /**
  * Mounted while the visual sidebar is active (docked or settled overlay), or during cold-hidden
  * startup until the first loaded snapshot has been committed.
@@ -610,15 +628,23 @@ type SidebarFilteredData = ReturnType<typeof useSidebarFilteredData>;
  * the last committed snapshot intact so the retained native view keeps its geometry, scroll
  * range, and gesture host with zero offscreen work.
  */
-function SidebarVisualProducer({
+function SidebarVisualProducer(props: SidebarVisualProducerProps) {
+  // Keep the urgent tap render outside the list. A newer tap can supersede
+  // a deferred update before the previous computer's rows have been built.
+  const compact = useIsCompactFormFactor();
+  const selected = useSidebarViewStore((state) => state.hostFilters);
+  const deferred = useDeferredValue(isNative || compact ? selected : null);
+  return <SidebarVisualData {...props} hostFilters={deferred ?? selected} />;
+}
+
+const SidebarVisualData = memo(function SidebarVisualData({
   stores,
   demandEnabled,
-}: {
-  stores: SidebarModelStores;
-  demandEnabled: boolean;
-}) {
+  hostFilters,
+}: SidebarVisualProducerProps & { hostFilters: readonly string[] }) {
   const queryClient = useContext(QueryClientContext);
   const data = useSidebarFilteredData({
+    hostFilters,
     entriesEnabled: true,
     demandEnabled,
     initialPreviousEntries: stores.entriesStore.getSnapshot(),
@@ -652,7 +678,7 @@ function SidebarVisualProducer({
       icons={EMPTY_ICONS}
     />
   );
-}
+});
 
 function SidebarVisualProducerWithQuery({
   stores,
@@ -780,9 +806,6 @@ function SidebarVisualProducerCore({
     hasProjectsBeforeFilter &&
     data.filteredProjects.length === 0 &&
     data.filteredUnownedWorkspaces.length === 0;
-  const hasActiveFilter =
-    data.hasActiveHostFilter || data.hasActiveProjectFilter || data.hasActiveLabelFilter;
-
   const projection = useMemo(
     () =>
       buildSidebarProjection(
@@ -797,7 +820,6 @@ function SidebarVisualProducerCore({
           workspaceSort: data.workspaceSort,
           workspaceSortSupported: data.list.workspaceSortSupported,
           pinnedCollapsed: data.pinnedCollapsed,
-          workspacesCollapsed: data.workspacesCollapsed,
           collapsedProjectKeys: data.collapsedProjectKeys,
           collapsedWorkspaceGroupKeys: data.collapsedWorkspaceGroupKeys,
           t,
@@ -808,7 +830,6 @@ function SidebarVisualProducerCore({
           allServerIds,
           connected,
           capabilities,
-          hasActiveFilter,
           sidebarFilterEmpty,
           isInitialLoad: data.list.isInitialLoad,
         },
@@ -832,9 +853,7 @@ function SidebarVisualProducerCore({
       data.pinnedKeys,
       data.pinnedWorkspaceOrder,
       data.workspaceSort,
-      data.workspacesCollapsed,
       effectiveExpanded,
-      hasActiveFilter,
       icons,
       pinning,
       sidebarFilterEmpty,
@@ -859,6 +878,7 @@ function SidebarVisualProducerCore({
     stores.listMetaStore.publish(
       {
         entriesStore: stores.entriesStore,
+        hasActiveHostFilter: data.hasActiveHostFilter,
         isInitialLoad: data.list.isInitialLoad,
         isRevalidating: data.list.isRevalidating,
         refreshAll: data.list.refreshAll,
@@ -868,6 +888,7 @@ function SidebarVisualProducerCore({
     stores.visualStore.publish(
       {
         projection,
+        displayedHostFilters: data.hostFilters,
         scrollResetVersion: effectiveScrollResetVersion,
       },
       areVisualSnapshotsEqual,
@@ -878,6 +899,8 @@ function SidebarVisualProducerCore({
   }, [
     arrangementBucket,
     data.filteredWorkspaceEntriesByKey,
+    data.hasActiveHostFilter,
+    data.hostFilters,
     data.list.allCachedDirectoriesSettled,
     data.list.isInitialLoad,
     data.list.isRevalidating,
@@ -901,7 +924,8 @@ function SidebarVisualProducerCore({
  */
 function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): null {
   const { t } = useTranslation();
-  const data = useSidebarFilteredData({ entriesEnabled: false, demandEnabled: true });
+  const hostFilters = useSidebarViewStore((state) => state.hostFilters);
+  const data = useSidebarFilteredData({ entriesEnabled: false, demandEnabled: true, hostFilters });
 
   const { shortcuts } = useMemo(
     () =>
@@ -917,7 +941,6 @@ function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): nu
           workspaceSort: data.workspaceSort,
           workspaceSortSupported: data.list.workspaceSortSupported,
           pinnedCollapsed: data.pinnedCollapsed,
-          workspacesCollapsed: data.workspacesCollapsed,
           collapsedProjectKeys: data.collapsedProjectKeys,
           collapsedWorkspaceGroupKeys: data.collapsedWorkspaceGroupKeys,
           t,
@@ -937,7 +960,6 @@ function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): nu
       data.pinnedKeys,
       data.pinnedWorkspaceOrder,
       data.workspaceSort,
-      data.workspacesCollapsed,
       stores.shortcutStore,
       t,
     ],
@@ -1002,6 +1024,22 @@ export function useSidebarModelStores(): SidebarModelStores {
   const stores = useContext(SidebarModelStoresContext);
   if (!stores) throw new Error("SidebarModelProvider is required");
   return stores;
+}
+
+/**
+ * Captures the enclosing `SidebarModelProvider` context into an opaque wrapper function so a
+ * portaled trigger (e.g. `VerticalBarSlot`) can re-provide it without exposing backing stores.
+ */
+export function useSidebarModelPortalBridge(): (children: ReactNode) => ReactNode {
+  const stores = useSidebarModelStores();
+  return useCallback(
+    (children: ReactNode) => (
+      <SidebarModelStoresContext.Provider value={stores}>
+        {children}
+      </SidebarModelStoresContext.Provider>
+    ),
+    [stores],
+  );
 }
 
 export function useSidebarModel(): SidebarModel {
