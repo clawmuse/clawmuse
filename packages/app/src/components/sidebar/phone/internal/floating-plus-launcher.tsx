@@ -42,6 +42,7 @@ import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import {
   hitTestFloatingPill,
+  phoneControlsBottom,
   resolveFloatingPillPlacement,
   type FloatingButtonWindowRect,
   type FloatingPillDirection,
@@ -388,7 +389,7 @@ export function FloatingPlusLauncher({
     transform: [{ rotate: `${openProgress.value * 45}deg` }],
   }));
 
-  const buttonBottom = bottomSafeArea + FLOATING_GAP;
+  const buttonBottom = phoneControlsBottom(bottomSafeArea, inVerticalBar);
 
   const buttonAnchorStyle = useMemo(
     () => [rnStyles.buttonAnchor, inlineUnistylesStyle({ bottom: buttonBottom })],

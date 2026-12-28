@@ -2281,6 +2281,7 @@ export const zhTW: TranslationResources = {
       hosts: "主機",
       settings: "設定",
       closeSidebar: "關閉側邊欄",
+      scrollToTop: "回到清單頂端",
       more: "更多",
       moreActions: "更多操作",
     },
@@ -2304,11 +2305,6 @@ export const zhTW: TranslationResources = {
       search: "搜尋",
       schedules: "排程",
       goals: "任務與目標",
-    },
-    worktreeSetup: {
-      title: "設定 worktree 指令碼",
-      description: "加入初始化指令，讓新的 worktree 自動安裝相依套件並完成準備。",
-      openProjectSettings: "開啟專案設定",
     },
     project: {
       actions: {

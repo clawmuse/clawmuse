@@ -25,18 +25,28 @@ import {
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { LayoutCommitDeferralProvider } from "@/utils/layout-commit-deferral";
 import { workspaceRef, type WorkspaceRef } from "@/workspace/ref";
-import { MessageInput } from "./input";
+import { MessageInput, type MessageInputRef } from "./input";
 
 vi.stubGlobal("React", React);
 
 type NativeProps = Pick<
   TextInputProps,
-  "defaultValue" | "onChangeText" | "onSelectionChange" | "onFocus"
+  | "defaultValue"
+  | "onChangeText"
+  | "onSelectionChange"
+  | "onFocus"
+  | "submitBehavior"
+  | "returnKeyType"
+  | "onSubmitEditing"
 >;
 
 /** Every native text view that has rendered, with the listeners it was last given. */
 const nativeViews = vi.hoisted(() => new Map<HTMLTextAreaElement, NativeProps>());
 const nativeMetrics = vi.hoisted(() => ({ blurCalls: 0, mountCount: 0 }));
+
+vi.mock("@/keyboard/internal/conventions", () =>
+  vi.importActual("@/keyboard/internal/conventions.ts"),
+);
 
 vi.mock("@/rich-text/prompt/prompt-editor", () =>
   vi.importActual("@/rich-text/prompt/prompt-editor.tsx"),
@@ -115,7 +125,15 @@ function createOwner() {
   };
 }
 
-function renderComposer(first: TextReplacement) {
+function renderComposer(
+  first: TextReplacement,
+  options: Pick<
+    React.ComponentProps<typeof MessageInput>,
+    "inputMode" | "isSubmitLoading" | "isSubmitDisabled"
+  > = {},
+) {
+  const submit = vi.fn();
+  const inputRef = React.createRef<MessageInputRef>();
   const owner = createOwner();
   const composer = (shown: TextReplacement) => (
     <CoreRegistriesProvider>
@@ -123,11 +141,13 @@ function renderComposer(first: TextReplacement) {
         <ToastProvider>
           <ComposerKeyboardScopeProvider isPaneFocused isActiveComposer isCommandCenterTarget>
             <MessageInput
+              ref={inputRef}
               value={shown.text}
               textReplacement={shown}
               onChangeText={owner.onChangeText}
               onSelectionChange={owner.onSelectionChange}
-              onSubmit={noop}
+              onSubmit={submit}
+              {...options}
               attachments={NO_ATTACHMENTS}
               getAttachmentMenuItems={getNoAttachmentMenuItems}
               cwd="/workspace"
@@ -143,6 +163,8 @@ function renderComposer(first: TextReplacement) {
   const view = render(composer(first));
   return {
     owner,
+    submit,
+    inputRef,
     show: (next: TextReplacement) => view.rerender(composer(next)),
     input: () => view.container.querySelector("textarea")!,
   };
@@ -158,7 +180,75 @@ function report(view: NativeProps, text: string, caret: number) {
   });
 }
 
+function submitEditing(view: NativeProps, text: string) {
+  act(() => {
+    view.onSubmitEditing?.({ nativeEvent: { text } } as Parameters<
+      NonNullable<TextInputProps["onSubmitEditing"]>
+    >[0]);
+  });
+}
+
 describe("composer with the native prompt editor", () => {
+  it.each(["chat", "message"] as const)(
+    "submits %s only on native Send, keeping multiline edits intact",
+    (inputMode) => {
+      const composer = renderComposer(draft("a", 0, ""), { inputMode });
+      const view = nativeViews.get(composer.input())!;
+      expect(view.returnKeyType).toBe("send");
+      expect(view.submitBehavior).toBe("submit");
+      submitEditing(view, "");
+      report(view, "ni", 2);
+      report(view, "你好\n世界", 5);
+      expect(composer.submit).not.toHaveBeenCalled();
+      submitEditing(view, "你好\n世界");
+      expect(composer.submit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ text: "你好\n世界" }),
+      );
+    },
+  );
+
+  it("clears a sent multiline draft without replacing the focused native input", () => {
+    const composer = renderComposer(draft("a", 0, ""), { inputMode: "chat" });
+    const input = composer.input();
+    const view = nativeViews.get(input)!;
+    act(() => {
+      input.focus();
+      view.onFocus?.({} as Parameters<NonNullable<TextInputProps["onFocus"]>>[0]);
+    });
+    composer.submit.mockImplementation(() => composer.inputRef.current?.replaceText(""));
+    report(view, "你好\n世界", 5);
+    submitEditing(view, "你好\n世界");
+
+    expect(composer.submit).toHaveBeenCalledOnce();
+    expect(composer.input()).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(nativeMetrics.blurCalls).toBe(0);
+    expect(nativeViews.get(input)?.defaultValue).toBe("");
+    expect(composer.inputRef.current?.getInputSnapshot()).toMatchObject({
+      text: "",
+      selection: { start: 0, end: 0 },
+    });
+    report(nativeViews.get(input)!, "继续", 2);
+    expect(composer.inputRef.current?.getText()).toBe("继续");
+  });
+
+  it("leaves terminal return alone", () => {
+    const composer = renderComposer(draft("a", 0, "pwd"), { inputMode: "terminal" });
+    const view = nativeViews.get(composer.input())!;
+    expect(view.returnKeyType).toBeUndefined();
+    expect(view.submitBehavior).toBeUndefined();
+    expect(view.onSubmitEditing).toBeUndefined();
+  });
+
+  it.each([{ isSubmitLoading: true }, { isSubmitDisabled: true }])(
+    "ignores native Send while blocked %o",
+    (options) => {
+      const composer = renderComposer(draft("a", 0, "wait"), options);
+      submitEditing(nativeViews.get(composer.input())!, "wait");
+      expect(composer.submit).not.toHaveBeenCalled();
+    },
+  );
+
   it("gives another draft its own input, deaf to the last one", () => {
     const composer = renderComposer(draft("a", 0, "from a"));
     const first = composer.input();
@@ -169,6 +259,8 @@ describe("composer with the native prompt editor", () => {
 
     composer.show(draft("b", 0, "from b"));
     report(listenersOfA, "reported late", 3);
+    submitEditing(listenersOfA, "typed in a");
+    expect(composer.submit).not.toHaveBeenCalled();
 
     expect(composer.input()).not.toBe(first);
     expect(composer.input().value).toBe("from b");

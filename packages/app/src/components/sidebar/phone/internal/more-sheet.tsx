@@ -1,4 +1,10 @@
 import { router } from "expo-router";
+import { ClawMuseAccountButton } from "@/clawmuse/account-button";
+import { useOptionalClawMuseAccountModel } from "@/clawmuse/account-provider";
+import { useAiAgentArchiveSheet } from "@/components/ai-agent-archive";
+import Target from "lucide-react-native/icons/target";
+import UserRound from "lucide-react-native/icons/user-round";
+import ArchiveRestore from "lucide-react-native/icons/archive-restore";
 import Archive from "lucide-react-native/icons/archive";
 import CircleHelp from "lucide-react-native/icons/circle-question-mark";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
@@ -33,7 +39,7 @@ import {
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useOpenSidebarUsage } from "@/usage";
-import { buildSchedulesRoute } from "@/utils/host-routes";
+import { buildGoalsRoute, buildSchedulesRoute } from "@/utils/host-routes";
 
 /** What the More sheet's rows do. The sidebar owns these. */
 export interface PhoneMoreActions {
@@ -47,7 +53,10 @@ export interface PhoneMoreActions {
 }
 
 const ThemedEllipsis = withUnistyles(Ellipsis);
+const goalsLeading = <DensityIcon icon={Target} size="sm" color="foregroundMuted" />;
+const accountLeading = <DensityIcon icon={UserRound} size="sm" color="foregroundMuted" />;
 const archivedLeading = <DensityIcon icon={Archive} size="sm" color="foregroundMuted" />;
+const archiveListLeading = <DensityIcon icon={ArchiveRestore} size="sm" color="foregroundMuted" />;
 const schedulesLeading = (
   <DensityIcon icon={builtinSidebarNavIcon("schedules")} size="sm" color="foregroundMuted" />
 );
@@ -59,31 +68,49 @@ const helpLeading = <DensityIcon icon={CircleHelp} size="sm" color="foregroundMu
 
 const HELP_PAGE_ID = "help";
 
-/**
- * The More button and the sheet it opens: plain Usage row at the top when Usage is not shown in
- * the sidebar, followed by Archived and Schedules, the footer plugin items its place shows, then
- * Add project and Help.
- */
-export function PhoneMoreSheet({
-  place,
-  actions,
-  usageInSidebar,
-  triggerStyle,
-  triggerHitSlop,
-  glyphSize,
-}: {
+interface PhoneMoreSheetProps {
   place: SidebarPlace<PluginSidebarNavItem<"footer">>;
   actions: PhoneMoreActions;
   usageInSidebar: boolean;
   triggerStyle: (state: IconButtonChromeState) => StyleProp<ViewStyle>;
   triggerHitSlop?: Insets;
   glyphSize: number;
-}): ReactElement {
+}
+
+interface AccountAction {
+  open: () => void;
+  label: string;
+}
+
+// Both sheets must outlive the menu that opens them, including minimized archive jobs.
+export function PhoneMoreSheet(props: PhoneMoreSheetProps) {
+  const model = useOptionalClawMuseAccountModel();
+  const renderMenu = useCallback(
+    (account: AccountAction) => <PhoneMoreMenu {...props} account={account} />,
+    [props],
+  );
+  return model ? (
+    <ClawMuseAccountButton renderTrigger={renderMenu} />
+  ) : (
+    <PhoneMoreMenu {...props} />
+  );
+}
+
+function PhoneMoreMenu({
+  place,
+  actions,
+  usageInSidebar,
+  triggerStyle,
+  triggerHitSlop,
+  glyphSize,
+  account,
+}: PhoneMoreSheetProps & { account?: AccountAction }): ReactElement {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<View | null>(null);
   const defaultHitSlop = useIconButtonChromeHitSlop("floating");
   const resolvedHitSlop = triggerHitSlop ?? defaultHitSlop;
+  const archive = useAiAgentArchiveSheet();
   const openUsage = useOpenSidebarUsage();
   const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
   const { closeSidebar, onAddProject } = actions;
@@ -92,6 +119,10 @@ export function PhoneMoreSheet({
   const openArchived = useCallback(() => {
     setCommandCenterOpen(true, { tab: "archived" });
   }, [setCommandCenterOpen]);
+  const openGoals = useCallback(() => {
+    closeSidebar();
+    router.push(buildGoalsRoute());
+  }, [closeSidebar]);
   const openSchedules = useCallback(() => {
     closeSidebar();
     router.push(buildSchedulesRoute());
@@ -111,76 +142,98 @@ export function PhoneMoreSheet({
   const pluginItems = shownSidebarItems(place);
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen} compactMode="sheet">
-      <DropdownMenuTrigger
-        ref={triggerRef}
-        style={triggerStyle}
-        hitSlop={resolvedHitSlop}
-        accessibilityRole="button"
-        accessibilityLabel={t("sidebar.actions.more")}
-        testID="sidebar-more"
-      >
-        <ThemedEllipsis size={glyphSize} uniProps={foregroundIconColorMapping} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        sheetTitle={t("sidebar.actions.more")}
-        pages={pages}
-        scrollable
-        testID="sidebar-more-sheet"
-      >
-        {usageInSidebar ? null : (
-          <>
+    <>
+      <DropdownMenu open={open} onOpenChange={setOpen} compactMode="sheet">
+        <DropdownMenuTrigger
+          ref={triggerRef}
+          style={triggerStyle}
+          hitSlop={resolvedHitSlop}
+          accessibilityRole="button"
+          accessibilityLabel={t("sidebar.actions.more")}
+          testID="sidebar-more"
+        >
+          <ThemedEllipsis size={glyphSize} uniProps={foregroundIconColorMapping} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          sheetTitle={t("sidebar.actions.more")}
+          pages={pages}
+          scrollable
+          testID="sidebar-more-sheet"
+        >
+          {usageInSidebar ? null : (
+            <>
+              <DropdownMenuItem
+                testID="sidebar-usage-icon"
+                leading={usageLeading}
+                onSelect={openUsage}
+              >
+                {t(builtinSidebarNavLabelKey("usage"))}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          <DropdownMenuItem testID="sidebar-goals" leading={goalsLeading} onSelect={openGoals}>
+            {t("sidebar.sections.goals")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            testID="sidebar-ai-archive"
+            leading={archivedLeading}
+            onSelect={archive.openSheet}
+          >
+            {archive.buttonLabel}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            testID="sidebar-more-archived"
+            leading={archiveListLeading}
+            onSelect={openArchived}
+          >
+            {t("sidebar.archived.title")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            testID="sidebar-schedules"
+            leading={schedulesLeading}
+            onSelect={openSchedules}
+          >
+            {t(builtinSidebarNavLabelKey("schedules"))}
+          </DropdownMenuItem>
+          {pluginItems.length > 0 ? (
+            <>
+              <DropdownMenuSeparator />
+              {pluginItems.map((item) => (
+                <PluginSidebarItem
+                  key={item.key}
+                  group={item.group}
+                  section="footer"
+                  presentation="menu"
+                  fallbackAnchorRef={triggerRef}
+                  onBeforeNavigate={beforePluginNavigate}
+                />
+              ))}
+            </>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            testID="sidebar-add-project"
+            leading={addProjectLeading}
+            onSelect={onAddProject}
+          >
+            {t("sidebar.actions.addProject")}
+          </DropdownMenuItem>
+          {account ? (
             <DropdownMenuItem
-              testID="sidebar-usage-icon"
-              leading={usageLeading}
-              onSelect={openUsage}
+              testID="clawmuse-open-account"
+              leading={accountLeading}
+              onSelect={account.open}
             >
-              {t(builtinSidebarNavLabelKey("usage"))}
+              {account.label}
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-          </>
-        )}
-        <DropdownMenuItem
-          testID="sidebar-more-archived"
-          leading={archivedLeading}
-          onSelect={openArchived}
-        >
-          {t("sidebar.archived.title")}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          testID="sidebar-schedules"
-          leading={schedulesLeading}
-          onSelect={openSchedules}
-        >
-          {t(builtinSidebarNavLabelKey("schedules"))}
-        </DropdownMenuItem>
-        {pluginItems.length > 0 ? (
-          <>
-            <DropdownMenuSeparator />
-            {pluginItems.map((item) => (
-              <PluginSidebarItem
-                key={item.key}
-                group={item.group}
-                section="footer"
-                presentation="menu"
-                fallbackAnchorRef={triggerRef}
-                onBeforeNavigate={beforePluginNavigate}
-              />
-            ))}
-          </>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          testID="sidebar-add-project"
-          leading={addProjectLeading}
-          onSelect={onAddProject}
-        >
-          {t("sidebar.actions.addProject")}
-        </DropdownMenuItem>
-        <DropdownMenuSubTrigger id={HELP_PAGE_ID} testID="sidebar-help" leading={helpLeading}>
-          {helpLabel}
-        </DropdownMenuSubTrigger>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          ) : null}
+          <DropdownMenuSubTrigger id={HELP_PAGE_ID} testID="sidebar-help" leading={helpLeading}>
+            {helpLabel}
+          </DropdownMenuSubTrigger>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {archive.sheet}
+    </>
   );
 }

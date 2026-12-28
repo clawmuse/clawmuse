@@ -158,6 +158,26 @@ index a9c1804..f5a3c20 100644
  
          return Insets(
              this._insets.top / density,
+diff --git a/node_modules/react-native-unistyles/cxx/core/UnistyleWrapper.h b/node_modules/react-native-unistyles/cxx/core/UnistyleWrapper.h
+index 2519407bd..fd0a564b8 100644
+--- a/node_modules/react-native-unistyles/cxx/core/UnistyleWrapper.h
++++ b/node_modules/react-native-unistyles/cxx/core/UnistyleWrapper.h
+@@ -80,5 +80,5 @@ inline static std::vector<Unistyle::Shared> unistylesFromNonExistentNativeState(
+     if (!areValid) {
+-        throw jsi::JSError(rt, R"(Unistyles: Style is not bound!
+-
+-You likely altered unistyle hash key and we're not able to recover C++ state attached to this node.)");
++        // Pressable can re-link the stale hash after reading the style.
++        // Keep its inline properties and its position in the style array.
++        return {unistyleFromStaticStyleSheet(rt, value)};
+     }
+@@ -160,2 +160,6 @@ inline static jsi::Value objectFromUnistyle(jsi::Runtime& rt, std::shared_ptr<Hy
+         auto unistyle = registry.getUnistyleById(unistyleID);
++        // A retained JS getter can outlive the entry it refers to.
++        if (!unistyle) {
++            return jsi::Object(rt);
++        }
+         auto scopedTheme = registry.getScopedTheme();
 diff --git a/node_modules/react-native-unistyles/cxx/core/UnistylesRegistry.cpp b/node_modules/react-native-unistyles/cxx/core/UnistylesRegistry.cpp
 index 7960fd7..a20b884 100644
 --- a/node_modules/react-native-unistyles/cxx/core/UnistylesRegistry.cpp

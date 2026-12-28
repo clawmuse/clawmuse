@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { ClawMuseLogo } from "@/components/icons/clawmuse-logo";
@@ -6,12 +7,15 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/display-preferences/menu";
 import {
   SidebarListBottomInsetsProvider,
+  SidebarListScrollProvider,
+  useScrollSidebarListToTop,
   type SidebarListBottomInsets,
 } from "@/components/sidebar/sidebar-list-scroll";
 import { leadingLineGap } from "@/components/sidebar/sidebar-metrics";
 import { iconSizeFor } from "@/components/ui/control-geometry";
 import { FloatingCapsule } from "@/components/ui/floating-action-button";
 import { FLOATING_CONTROL_SIZE, FLOATING_RAIL } from "@/components/ui/floating-control";
+import { PressHighlight } from "@/components/ui/press-highlight";
 import { BAR_HEIGHT } from "@/constants/layout";
 import { useIsDefaultSidebarViewShown } from "@/plugins/sidebar-view";
 import { useLeadingPresentation, useLeadingRegionLayout } from "@/shell-layout";
@@ -26,6 +30,7 @@ import {
   phoneFloatingControlsInsets,
   shouldStackPhoneControls,
   PhoneHostsButton,
+  PhoneVoiceButton,
   type PhoneMoreActions,
 } from "./internal/floating-controls";
 import {
@@ -151,7 +156,7 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
   return (
     <UsageSidebarRoot>
       <SidebarListBottomInsetsProvider insets={bottomInsets}>
-        {children(header)}
+        <SidebarListScrollProvider>{children(header)}</SidebarListScrollProvider>
       </SidebarListBottomInsetsProvider>
       {controls}
     </UsageSidebarRoot>
@@ -174,20 +179,31 @@ export const PhoneListTopView = memo(function PhoneListTopView({
   controlsInVerticalBar?: boolean;
   actions: PhoneMoreActions;
 }) {
-  const showDisplayMenu = useIsDefaultSidebarViewShown();
+  const { t } = useTranslation();
+  const isDefaultSidebarView = useIsDefaultSidebarViewShown();
+  const scrollToTop = useScrollSidebarListToTop();
   return (
     <View style={controlsInVerticalBar ? styles.leadingLineVerticalBar : styles.leadingLine}>
       <View style={controlsInVerticalBar ? styles.closeLineVerticalBar : styles.closeLine}>
-        <View style={styles.logoSlot} aria-hidden testID="sidebar-phone-logo">
+        <PressHighlight
+          style={styles.logoSlot}
+          highlightStyle={styles.logoPressed}
+          accessibilityRole="button"
+          accessibilityLabel={t("sidebar.actions.scrollToTop")}
+          disabled={!isDefaultSidebarView}
+          onPress={scrollToTop}
+          testID="sidebar-phone-logo"
+        >
           <ClawMuseLogo size={LOGO_HEIGHT} cropped />
-        </View>
+        </PressHighlight>
         {controlsInVerticalBar ? null : (
           <FloatingCapsule
             floating={false}
             style={styles.topCapsule}
             testID="sidebar-phone-top-capsule"
           >
-            {showDisplayMenu ? <SidebarDisplayPreferencesMenu variant="capsule" /> : null}
+            <PhoneVoiceButton closeSidebar={actions.closeSidebar} />
+            {isDefaultSidebarView ? <SidebarDisplayPreferencesMenu variant="capsule" /> : null}
             <PhoneHostsButton
               onAddHost={actions.onAddHost}
               onManageHosts={actions.onManageHosts}
@@ -203,7 +219,6 @@ export const PhoneListTopView = memo(function PhoneListTopView({
 
 const styles = StyleSheet.create((theme) => ({
   leadingLine: {
-    paddingTop: theme.spacing[2],
     marginBottom: leadingLineGap(TOP_LINE_HEIGHT, iconSizeFor("md")),
   },
   // On folded Duo `leading.insets.top` already aligns the top row to `topBar.y` (26pt); using
@@ -231,9 +246,13 @@ const styles = StyleSheet.create((theme) => ({
     paddingRight: FLOATING_RAIL,
   },
   logoSlot: {
-    flexShrink: 1,
-    minWidth: 0,
+    height: BAR_HEIGHT.touch,
+    justifyContent: "center",
+    minWidth: BAR_HEIGHT.touch,
     overflow: "hidden",
+  },
+  logoPressed: {
+    opacity: 0.6,
   },
   topCapsule: {
     flexShrink: 0,

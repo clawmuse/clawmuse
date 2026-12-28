@@ -1466,6 +1466,18 @@ describe("AgentStreamView history row renders", () => {
     expect(promptRowRenders()).toBe(rendersBeforeGrowth);
   });
 
+  it("uses the same line height for a sent prompt and its reply", async () => {
+    const prompt = userPrompt("u1", "提问第一行\n提问第二行");
+    const reply = assistantReply("a1", "回复第一行  \n回复第二行");
+    show(thread([prompt, reply], []));
+    await expect.poll(() => container.textContent).toContain("回复第二行");
+
+    const sent = rectOfText("提问第二行").top - rectOfText("提问第一行").top;
+    const received = rectOfText("回复第二行").top - rectOfText("回复第一行").top;
+    expect(received).toBeGreaterThan(0);
+    expect(sent).toBeCloseTo(received, 0);
+  });
+
   it("estimates a collapsed long prompt at the height its row draws", async () => {
     const prompt = userPrompt("u1", "Check the retry limit.\n\n".repeat(60));
     show(thread([prompt, assistantReply("a1", "Done.")], []));

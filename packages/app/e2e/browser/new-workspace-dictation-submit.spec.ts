@@ -237,8 +237,10 @@ test.describe("New Workspace dictation submit", () => {
       await harness.waitForCreateRequest();
 
       const submitted = `Before ${TRANSCRIPT} after`;
-      await expectComposerText(composer, submitted);
-      await expect(composer).not.toBeEditable();
+      await expect(page.getByTestId("user-message").filter({ hasText: submitted })).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(composer).toHaveCount(0);
 
       harness.failWorkspaceCreation();
 

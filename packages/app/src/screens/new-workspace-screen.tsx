@@ -2,7 +2,13 @@ import { densityText } from "@/styles/density";
 import { useAddHost } from "@/hosts/add-host";
 import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
-import { prepareImageAttachmentsForSend, type ImageUploadProgress } from "@/attachments/service";
+import { UserMessage } from "@/components/message";
+import {
+  useAgentUserMessageExpansion,
+  UserMessageExpansionContext,
+} from "@/components/user-message/expansion-context";
+import { SubmitErrorShownByCaller } from "@/composer/submit";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -35,6 +41,8 @@ import { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { ensureCheckoutStatus } from "@/git/checkout-status-cache";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useDirectoryDemand } from "@/hooks/use-directory-demand";
+import { useNewWorkspacePresentation } from "@/navigation/new-workspace-presentation";
 import { resolveTerminalProfiles } from "@getpaseo/protocol/terminal-profiles";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import { resolveLaunchTarget, type LaunchTarget } from "@/new-workspace-launch/target";
@@ -356,7 +364,6 @@ interface CreateChatAgentInput {
   supportsForgeSearch: boolean;
   resolveClient: () => DaemonClient;
   isStillOnCreateScreen: () => boolean;
-  onImageUploadProgress?: (progress: ImageUploadProgress | null) => void;
   labels: {
     composerStateRequired: string;
     selectModel: string;
@@ -423,7 +430,7 @@ function runCreateChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome>
 async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome> {
   const { payload, composerState, ensureWorkspace, serverId, clearDraft } = input;
   const clearConsumedDraft = captureWorkspaceDraftCleanup(input);
-  const { text, attachments, cwd } = payload;
+  const { text, cwd } = payload;
   if (!composerState) {
     throw new Error(input.labels.composerStateRequired);
   }
@@ -434,26 +441,19 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
   const attachmentSubmitFormat = resolveComposerAttachmentSubmitFormat({
     supportsForgeAttachments: input.supportsForgeSearch,
   });
-  const { attachments: reviewAttachments } = splitComposerAttachmentsForSubmit(attachments, {
-    format: attachmentSubmitFormat,
-  });
-  const workspaceNamingAttachments = getWorkspaceNamingAttachments(reviewAttachments);
+  const attachments = payload.pendingAttachments
+    ? [...payload.attachments, ...(await payload.pendingAttachments.resolve())]
+    : payload.attachments;
   const wirePayload = splitComposerAttachmentsForSubmit(attachments, {
     format: attachmentSubmitFormat,
   });
+  const workspaceNamingAttachments = getWorkspaceNamingAttachments(wirePayload.attachments);
   const imagePayload =
     wirePayload.images.length > 0
-      ? await (async () => {
-          try {
-            return await prepareImageAttachmentsForSend({
-              client: input.resolveClient(),
-              images: wirePayload.images,
-              onProgress: (progress) => input.onImageUploadProgress?.(progress),
-            });
-          } finally {
-            input.onImageUploadProgress?.(null);
-          }
-        })()
+      ? await prepareImageAttachmentsForSend({
+          client: input.resolveClient(),
+          images: wirePayload.images,
+        })
       : {};
   const mergedAttachments = [
     ...(wirePayload.attachments ?? []),
@@ -924,7 +924,10 @@ export function NewWorkspaceScreen({
     WorkspaceCreationResult | { workspace: null }
   >({ workspace: null });
   const [pendingAction, setPendingAction] = useState<"chat" | "voice" | "terminal" | null>(null);
-  const [imageUploadProgress, setImageUploadProgress] = useState<ImageUploadProgress | null>(null);
+  const [submittedPrompt, setSubmittedPrompt] = useState<{
+    payload: MessagePayload;
+    timestamp: number;
+  } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const openAddProjectPicker = useOpenAddProject();
@@ -944,6 +947,8 @@ export function NewWorkspaceScreen({
   );
   const isStillOnCreateScreen = useNewWorkspaceScreenPresence();
   const isScreenFocused = useIsFocused();
+  useDirectoryDemand(isScreenFocused ? selectedServerId : null);
+  useNewWorkspacePresentation(isScreenFocused);
 
   // Launch target: what the composer submits to (chat agent, or a terminal
   // profile). Mirrors useWorkspaceIsolation's pattern below: the derived
@@ -1029,8 +1034,14 @@ export function NewWorkspaceScreen({
     },
   });
   const projectIconTargets = useMemo(
-    () => buildNewWorkspaceProjectIconTargets(projects, selectedServerId),
-    [projects, selectedServerId],
+    () =>
+      buildNewWorkspaceProjectIconTargets({
+        projects,
+        serverId: selectedServerId,
+        selected: selectedProject,
+        open: projectPickerOpen,
+      }),
+    [projects, selectedServerId, selectedProject, projectPickerOpen],
   );
 
   const projectIconDataByProjectViewKey = useProjectIcons({
@@ -1370,14 +1381,30 @@ export function NewWorkspaceScreen({
     ],
   );
 
+  // Creation already carries the selected settings. The preference service queues
+  // writes for the next draft independently of this host request.
+  const rememberLaunch = useCallback(() => {
+    void Promise.all([
+      isTerminalLaunch ? undefined : composerState?.persistFormPreferences(),
+      updateFormPreferences({ launchTarget }),
+    ]).catch((error) => {
+      console.warn("[NewWorkspace] Failed to save launch preferences", error);
+    });
+  }, [composerState, isTerminalLaunch, launchTarget, updateFormPreferences]);
+
   const handleSubmitNewWorkspace = useCallback(
     async (payload: MessagePayload) => {
-      if (isPending || (!payload.text.trim() && payload.attachments.length === 0)) return;
+      if (
+        isPending ||
+        (!payload.text.trim() && !payload.attachments.length && !payload.pendingAttachments)
+      )
+        return;
       try {
         setErrorMessage(null);
-        await composerState?.persistFormPreferences();
-        await updateFormPreferences({ launchTarget });
         setPendingAction("chat");
+        setSubmittedPrompt({ payload, timestamp: Date.now() });
+        leaveFullscreen();
+        rememberLaunch();
         const outcome = await runCreateChatAgent({
           payload,
           composerState,
@@ -1391,22 +1418,24 @@ export function NewWorkspaceScreen({
           supportsForgeSearch,
           resolveClient: withConnectedClient,
           isStillOnCreateScreen,
-          onImageUploadProgress: setImageUploadProgress,
           labels: {
             composerStateRequired: t("newWorkspace.errors.composerStateRequired"),
             selectModel: t("newWorkspace.errors.selectModel"),
           },
         });
         if (outcome === "background") {
+          setSubmittedPrompt(null);
           setPendingAction(null);
         }
       } catch (error) {
         const message = toErrorMessage(error);
+        setSubmittedPrompt(null);
         setPendingAction(null);
         setErrorMessage(message);
         if (!isStillOnCreateScreen()) {
           toast.error(message);
         }
+        throw new SubmitErrorShownByCaller(message, { cause: error });
       }
     },
     [
@@ -1419,12 +1448,12 @@ export function NewWorkspaceScreen({
       forkDraftSetup,
       isPending,
       isStillOnCreateScreen,
-      launchTarget,
+      leaveFullscreen,
+      rememberLaunch,
       selectedServerId,
       supportsForgeSearch,
       t,
       toast,
-      updateFormPreferences,
       withConnectedClient,
     ],
   );
@@ -1443,8 +1472,7 @@ export function NewWorkspaceScreen({
       if (!composerState) throw new Error(t("newWorkspace.errors.composerStateRequired"));
       const provider = composerState.selectedProvider;
       if (!provider) throw new Error(t("newWorkspace.errors.selectModel"));
-      await composerState.persistFormPreferences();
-      await updateFormPreferences({ launchTarget });
+      rememberLaunch();
       leaveFullscreen();
       const { workspace: createdWorkspace, agent } = await ensureWorkspace({
         cwd: composerState.workingDir,
@@ -1486,19 +1514,18 @@ export function NewWorkspaceScreen({
     ensureWorkspace,
     isPending,
     isStillOnCreateScreen,
-    launchTarget,
     leaveFullscreen,
+    rememberLaunch,
     selectedServerId,
     t,
-    updateFormPreferences,
     voice,
   ]);
 
   const handleSubmitTerminalLaunch = useCallback(async () => {
     try {
       setErrorMessage(null);
-      await updateFormPreferences({ launchTarget });
       setPendingAction("terminal");
+      rememberLaunch();
       let outcome: SubmitOutcome = "background";
       await runCreateTerminalWorkspace({
         cwd: workingDirectory ?? "",
@@ -1564,15 +1591,14 @@ export function NewWorkspaceScreen({
   }, [
     ensureWorkspace,
     isStillOnCreateScreen,
-    launchTarget,
     queryClient,
+    rememberLaunch,
     selectedServerId,
     selectedTerminalProfile,
     t,
     terminalPromptText,
     toast,
     leaveFullscreen,
-    updateFormPreferences,
     withConnectedClient,
     workingDirectory,
   ]);
@@ -1740,9 +1766,20 @@ export function NewWorkspaceScreen({
       commandDraft={composerState?.commandDraft}
       agentControls={agentControlsWithDisabled}
       error={composerError}
-      imageUploadProgress={imageUploadProgress}
     />
   );
+  // The first bubble is visible before there is a workspace id. Keep the original
+  // draft for failure recovery until the new workspace takes over this message.
+  if (submittedPrompt && pendingAction === "chat") {
+    return (
+      <View style={styles.container}>
+        <MenuHeader borderless testID="new-workspace-header" />
+        <ScrollView contentContainerStyle={styles.submittedPrompt}>
+          <FirstMessage {...submittedPrompt} serverId={selectedServerId} draftKey={draftKey} />
+        </ScrollView>
+      </View>
+    );
+  }
   return (
     <FileDropZone style={styles.container}>
       <NewWorkspaceLayout
@@ -1853,6 +1890,36 @@ function useNewWorkspaceComposerEditing() {
   };
 }
 
+function FirstMessage({
+  payload,
+  timestamp,
+  serverId,
+  draftKey,
+}: {
+  payload: MessagePayload;
+  timestamp: number;
+  serverId: string;
+  draftKey: string;
+}) {
+  const expansion = useAgentUserMessageExpansion(draftKey);
+  const { images, attachments } = splitComposerAttachmentsForSubmit(payload.attachments);
+  const client = useHostRuntimeClient(serverId);
+  return (
+    <UserMessageExpansionContext.Provider value={expansion}>
+      <UserMessage
+        itemId={draftKey}
+        serverId={serverId}
+        client={client}
+        message={payload.text}
+        timestamp={timestamp}
+        images={images}
+        attachments={[...attachments, ...(payload.pendingAttachments?.previews ?? [])]}
+        isPending
+      />
+    </UserMessageExpansionContext.Provider>
+  );
+}
+
 function NewWorkspaceLayout({
   isCompact,
   fullscreen,
@@ -1924,6 +1991,12 @@ const styles = StyleSheet.create((theme) => ({
   content: {
     position: "relative",
     flex: 1,
+  },
+  submittedPrompt: {
+    width: "100%",
+    maxWidth: theme.contentMaxWidth,
+    alignSelf: "center",
+    padding: theme.spacing[4],
   },
   setupScroll: {
     flexGrow: 0,

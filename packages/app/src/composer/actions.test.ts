@@ -4,6 +4,7 @@ import {
   DaemonConnectionError,
 } from "@getpaseo/client/internal/daemon-client";
 import { createAgentQueueModel } from "@/agent-queue/model";
+import { AttachmentPreparations } from "./attachments/preparations";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
 import { queuedItem, startAgentQueueDaemon } from "@/test/agent-queue-daemon";
 import { garbageCollectAttachments, persistAttachmentFromBytes } from "@/attachments/service";
@@ -532,6 +533,80 @@ describe("pickAndPersistImages", () => {
 });
 
 describe("dispatchComposerAgentMessage", () => {
+  it("publishes before a file is ready and keeps queued follow-ups behind it across tabs", async () => {
+    const client = createFakeSendClient();
+    const submission = createFakeStream();
+    const tasks = new AttachmentPreparations();
+    const file: UploadedFileAttachment = {
+      type: "uploaded_file",
+      id: "host-file",
+      path: "/uploads/notes.txt",
+      size: 12,
+      fileName: "notes.txt",
+      mimeType: "text/plain",
+    };
+    const ready = tasks.begin("host:a", [file]);
+    const pending = tasks.take("host:a");
+    const other = tasks.begin("host:b", [file]);
+    const first = dispatchComposerAgentMessage({
+      deliveryKey: "host:a",
+      client,
+      agentId: "a",
+      submission,
+      text: "",
+      attachments: [],
+      pendingAttachments: pending,
+    });
+    const second = enqueueComposerAgentMessage({
+      deliveryKey: "host:a",
+      client,
+      agentId: "a",
+      text: "second",
+      attachments: [],
+    });
+    expect(submission.tail.get("a")).toMatchObject([
+      { kind: "user_message", attachments: [{ fileName: "notes.txt" }] },
+    ]);
+    expect(tasks.take("host:a")).toBeUndefined();
+    await dispatchComposerAgentMessage({
+      deliveryKey: "host:b",
+      client,
+      agentId: "b",
+      submission,
+      text: "independent",
+      attachments: [],
+    });
+    expect(client.calls.map((call) => call.text)).toEqual(["independent"]);
+    expect(other({ attachments: [{ kind: "file", attachment: file }] })).toBe(false);
+    expect(ready({ attachments: [{ kind: "file", attachment: file }] })).toBe(true);
+    await Promise.all([first, second]);
+    pending?.release();
+    expect(client.calls.map((call) => call.text)).toEqual(["independent", "", "second"]);
+    expect(client.calls[1]?.options.attachments).toEqual([file]);
+    expect(client.calls[2]?.options.activeTurnBehavior).toBe("queue");
+  });
+
+  it("rolls back a failed attachment batch without sending a partial message or blocking later sends", async () => {
+    const client = createFakeSendClient();
+    const submission = createFakeStream();
+    const tasks = new AttachmentPreparations();
+    const finish = tasks.begin("host:a", [{ fileName: "photo.png", mimeType: "image/png" }]);
+    const pending = tasks.take("host:a");
+    const input = { deliveryKey: "host:a", client, agentId: "a", submission, attachments: [] };
+    const first = dispatchComposerAgentMessage({
+      ...input,
+      text: "with photo",
+      pendingAttachments: pending,
+    });
+    const second = dispatchComposerAgentMessage({ ...input, text: "next" });
+    finish({ error: new Error("Upload failed") });
+    await expect(first).rejects.toThrow("Upload failed");
+    pending?.release();
+    await second;
+    expect(client.calls.map((call) => call.text)).toEqual(["next"]);
+    expect(submission.tail.get("a")).toMatchObject([{ text: "next" }]);
+  });
+
   it("holds a prompt for a disconnected host without attempting to send it", async () => {
     const client = createFakeSendClient({ connected: false });
     const stream = createFakeStream();

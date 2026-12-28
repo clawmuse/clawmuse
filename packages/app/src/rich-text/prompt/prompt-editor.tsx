@@ -11,6 +11,7 @@ import {
   Text,
   type NativeSyntheticEvent,
   type TextInputSelectionChangeEventData,
+  type TextInputSubmitEditingEvent,
   type TextLayoutEvent,
   type TextStyle,
 } from "react-native";
@@ -127,6 +128,7 @@ function DocumentEditor(props: PromptEditorProps & { onDirty: () => void }): Rea
     appearance,
     trailingInset,
     reserveEnter,
+    onNativeSubmit,
     onChangeText,
     onSelectionChange,
     onKeyPress,
@@ -208,7 +210,12 @@ function DocumentEditor(props: PromptEditorProps & { onDirty: () => void }): Rea
         onDirty();
         selectionRef.current = endOf("");
         setMeasuredText("");
-        inputRef.current?.reset();
+        // Remounting a focused field interrupts the keyboard even with autoFocus.
+        if (inputRef.current?.isFocused()) {
+          inputRef.current.replaceText("", selectionRef.current);
+        } else {
+          inputRef.current?.reset();
+        }
       },
     }),
     [getSnapshot, onDirty, replaceText, setMeasuredText],
@@ -246,6 +253,15 @@ function DocumentEditor(props: PromptEditorProps & { onDirty: () => void }): Rea
 
   // Key presses cannot be cancelled here, so `submitBehavior` reserves Enter instead.
   const handleKeyPress = useKeyPress({ getSnapshot, onKeyPress });
+
+  const handleSubmitEditing = useCallback(
+    (event: TextInputSubmitEditingEvent) => {
+      // A queued Return must not send the draft that replaced this input.
+      if (!editable || inputRef.current?.getText() !== event.nativeEvent.text) return;
+      onNativeSubmit?.();
+    },
+    [editable, onNativeSubmit],
+  );
 
   // The platform pastes text itself and reports only files.
   const handlePasteImages = useCallback(
@@ -314,7 +330,9 @@ function DocumentEditor(props: PromptEditorProps & { onDirty: () => void }): Rea
           textAlignVertical: "top" as const,
         })}
         multiline
-        submitBehavior={reserveEnter ? "submit" : undefined}
+        submitBehavior={reserveEnter || onNativeSubmit ? "submit" : undefined}
+        returnKeyType={onNativeSubmit ? "send" : undefined}
+        onSubmitEditing={onNativeSubmit ? handleSubmitEditing : undefined}
         scrollEnabled
         editable={editable}
         autoFocus={autoFocus}

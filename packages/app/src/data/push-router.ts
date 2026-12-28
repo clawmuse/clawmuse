@@ -284,6 +284,7 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
   });
   const events = input.client.observeEvents([
     "providers_snapshot_update",
+    "status.server_info",
     "status.daemon_config_changed",
   ]);
   events.subscribe({

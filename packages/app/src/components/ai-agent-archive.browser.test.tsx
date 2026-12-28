@@ -75,18 +75,36 @@ vi.mock("@/hooks/use-aggregated-agents", () => ({
   useAggregatedAgents: () => ({ agents: fixture.agents, isInitialLoad: false }),
 }));
 
-vi.mock("@/runtime/host-runtime", () => ({
-  getHostRuntimeStore: () => ({ getSnapshot: () => null, refreshActiveLatencies: vi.fn() }),
-  useHosts: () => fixture.hosts,
-  useVisibleHosts: () => fixture.hosts,
-  useHostRuntimeSnapshot: () => null,
-  useHostRuntimeClient: () => null,
-  useHostRuntimeConnectionStatuses: () => new Map(Object.entries(fixture.connectionStatuses)),
-  useHostRuntimeConnectionStatus: (serverId: string) =>
-    fixture.connectionStatuses[serverId] ?? "offline",
-  useHostRuntimeIsConnected: (serverId: string) =>
-    (fixture.connectionStatuses[serverId] ?? "offline") === "online",
-}));
+vi.mock("@/runtime/host-runtime", () => {
+  const store = { getSnapshot: () => null, getClient: () => null, refreshActiveLatencies: vi.fn() };
+  return {
+    getHostRuntimeStore: () => store,
+    getHostRuntimeConnectionStatusSince: () => null,
+    isHostRuntimeConnected: () => true,
+    isHostRuntimeDirectoryLoading: () => false,
+    useHostRuntimeStore: () => store,
+    useHostMutations: () => ({}),
+    useHostConfirmation: () => ({ request: null, resolve: vi.fn() }),
+    useHosts: () => fixture.hosts,
+    useVisibleHosts: () => fixture.hosts,
+    useHostRegistryLoaded: () => true,
+    useHostRegistryStatus: () => "ready",
+    useEarliestOnlineHostServerId: () => fixture.hosts[0]?.serverId ?? null,
+    useHostRemovalRevokesAccess: () => false,
+    useHostRuntimeSnapshot: () => null,
+    useHostRuntimeClient: () => null,
+    useHostRuntimeLastError: () => null,
+    useHostRuntimeHelloRejection: () => null,
+    useHostRuntimeAgentDirectoryStatus: () => "ready",
+    useHostRuntimeIsDirectoryLoading: () => false,
+    useHostsOnFirstConnection: () => new Set(),
+    useHostRuntimeConnectionStatuses: () => new Map(Object.entries(fixture.connectionStatuses)),
+    useHostRuntimeConnectionStatus: (serverId: string) =>
+      fixture.connectionStatuses[serverId] ?? "offline",
+    useHostRuntimeIsConnected: (serverId: string) =>
+      (fixture.connectionStatuses[serverId] ?? "offline") === "online",
+  };
+});
 
 vi.mock("@/stores/session-store", () => {
   const useSessionStore = (selector: (state: { sessions: typeof fixture.sessions }) => unknown) =>
@@ -98,13 +116,36 @@ vi.mock("@/stores/session-store", () => {
     useSessionStore,
     getSessionAgentBase: (serverId: string, agentId: string) =>
       fixture.sessions[serverId]?.agents.get(agentId) ?? null,
+    resolveWorkspaceBranch: () => null,
+    normalizeWorkspaceDescriptor: (value: unknown) => value,
+    normalizeProjectDescriptor: (value: unknown) => value,
+    toDaemonServerInfo: (value: unknown) => value,
+    hasRestoredCachedTimeline: () => false,
+    selectAgentLoadingWait: () => false,
+    selectAgentTimelineState: () => ({ status: "cold", range: null, older: "none" }),
+    selectSyncedTimelineEnd: () => null,
+    selectAgentSentMessages: () => [],
+    selectAgentTurnPresentation: () => null,
+    selectAgentTimelineTurnPresentation: () => null,
+    selectAgentUnsettledTurn: () => null,
+    useWorkspaceRestoreStatus: () => null,
   };
 });
 
 vi.mock("@/stores/navigation-active-workspace-store", () => ({
+  getIsLastWorkspaceSelectionHydrated: () => true,
+  getLastWorkspaceSelection: () => fixture.lastWorkspace,
+  hydrateLastWorkspaceSelection: vi.fn(async () => undefined),
+  navigateToLastWorkspace: vi.fn(() => false),
   navigateToWorkspace: vi.fn(),
+  recordCommittedWorkspaceSelection: vi.fn(),
+  registerBeforeNavigateToWorkspaceListener: () => () => {},
+  useActiveWorkspaceRef: () => null,
   useActiveWorkspaceSelection: () => null,
+  useDeferredActiveWorkspaceSelection: () => null,
+  useIsLastWorkspaceSelectionHydrated: () => true,
   useLastWorkspaceSelection: () => fixture.lastWorkspace,
+  useLastWorkspaceServerId: () => fixture.lastWorkspace?.serverId ?? null,
 }));
 
 vi.mock("@/hooks/use-archive-agent", () => ({

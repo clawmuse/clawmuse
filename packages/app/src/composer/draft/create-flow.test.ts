@@ -7,10 +7,54 @@ import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "./create-flow";
+import { AttachmentPreparations } from "../attachments/preparations";
 
 describe("useDraftAgentCreateFlow", () => {
   beforeEach(() => {
     useCreateFlowStore.setState({ pendingByDraftId: {} });
+  });
+
+  it("shows a file-only first prompt before upload and sends only the resolved attachment", async () => {
+    const tasks = new AttachmentPreparations();
+    const file = {
+      type: "uploaded_file" as const,
+      id: "uploaded",
+      path: "/file.txt",
+      size: 10,
+      fileName: "file.txt",
+      mimeType: "text/plain",
+    };
+    const finish = tasks.begin("tab", [file]);
+    const pendingAttachments = tasks.take("tab");
+    const createRequest = vi.fn(async () => ({ agentId: null, result: {} }));
+    const { result } = renderHook(() =>
+      useDraftAgentCreateFlow({
+        draftId: "file",
+        getPendingServerId: () => "host",
+        buildDraftAgent: () => ({}),
+        createRequest,
+        onCreateSuccess: vi.fn(),
+      }),
+    );
+    let sent!: Promise<void>;
+    act(() => {
+      sent = result.current.handleCreateFromInput({
+        text: "",
+        cwd: "/",
+        attachments: [],
+        pendingAttachments,
+      });
+    });
+    expect(useCreateFlowStore.getState().pendingByDraftId.file?.attachments).toMatchObject([
+      { fileName: "file.txt" },
+    ]);
+    expect(createRequest).not.toHaveBeenCalled();
+    await act(async () => {
+      finish({ attachments: [{ kind: "file", attachment: file }] });
+      await sent;
+    });
+    pendingAttachments?.release();
+    expect(createRequest).toHaveBeenCalledWith(expect.objectContaining({ attachments: [file] }));
   });
 
   it("renders a prepared new-workspace submission before continuing it", async () => {

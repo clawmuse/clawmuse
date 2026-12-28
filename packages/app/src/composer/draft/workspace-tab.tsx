@@ -1,5 +1,5 @@
 import type { ComposerOptionControls } from "@/agent-controls/option-controls";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { Keyboard, StyleSheet as RNStyleSheet, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -23,7 +23,9 @@ import { useDraftStore } from "@/stores/draft-store";
 import type { Agent } from "@/stores/session-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
-import { prepareImageAttachmentsForSend, type ImageUploadProgress } from "@/attachments/service";
+import { useToast } from "@/contexts/toast-context";
+import { useCommittedKeyGuard } from "@/hooks/use-committed-key-guard";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { useOpenWorkspaceArchive } from "@/workspace/use-open-workspace-archive";
 import { shouldAutoFocusWorkspaceDraftComposer } from "@/screens/workspace/workspace-draft-pane-focus";
 import {
@@ -160,7 +162,6 @@ async function submitDraftCreateRequest(input: {
   };
   hostDisconnectedMessage: string;
   selectModelMessage: string;
-  onImageUploadProgress?: (progress: ImageUploadProgress | null) => void;
 }): Promise<{ agentId: string | null; result: AgentSnapshotPayload }> {
   const {
     attempt,
@@ -193,16 +194,7 @@ async function submitDraftCreateRequest(input: {
   });
 
   const attachmentsArray = Array.isArray(attachments) ? attachments : [];
-  let imagePayload: Awaited<ReturnType<typeof prepareImageAttachmentsForSend>>;
-  try {
-    imagePayload = await prepareImageAttachmentsForSend({
-      client,
-      images,
-      onProgress: (progress) => input.onImageUploadProgress?.(progress),
-    });
-  } finally {
-    input.onImageUploadProgress?.(null);
-  }
+  const imagePayload = await prepareImageAttachmentsForSend({ client, images });
   const mergedAttachments = [...attachmentsArray, ...(imagePayload.attachments ?? [])];
   const request = {
     config,
@@ -500,7 +492,8 @@ export function WorkspaceDraftComposer({
     [isCompactFormFactor, openInSidePane, workspace.key],
   );
 
-  const [imageUploadProgress, setImageUploadProgress] = useState<ImageUploadProgress | null>(null);
+  const toast = useToast();
+  const isDraftVisible = useCommittedKeyGuard(isPaneFocused ? draftId : "");
   const {
     formErrorMessage,
     dismissFormError,
@@ -526,8 +519,14 @@ export function WorkspaceDraftComposer({
         isConnected,
       });
     },
-    onBeforeSubmit: async () => {
-      await composerState.persistFormPreferences();
+    onCreateError: (error) => {
+      if (!isPaneFocused || !isDraftVisible()) toast.error(error.message);
+    },
+    onBeforeSubmit: () => {
+      void composerState.persistFormPreferences().catch((error) => {
+        console.warn("[Draft] Failed to save launch preferences", error);
+      });
+      if (!isDraftVisible()) return;
       if (isWeb) {
         (document.activeElement as HTMLElement | null)?.blur?.();
       }
@@ -562,7 +561,6 @@ export function WorkspaceDraftComposer({
         composerState,
         hostDisconnectedMessage: t("workspace.terminal.hostDisconnected"),
         selectModelMessage: t("workspaceSetup.errors.selectModel"),
-        onImageUploadProgress: setImageUploadProgress,
       });
     },
     onCreateSuccess: ({ result }) => {
@@ -705,6 +703,7 @@ export function WorkspaceDraftComposer({
         onChangeAttachments={draftInput.setAttachments}
         cwd={composerState.workingDir}
         getDraftRevision={draftInput.getRevision}
+        restoreDraftIfEmpty={draftInput.restoreIfEmpty}
         clearDraft={draftInput.clear}
         editingSession={editingSession}
         autoFocus={shouldAutoFocusWorkspaceDraftComposer({ isPaneFocused, isSubmitting })}
@@ -717,7 +716,6 @@ export function WorkspaceDraftComposer({
         isArchivePending={workspaceArchive.isArchiving}
         isCompactLayout={isCompactComposerLayout}
         error={composerError}
-        imageUploadProgress={imageUploadProgress}
       />
     </View>
   );

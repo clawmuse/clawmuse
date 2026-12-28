@@ -27,6 +27,7 @@ import {
   StatusBar,
   useWindowDimensions,
   type LayoutChangeEvent,
+  type ListRenderItemInfo,
   type PressableStateCallbackType,
   type StyleProp,
   type TextInputProps,
@@ -39,6 +40,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { BottomSheetScrollView, type BottomSheetBackgroundProps } from "@gorhom/bottom-sheet";
+import { FlatList } from "./scroll-view";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { Check, File, Folder, Search } from "@/components/icons/app-icons";
 import {
@@ -564,41 +566,33 @@ interface OptionsListProps {
   rowTabIndex?: -1 | 0;
 }
 
-function OptionsList({
-  options,
-  value,
-  activeIndex,
-  emptyText,
-  onSelect,
-  renderOption,
-  optionIdPrefix,
-  rowTabIndex,
-}: OptionsListProps): ReactElement {
+function renderOptionRow(props: OptionsListProps, opt: ComboboxOption, index: number) {
+  return (
+    <Fragment key={opt.id}>
+      {/* Pinned options sit apart from the rest, in either list direction. */}
+      {index > 0 && Boolean(props.options[index - 1]?.pinned) !== Boolean(opt.pinned) ? (
+        <MenuSeparator testID="combobox-pinned-separator" />
+      ) : null}
+      <OptionRow
+        index={index}
+        option={opt}
+        selected={opt.id === props.value}
+        active={index === props.activeIndex}
+        onSelect={props.onSelect}
+        renderOption={props.renderOption}
+        optionIdPrefix={props.optionIdPrefix}
+        rowTabIndex={props.rowTabIndex}
+      />
+    </Fragment>
+  );
+}
+
+function OptionsList(props: OptionsListProps): ReactElement {
+  const { options, emptyText } = props;
   if (options.length === 0) {
     return <ComboboxEmpty>{emptyText}</ComboboxEmpty>;
   }
-  return (
-    <>
-      {options.map((opt, index) => (
-        <Fragment key={opt.id}>
-          {/* Pinned options sit apart from the rest, in either list direction. */}
-          {index > 0 && Boolean(options[index - 1]?.pinned) !== Boolean(opt.pinned) ? (
-            <MenuSeparator testID="combobox-pinned-separator" />
-          ) : null}
-          <OptionRow
-            index={index}
-            option={opt}
-            selected={opt.id === value}
-            active={index === activeIndex}
-            onSelect={onSelect}
-            renderOption={renderOption}
-            optionIdPrefix={optionIdPrefix}
-            rowTabIndex={rowTabIndex}
-          />
-        </Fragment>
-      ))}
-    </>
-  );
+  return <>{options.map((opt, index) => renderOptionRow(props, opt, index))}</>;
 }
 
 interface DesktopPositionInput {
@@ -1208,18 +1202,41 @@ function MobileComboboxSheet(props: MobileBodyProps & { onDismissed: () => void 
     ],
     [isCompact, props.titleColor],
   );
-  const body = props.hasChildren ? (
-    props.children
-  ) : (
-    <OptionsList
-      options={props.orderedVisibleOptions}
-      value={props.value}
-      activeIndex={props.activeIndex}
-      emptyText={props.emptyText}
-      onSelect={props.handleSelect}
-      renderOption={props.renderOption}
-    />
+  const listProps = {
+    style: styles.mobileSheetBody,
+    contentContainerStyle: [
+      styles.comboboxScrollContent,
+      props.mobileChildrenContentContainerStyle,
+    ],
+    keyboardShouldPersistTaps: "handled" as const,
+    showsVerticalScrollIndicator: false,
+  };
+  const {
+    orderedVisibleOptions: options,
+    value,
+    activeIndex,
+    emptyText,
+    handleSelect: onSelect,
+    renderOption,
+  } = props;
+  const renderItem = useCallback(
+    ({ item, index }: ListRenderItemInfo<ComboboxOption>) =>
+      renderOptionRow(
+        { options, value, activeIndex, emptyText, onSelect, renderOption },
+        item,
+        index,
+      ),
+    [options, value, activeIndex, emptyText, onSelect, renderOption],
   );
+  const empty = useMemo(() => <ComboboxEmpty>{emptyText}</ComboboxEmpty>, [emptyText]);
+  let body = props.children;
+  if (!props.hasChildren) {
+    body = (
+      <FlatList {...listProps} data={options} renderItem={renderItem} ListEmptyComponent={empty} />
+    );
+  } else if (props.mobileChildrenScrollEnabled) {
+    body = <BottomSheetScrollView {...listProps}>{props.children}</BottomSheetScrollView>;
+  }
 
   return (
     <IsolatedBottomSheetModal
@@ -1232,6 +1249,9 @@ function MobileComboboxSheet(props: MobileBodyProps & { onDismissed: () => void 
       onDismiss={handleSheetDismiss}
       backdropOpacity={0.45}
       enablePanDownToClose
+      // Gorhom locks the list below the top detent when the content also drags the sheet.
+      // Option lists scroll from the first swipe. The handle still resizes and dismisses.
+      enableContentPanningGesture={props.hasChildren}
       backgroundComponent={ComboboxSheetBackground}
       handleIndicatorStyle={props.handleIndicatorStyle}
       keyboardBehavior="extend"
@@ -1263,21 +1283,7 @@ function MobileComboboxSheet(props: MobileBodyProps & { onDismissed: () => void 
               {props.toolbar ? <View style={styles.toolbar}>{props.toolbar}</View> : null}
             </>
           )}
-          {props.hasChildren && !props.mobileChildrenScrollEnabled ? (
-            body
-          ) : (
-            <BottomSheetScrollView
-              style={styles.mobileSheetBody}
-              contentContainerStyle={[
-                styles.comboboxScrollContent,
-                props.mobileChildrenContentContainerStyle,
-              ]}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              {body}
-            </BottomSheetScrollView>
-          )}
+          {body}
         </ComboboxSheetFrame>
       </OverlayLayerProvider>
     </IsolatedBottomSheetModal>

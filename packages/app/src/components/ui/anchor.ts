@@ -23,6 +23,32 @@ export interface Size {
 /** Gap kept between the surface and the edge of the display area. */
 const EDGE_PADDING = 8;
 
+/** The portal moves with the trigger. Only the top limit needs to reserve the keyboard lift. */
+export function keyboardMenuFrame({
+  trigger,
+  host,
+  safeArea,
+  lift,
+  offset,
+}: {
+  trigger: Rect;
+  host: Rect;
+  safeArea: Pick<Rect, "x" | "y" | "width">;
+  lift: number;
+  offset: number;
+}): { anchorRect: Rect; displayArea: Rect } {
+  const anchorRect = { ...trigger, x: trigger.x - host.x, y: trigger.y - host.y };
+  const x = Math.max(0, safeArea.x - host.x);
+  const y = Math.max(0, safeArea.y - host.y) + lift;
+  const right = Math.min(host.width, safeArea.x + safeArea.width - host.x);
+  // computePosition already leaves EDGE_PADDING at both edges of the display area.
+  const bottom = anchorRect.y - offset + EDGE_PADDING;
+  return {
+    anchorRect,
+    displayArea: { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) },
+  };
+}
+
 export function measureElement(element: View): Promise<Rect> {
   return new Promise((resolve) => {
     element.measureInWindow((x, y, width, height) => {

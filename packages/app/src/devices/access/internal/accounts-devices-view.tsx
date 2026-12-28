@@ -156,7 +156,7 @@ function useAccessControl(input: {
  */
 export function AccountsDevicesView({ data }: { data: DevicesData }) {
   const { serverId, serverInfo } = data;
-  const access = useDaemonAccess(serverId, data.isOnline && data.daemonAccounts);
+  const access = useDaemonAccess(serverId, data.daemonAccounts);
   const passwordConfigured = serverInfo?.passwordConfigured === true;
   const actions = useAccessActions(access, { passwordConfigured });
   const [inviteFor, setInviteFor] = useState<InviteTargetAccount | null>(null);
@@ -168,8 +168,20 @@ export function AccountsDevicesView({ data }: { data: DevicesData }) {
   const { editProfile, editProfileSheet } = useEditProfile(serverId, model);
   const accessControl = useAccessControl({ serverId, serverInfo, model, actions });
 
-  if (!data.isOnline || model?.mode === "legacy") {
+  const connectivity = canManageDaemon(serverInfo?.permissions) ? (
+    <TailscaleSection serverId={serverId} />
+  ) : null;
+
+  if (model?.mode === "legacy") {
     return <LegacyDevicesView data={data} />;
+  }
+  if (!data.isOnline && model === null) {
+    return (
+      <View>
+        <LegacyDevicesView data={data} />
+        {data.daemonAccounts ? connectivity : null}
+      </View>
+    );
   }
   if (model === null) {
     return (
@@ -184,9 +196,6 @@ export function AccountsDevicesView({ data }: { data: DevicesData }) {
         <RemoteAccessSection serverId={serverId} />
       </SettingsCard>
     ) : null;
-  const connectivity = canManageDaemon(serverInfo?.permissions) ? (
-    <TailscaleSection serverId={serverId} />
-  ) : null;
   const body =
     model.mode === "collaborator" ? (
       <View key="accounts-body">
@@ -204,7 +213,7 @@ export function AccountsDevicesView({ data }: { data: DevicesData }) {
       <View key="accounts-body">
         <DevicesAccessSection
           serverId={serverId}
-          isOnline
+          isOnline={data.isOnline}
           serverInfo={serverInfo}
           accessControl={accessControl.rows(model)}
         />

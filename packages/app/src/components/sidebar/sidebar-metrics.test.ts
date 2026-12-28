@@ -46,10 +46,11 @@ function drawnContent(kind: SidebarItemKind, sizing: ControlSizing) {
     return { top: inset, bottomInset: inset };
   }
   if (kind === "row") {
-    const avatarInset = metrics.rowPadding + (metrics.titleLine - glyph) / 2;
+    const padding = at(metrics.rowPadding, sizing);
+    const avatarInset = padding + (metrics.titleLine - glyph) / 2;
     return {
       top: avatarInset,
-      bottomInset: sizing === "touch" ? metrics.rowPadding : avatarInset,
+      bottomInset: sizing === "touch" ? padding : avatarInset,
     };
   }
   const inset = (height - glyph) / 2;
@@ -57,6 +58,13 @@ function drawnContent(kind: SidebarItemKind, sizing: ControlSizing) {
 }
 
 describe("sidebar section spacing", () => {
+  it("keeps consecutive touch workspaces close together without shrinking the tap target", () => {
+    const padding = at(metrics.rowPadding, "touch");
+    expect(2 * padding + metrics.itemGap).toBe(10);
+    expect(at(metrics.rowHeight, "touch")).toBeGreaterThanOrEqual(44);
+    expect(at(metrics.rowPadding, "pointer")).toBe(8);
+  });
+
   for (const sizing of SIZINGS) {
     describe(sizing, () => {
       for (const kind of KINDS) {

@@ -2033,6 +2033,7 @@ export const en = {
       hosts: "Hosts",
       settings: "Settings",
       closeSidebar: "Close sidebar",
+      scrollToTop: "Scroll to top of list",
       more: "More",
       moreActions: "More actions",
     },
@@ -2056,12 +2057,6 @@ export const en = {
       search: "Search",
       schedules: "Schedules",
       goals: "Tasks & Goals",
-    },
-    worktreeSetup: {
-      title: "Set up worktree scripts",
-      description:
-        "Add setup commands so new worktrees can install dependencies and prepare themselves automatically.",
-      openProjectSettings: "Open project settings",
     },
     project: {
       actions: {

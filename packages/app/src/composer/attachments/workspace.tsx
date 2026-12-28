@@ -211,11 +211,15 @@ function useWorkspaceAttachmentBinding({
       if (result === "submitted" || result === "queued") {
         clearSentAttachments(outgoingAttachments);
       }
-      if (result === "queued" || result === "submitted" || result === "failed") {
-        resetSuppression();
+      // A second submit may already own other hidden attachments.
+      const settled = new Set(
+        outgoingAttachments.filter(isWorkspaceAttachment).map(getAttachmentKey),
+      );
+      if (settled.size && result !== "noop") {
+        setSuppressedKeys((current) => current.filter((key) => !settled.has(key)));
       }
     },
-    [clearSentAttachments, resetSuppression],
+    [clearSentAttachments, setSuppressedKeys],
   );
 
   return {

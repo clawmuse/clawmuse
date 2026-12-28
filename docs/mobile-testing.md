@@ -135,8 +135,8 @@ and its Claude provider available. Set `PASEO_COMPOSER_KEYBOARD_SERVER_ID`,
 `.dev/agent-device-artifacts/composer-keyboard-ios`.
 Set `_SCENARIO=send` with an idle mock chat, an empty composer and the keyboard
 closed. Set `_METRO_PORT` to the app's Metro port (default 8082). The test queues
-Send while Hermes is busy and checks that both the chat and the composer return
-to their original positions after a multiline draft clears.
+Send while Hermes is busy. Each multiline draft must clear with the keyboard open
+and the chat in place. Dismissing the keyboard must restore the original layout.
 
 With a Codex draft selected, set `_SCENARIO=growth` on a 402pt-wide iPhone to
 check live wrapping, shrinking, the 12pt anchor gap, and command insertion. Set

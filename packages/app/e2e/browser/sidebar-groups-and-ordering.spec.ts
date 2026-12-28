@@ -581,6 +581,7 @@ async function runCompactGroupOverflowJourney(page: Page): Promise<void> {
 
         const attention = page.getByTestId("sidebar-status-group-rows-attention");
         await expect(attention.locator('[data-testid^="sidebar-workspace-row-"]')).toHaveCount(8);
+        await expect(page.getByTestId("sidebar-status-group-count-attention")).toHaveText("8");
         await expect(attention.getByLabel(/^Show \d+ more$/)).toHaveCount(0);
 
         for (const workspaceId of ids.slice(0, 8)) {
@@ -1017,6 +1018,15 @@ async function runModelBJourney(page: Page): Promise<void> {
         await expect(doneRows.getByTestId(workspaceRowTestId(activeMock.workspaceId))).toHaveCount(
           0,
         );
+        await expect(sidebar.getByTestId("sidebar-status-group-count-running")).toHaveText("1");
+        const doneCount = sidebar.getByTestId("sidebar-status-group-count-done");
+        await expect(doneCount).toHaveCount(0);
+        const doneTotal = await doneRows.locator('[data-testid^="sidebar-workspace-row-"]').count();
+        const doneHeader = sidebar.getByTestId("sidebar-status-group-done");
+        await doneHeader.click();
+        await expect(doneCount).toHaveText(String(doneTotal));
+        await doneHeader.click();
+        await expect(doneCount).toHaveCount(0);
       });
     },
     () => cleanups,
@@ -1510,6 +1520,9 @@ async function runNoProjectJourney(page: Page): Promise<void> {
 
       await test.step("a workspace with files asks first and Undo brings back an empty folder", async () => {
         await openNoProjectWorkspace(page, notes);
+        // Switching back to a workspace whose active tab is a terminal autofocuses xterm,
+        // and Ctrl+Shift+Backspace is intentionally disabled inside terminals on non-macOS.
+        await page.getByTestId(`workspace-tab-agent_${agent.id}`).click();
         const cancelled = await pressArchiveShortcutAnswering(page, "dismiss");
         expect(cancelled.message()).toContain(`Archive "${notes.title}"?`);
         expect(cancelled.message()).toContain("2 items in the folder will be permanently deleted");

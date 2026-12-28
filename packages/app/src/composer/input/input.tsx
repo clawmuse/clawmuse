@@ -1,4 +1,5 @@
 import {
+  hasSoftwareKeyboard,
   supportsConfigurableComposerSendKeys,
   useHardwareKeyboardPresent,
   useKeyboardFocusSurface,
@@ -98,7 +99,7 @@ import {
 import { useIosHardwareKeyboardSubmit } from "@/hooks/use-ios-hardware-keyboard-submit";
 import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
-import { getIsElectron, isWeb } from "@/constants/platform";
+import { getIsElectron, isNative, isWeb } from "@/constants/platform";
 import { composerMinInputHeight } from "@/constants/presentation";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -347,7 +348,7 @@ const AttachmentDropdown = memo(function AttachmentDropdown({
   const isButtonDisabled = !isConnected || disabled;
   if (!visible) return null;
   return (
-    <DropdownMenu compactMode="popover">
+    <DropdownMenu compactMode="popover" keepKeyboardOpen={isNative}>
       <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger
@@ -815,6 +816,7 @@ interface ComposerTextSurfaceProps {
   onBlur: () => void;
   editable: boolean;
   reserveEnter: boolean;
+  onNativeSubmit?: () => void;
   onKeyPress: ((event: PromptKeyEvent) => void) | undefined;
   onSelectionChange: (selection: PromptSelection) => void;
   onPaste: (paste: PromptPaste) => string | null;
@@ -897,6 +899,7 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
       fullscreen={props.fullscreen}
       trailingInset={trailingInset}
       reserveEnter={props.reserveEnter}
+      onNativeSubmit={props.onNativeSubmit}
       onChangeText={props.onChangeText}
       onSelectionChange={props.onSelectionChange}
       onKeyPress={props.onKeyPress}
@@ -1199,6 +1202,7 @@ function sendMessageImpl(ctx: SendMessageContext): void {
 interface QueueMessageContext {
   value: string;
   attachments: ComposerAttachment[];
+  hasExternalContent: boolean;
   cwd: string;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   replaceText: (text: string) => void;
@@ -1208,7 +1212,7 @@ interface QueueMessageContext {
 function queueMessageImpl(ctx: QueueMessageContext): void {
   if (!ctx.onQueue) return;
   const trimmed = ctx.value.trim();
-  if (!trimmed && ctx.attachments.length === 0) return;
+  if (!trimmed && ctx.attachments.length === 0 && !ctx.hasExternalContent) return;
   ctx.exitFullscreen();
   ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd });
   ctx.replaceText("");
@@ -1602,9 +1606,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const focusInputKeys = useShortcutKeys("paseo/message-input.focus");
     const layoutDeferral = useLayoutCommitDeferral();
     const [isInputFocused, setSessionInputFocused] = useKeyedState(editingSession, false);
-    const [isEditingFocused, setIsEditingFocused] = useKeyedState(editingSession, false);
     const { recordActivity: recordEditingActivity, finish: finishEditingActivity } =
-      useEditingKeepAwake(isEditingFocused && !disabled && !readOnly);
+      useEditingKeepAwake(isInputFocused && !disabled && !readOnly);
     useKeyboardFocusSurface("message-input", isInputFocused && isPaneFocused);
     // Web text is DOM-owned between deferred draft publications. The action button only needs
     // this boundary, so publish empty/non-empty transitions without rerendering for every key.
@@ -1630,7 +1633,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const inputWrapperRef = useRef<View | null>(null);
     const textInputRef = useRef<PromptEditorHandle | null>(null);
     const isInputFocusedRef = useRef(false);
-    const restoringInputFocusRef = useRef(false);
     const focusIntentRef = useRef(false);
     const valueRef = useRef(value);
     const selectionRef = useRef({ start: value.length, end: value.length });
@@ -1679,7 +1681,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           cancelDeferredFocusSyncRef.current = null;
           if (isInputFocusedRef.current !== focused) return;
           setSessionInputFocused(focused);
-          if (focused || !restoringInputFocusRef.current) setIsEditingFocused(focused);
           onFocusChange?.(focused);
         }) ?? null;
     });
@@ -1695,7 +1696,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       // session it left, which recorded them just before this.
       if (boundSessionRef.current !== editingSession) {
         boundSessionRef.current = editingSession;
-        restoringInputFocusRef.current = false;
         textInputRef.current?.blur();
         forgetInputFocus();
       }
@@ -1732,13 +1732,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       [isFullscreen, onHeightChange],
     );
 
-    const resetTextInput = useCallback(() => {
-      // Native reset remounts the field and restores its focus. Its blur/focus pair
-      // continues the same edit; it must not restart keep-awake after sending.
-      restoringInputFocusRef.current = !isWeb && isInputFocusedRef.current;
-      textInputRef.current?.reset();
-    }, []);
-
     const replaceText = useCallback(
       (nextText: string, selection?: PromptSelection, options?: PromptReplaceOptions) => {
         valueRef.current = nextText;
@@ -1747,7 +1740,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         // Clearing the composer starts a fresh history, unless the caller asked for a step.
         if (nextText === "" && options?.undoable !== true) {
           finishEditingActivity();
-          resetTextInput();
+          textInputRef.current?.reset();
         } else {
           textInputRef.current?.replaceText(nextText, selectionRef.current, options);
         }
@@ -1755,13 +1748,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         // iOS does not emit a selection event for a programmatic text replacement.
         onSelectionChangeCallback?.(selectionRef.current);
       },
-      [
-        finishEditingActivity,
-        onChangeText,
-        onSelectionChangeCallback,
-        resetTextInput,
-        updateLiveTextPresence,
-      ],
+      [finishEditingActivity, onChangeText, onSelectionChangeCallback, updateLiveTextPresence],
     );
 
     useLayoutEffect(
@@ -1853,7 +1840,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         // Explicit rewrites keep `resetKey` stable for undo history, so the composer applies them
         // imperatively; draft loads (`initial`/`hydrated`) flow through PromptEditor's keys.
         if (textReplacement.text === "") {
-          resetTextInput();
+          textInputRef.current?.reset();
         } else {
           textInputRef.current?.replaceText(textReplacement.text);
         }
@@ -1867,7 +1854,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           textInputRef.current?.setSelection(selection);
         }
       }
-    }, [finishEditingActivity, resetTextInput, textReplacement]);
+    }, [finishEditingActivity, textReplacement]);
 
     const reportUnmountFocusLoss = useStableEvent(() => {
       cancelDeferredFocusSyncRef.current?.();
@@ -2181,12 +2168,13 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         queueMessageImpl({
           value: textInputRef.current?.getText() ?? valueRef.current,
           attachments,
+          hasExternalContent,
           cwd,
           onQueue,
           replaceText,
           exitFullscreen,
         }),
-      [attachments, cwd, onQueue, replaceText, exitFullscreen],
+      [attachments, cwd, hasExternalContent, onQueue, replaceText, exitFullscreen],
     );
 
     const handleDefaultSendAction = useStableEvent(() => {
@@ -2308,9 +2296,25 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         defaultSendBehavior,
         isAgentRunning,
       });
+    const handleNativeSubmit = useStableEvent(() => {
+      if (
+        disabled ||
+        isSubmitDisabled ||
+        isSubmitLoading ||
+        isDictating ||
+        isRealtimeVoiceForCurrentAgent
+      ) {
+        return;
+      }
+      handleDefaultSendAction();
+    });
+    const onNativeSubmit =
+      hasSoftwareKeyboard && inputMode !== "terminal" ? handleNativeSubmit : undefined;
     useIosHardwareKeyboardSubmit({
       isEnabled:
-        isInputFocused && !isSendButtonDisabled && (inputMode !== "chat" || shouldSubmitOnEnter),
+        isInputFocused &&
+        !isSendButtonDisabled &&
+        (inputMode === "terminal" || shouldSubmitOnEnter),
       onSubmit: handleDefaultSendAction,
     });
     const submitAccessibilityLabel = resolveSubmitAccessibilityLabel({
@@ -2361,7 +2365,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     );
 
     const handleInputFocus = useCallback(() => {
-      restoringInputFocusRef.current = false;
       focusIntentRef.current = true;
       isInputFocusedRef.current = true;
       scheduleFocusSync(true);
@@ -2582,6 +2585,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
               dictationStatus.kind === "idle" && !isRealtimeVoiceForCurrentAgent && !disabled
             }
             reserveEnter={composerSubmitBehavior === "submit"}
+            onNativeSubmit={onNativeSubmit}
             onKeyPress={shouldHandleKeyPress ? handleDesktopKeyPress : undefined}
             onSelectionChange={handleSelectionChange}
             onPaste={handlePaste}
@@ -2623,6 +2627,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         isRealtimeVoiceForCurrentAgent,
         disabled,
         composerSubmitBehavior,
+        onNativeSubmit,
         shouldHandleKeyPress,
         handleDesktopKeyPress,
         handleSelectionChange,

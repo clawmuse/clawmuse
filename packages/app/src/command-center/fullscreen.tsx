@@ -69,6 +69,7 @@ export function CommandCenterFullscreen({
 }) {
   const { paddingStyle, contentInsets } = useContentAreaFrameInsets();
   const insets = contentInsets;
+  const barBottom = insets.bottom + FLOATING_GAP;
   const frameStyle = useMemo(
     () => [styles.frame(insets.top), paddingStyle],
     [insets.top, paddingStyle],
@@ -105,7 +106,7 @@ export function CommandCenterFullscreen({
           <KeyboardTranslateView style={LIFTED_STYLE}>
             {children({
               nearEndClearance: floatingBarClearance(
-                insets.bottom,
+                barBottom,
                 FLOATING_CONTROL_SIZE,
                 CLEARANCE_ABOVE_BAR,
               ),
@@ -118,7 +119,7 @@ export function CommandCenterFullscreen({
               },
             })}
             <FloatingBar
-              bottomInset={insets.bottom}
+              bottomInset={barBottom}
               contentHeight={FLOATING_CONTROL_SIZE}
               scrimOverhang={CLEARANCE_ABOVE_BAR}
               backdrop="surface0"

@@ -4,6 +4,7 @@ import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { PortalHost, PortalProvider } from "@gorhom/portal";
 import { SheetHostScope } from "@/components/ui/isolated-bottom-sheet-modal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { router } from "expo-router";
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -12,6 +13,9 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { useAssistantPanel } from "@/voice/assistant-panel-store";
+import { ClawMuseAccountProvider } from "@/clawmuse/account-provider";
+import { buildGoalsRoute } from "@/utils/host-routes";
 import { LeftSidebar } from "@/components/left-sidebar";
 import { AddHostProvider } from "@/hosts/add-host";
 import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
@@ -122,6 +126,12 @@ const HIDDEN_CHROME_INTENT: ShellIntent = {
   ...COMPACT_INTENT,
   chromeEnabled: false,
 };
+
+vi.mock("@gorhom/bottom-sheet", async () => {
+  const { createGorhomSheetPassthrough } =
+    await import("@/components/ui/isolated-bottom-sheet-modal/testing/gorhom-passthrough");
+  return createGorhomSheetPassthrough(844);
+});
 
 function HarnessShell({ children }: { children: ReactNode }) {
   const layout = useShellLayout();
@@ -419,7 +429,7 @@ function LayoutProviders({ children }: { children: ReactNode }) {
   );
 }
 
-async function mountCompactSidebar(): Promise<HTMLDivElement> {
+async function mountCompactSidebar(withAccount = false): Promise<HTMLDivElement> {
   const store = getHostRuntimeStore() as unknown as { markHostRegistryLoaded: () => void };
   store.markHostRegistryLoaded();
   await page.viewport(390, 844);
@@ -428,6 +438,7 @@ async function mountCompactSidebar(): Promise<HTMLDivElement> {
   usePanelStore.getState().showMobileAgentList();
   useSidebarViewStore.setState({ hostFilters: [], projectFilters: [], groupMode: "project" });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const Account = withAccount ? ClawMuseAccountProvider : React.Fragment;
   const container = document.createElement("div");
   container.style.cssText = "width:390px;height:844px;position:relative";
   document.body.appendChild(container);
@@ -436,11 +447,13 @@ async function mountCompactSidebar(): Promise<HTMLDivElement> {
     root.render(
       <AppProviders queryClient={queryClient} pointerSource={pointerControl.source}>
         <LayoutProviders>
-          <MobilePanelsProvider>
-            <HarnessShell>
-              <LeftSidebar active />
-            </HarnessShell>
-          </MobilePanelsProvider>
+          <Account>
+            <MobilePanelsProvider>
+              <HarnessShell>
+                <LeftSidebar active />
+              </HarnessShell>
+            </MobilePanelsProvider>
+          </Account>
         </LayoutProviders>
       </AppProviders>,
     );
@@ -457,6 +470,18 @@ async function mountCompactSidebar(): Promise<HTMLDivElement> {
 }
 
 describe("Phone sidebar top line", () => {
+  it("keeps the drawer open without navigating when the logo is pressed at the top", async () => {
+    await mountCompactSidebar();
+    const navigate = vi.spyOn(router, "navigate");
+    try {
+      await page.getByTestId("sidebar-phone-logo").click();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
+    } finally {
+      navigate.mockRestore();
+    }
+  });
+
   it("renders the top-right inline capsule, keeps pointer close accessible, and removes close on touch", async () => {
     const container = await mountCompactSidebar();
 
@@ -472,6 +497,10 @@ describe("Phone sidebar top line", () => {
     )!;
     expect(logoSlot).not.toBeNull();
     expect(topCapsule).not.toBeNull();
+    const top = container.getBoundingClientRect().top;
+    expect(topCapsule.getBoundingClientRect().top).toBe(top);
+    const logo = logoSlot.getBoundingClientRect();
+    expect(logo.top + logo.height / 2).toBe(top + 24);
     expect(filterButton).not.toBeNull();
     expect(hostsButton).not.toBeNull();
     expect(topCapsule.contains(filterButton)).toBe(true);
@@ -481,7 +510,7 @@ describe("Phone sidebar top line", () => {
       container.querySelectorAll('[data-testid="sidebar-display-preferences-menu"]').length,
     ).toBe(1);
 
-    // 1. Pointer mode at compact width (narrow desktop window) keeps × inside the top capsule [Filter | Hosts | ×].
+    // 1. Pointer mode at compact width (narrow desktop window) keeps × inside the top capsule [Voice | Filter | Hosts | ×].
     const pointerClose = container.querySelector<HTMLElement>('[data-testid="sidebar-close"]');
     expect(pointerClose).not.toBeNull();
     expect(topCapsule.contains(pointerClose)).toBe(true);
@@ -496,7 +525,7 @@ describe("Phone sidebar top line", () => {
     expect(topCapsule.contains(hostsButton)).toBe(true);
   });
 
-  it("omits ListFilter from the top capsule when a plugin replaces the sidebar view, collapsing to [Server] on touch and [Server | ×] on narrow pointer", async () => {
+  it("omits ListFilter from the top capsule when a plugin replaces the sidebar view, collapsing to [Voice | Server] on touch and [Voice | Server | ×] on narrow pointer", async () => {
     await act(async () => {
       await installPluginSidebarView();
     });
@@ -678,6 +707,54 @@ describe("Phone sidebar plugin view bottom inset", () => {
 });
 
 describe("Phone sidebar shortcuts", () => {
+  it("opens the voice assistant from the left end of the top capsule", async () => {
+    pointerControl.setPointerMode("touch");
+    const container = await mountCompactSidebar();
+    const capsule = container.querySelector('[data-testid="sidebar-phone-top-capsule"]')!;
+    const voice = capsule.querySelector<HTMLElement>('[data-testid="sidebar-voice-assistant"]')!;
+    const filter = capsule.querySelector<HTMLElement>(
+      '[data-testid="sidebar-display-preferences-menu"]',
+    )!;
+    expect(voice.getBoundingClientRect().right).toBeLessThanOrEqual(
+      filter.getBoundingClientRect().left,
+    );
+    try {
+      await page.getByTestId("sidebar-voice-assistant").click();
+      expect(useAssistantPanel.getState().open).toBe(true);
+      expect(usePanelStore.getState().mobilePanel.target).toBe("agent");
+    } finally {
+      act(() => useAssistantPanel.getState().setOpen(false));
+    }
+  });
+
+  it("opens goals from More and closes the drawer", async () => {
+    pointerControl.setPointerMode("touch");
+    await mountCompactSidebar();
+    const push = vi.spyOn(router, "push");
+    try {
+      await page.getByTestId("sidebar-more").click();
+      await page.getByTestId("sidebar-goals").click();
+      expect(push).toHaveBeenCalledWith(buildGoalsRoute());
+      expect(usePanelStore.getState().mobilePanel.target).toBe("agent");
+    } finally {
+      push.mockRestore();
+    }
+  });
+
+  it.each([
+    ["sidebar-ai-archive", "ai-archive-sheet"],
+    ["clawmuse-open-account", "clawmuse-account-dialog"],
+  ])("keeps %s open after More closes", async (trigger, sheet) => {
+    pointerControl.setPointerMode("touch");
+    await mountCompactSidebar(true);
+    const more = page.getByTestId("sidebar-more");
+    await more.click();
+    await expect.element(more).toHaveAttribute("aria-expanded", "true");
+    await page.getByTestId(trigger).click();
+    await expect.element(more).toHaveAttribute("aria-expanded", "false");
+    await expect.element(page.getByTestId(sheet)).toBeVisible();
+  });
+
   it("opens Usage from the bottom bar without a summary row above Workspaces", async () => {
     pointerControl.setPointerMode("touch");
     await act(installUsageHost);
@@ -837,7 +914,7 @@ describe("Cold-start compact sidebar loading states", () => {
     await expect.poll(() => container.textContent).toBe(b);
   });
 
-  it("pins the logo above the computer strip while the workspace list scrolls", async () => {
+  it("keeps the logo pinned and scrolls the workspace list back to the top on tap", async () => {
     pointerControl.setPointerMode("touch");
     const [host] = seedCachedComputers();
     const rows = Array.from({ length: 16 }, (_, index) => {
@@ -868,6 +945,11 @@ describe("Cold-start compact sidebar loading states", () => {
     await expect.poll(() => projects.getBoundingClientRect().top).toBeLessThan(projectsTop);
     expect(logo.getBoundingClientRect().top).toBe(logoRect.top);
     expect(hosts.getBoundingClientRect().top).toBe(hostsRect.top);
+
+    await page.getByTestId("sidebar-phone-logo").click();
+    await expect.poll(() => list.scrollTop).toBe(0);
+    expect(projects.getBoundingClientRect().top).toBe(projectsTop);
+    expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
   });
 
   it("switches directly between cached computers without waiting for a connection", async () => {
@@ -1380,7 +1462,8 @@ describe("Folded iPhone Duo phone sidebar in VerticalBarSlot", () => {
     expect([Math.round(barRect.left), Math.round(barRect.width)]).toEqual([394, 48]);
 
     // All 3 groups sit inside VerticalBarSlot stacked top-to-bottom:
-    // 1. [Display, Hosts]  2. [Search, Usage, Plugins, Settings, More]  3. [+]
+    // 1. [Voice, Display, Hosts]  2. [Search, Usage, Plugins, Settings, More]  3. [+]
+    const voiceBtn = barSlot.querySelector<HTMLElement>('[data-testid="sidebar-voice-assistant"]')!;
     const displayBtn = barSlot.querySelector<HTMLElement>(
       '[data-testid="sidebar-display-preferences-menu"]',
     )!;
@@ -1394,6 +1477,7 @@ describe("Folded iPhone Duo phone sidebar in VerticalBarSlot", () => {
       '[data-testid="sidebar-global-new-workspace"]',
     )!;
     for (const btn of [
+      voiceBtn,
       displayBtn,
       hostsBtn,
       searchBtn,
@@ -1406,6 +1490,7 @@ describe("Folded iPhone Duo phone sidebar in VerticalBarSlot", () => {
       expect(btn).not.toBeNull();
     }
     const tops = [
+      voiceBtn,
       displayBtn,
       hostsBtn,
       searchBtn,

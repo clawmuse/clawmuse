@@ -864,33 +864,80 @@ function CompactSidebarViewport({ children }: PropsWithChildren) {
 }
 
 describe("shared workspace row parity across grouping modes", () => {
-  it("keeps status rows and adds the same workspaces under projects in combined mode", async () => {
-    const opened: Array<{ serverId: string; workspaceId: string }> = [];
+  it("counts active workspaces and updates folded groups as statuses change", async () => {
+    const rows = Array.from({ length: 12 }, (_, index) =>
+      makeWorkspace({
+        id: `w-${index}`,
+        name: `Task ${index}`,
+        status: index === 0 ? "done" : "running",
+      }),
+    );
     const container = await mountSidebarWithCommand({
       compact: true,
-      hosts: SIX_CELL_FIXTURES.status.regular.hosts,
+      hosts: [{ serverId: SERVER_A, label: "Host A", workspaces: rows }],
       groupMode: "status",
-      command: { openWorkspace: (dest) => opened.push(dest) },
+      command: { openWorkspace: () => {} },
       readyTestId: "sidebar-status-group-rows-running",
     });
-    const projects = '[data-testid="sidebar-project-list"]';
-    expect(container.querySelector(projects)).toBeNull();
-    await act(async () => {
-      useSidebarViewStore.getState().setGroupMode("statusAndProject");
+    const count = (bucket: string) =>
+      container.querySelector(`[data-testid="sidebar-status-group-count-${bucket}"]`)?.textContent;
+    const toggle = (bucket: string) =>
+      act(() => {
+        container
+          .querySelector<HTMLElement>(`[data-testid="sidebar-status-group-${bucket}"]`)!
+          .click();
+      });
+    expect(count("running")).toBe("11");
+    expect(count("done")).toBeUndefined();
+    toggle("done");
+    toggle("running");
+    await expect.poll(() => count("done")).toBe("1");
+    expect(count("running")).toBe("11");
+    const next = rows.slice();
+    next[1] = makeWorkspace({ id: "w-1", name: "Task 1", status: "done" });
+    const workspaces = new Map(next.map((row) => [row.id, row]));
+    act(() => {
+      seedSessionWorkspaces(SERVER_A, workspaces);
     });
-    const running = `[data-testid="sidebar-workspace-row-${SERVER_A}:ws-2"]`;
-    const done = `[data-testid="sidebar-workspace-row-${SERVER_A}:ws-1"]`;
-    await expect.poll(() => container.querySelector(`${projects} ${running}`)).not.toBeNull();
-    expect(container.querySelector(`${projects} ${done}`)).not.toBeNull();
-    expect(
-      container.querySelector(`[data-testid="sidebar-status-group-rows-done"] ${done}`),
-    ).not.toBeNull();
-    const rows = container.querySelectorAll<HTMLElement>(running);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]!.closest('[data-testid="sidebar-status-group-rows-running"]')).not.toBeNull();
-    act(() => rows[1]!.click());
-    expect(opened).toEqual([{ serverId: SERVER_A, workspaceId: "ws-2" }]);
+    await expect.poll(() => count("running")).toBe("10");
+    expect(count("done")).toBe("2");
+    toggle("done");
+    await expect.poll(() => count("done")).toBeUndefined();
   });
+
+  it.each([false, true])(
+    "keeps status rows and adds the same workspaces under projects in combined mode (compact=%s)",
+    async (compact) => {
+      const opened: Array<{ serverId: string; workspaceId: string }> = [];
+      const container = await mountSidebarWithCommand({
+        compact,
+        hosts: SIX_CELL_FIXTURES.status.regular.hosts,
+        groupMode: "status",
+        command: { openWorkspace: (dest) => opened.push(dest) },
+        readyTestId: "sidebar-status-group-rows-running",
+      });
+      const projects = '[data-testid="sidebar-project-list"]';
+      expect(container.querySelector(projects)).toBeNull();
+      await act(async () => {
+        useSidebarViewStore.getState().setGroupMode("statusAndProject");
+      });
+      const running = `[data-testid="sidebar-workspace-row-${SERVER_A}:ws-2"]`;
+      const done = `[data-testid="sidebar-workspace-row-${SERVER_A}:ws-1"]`;
+      await expect.poll(() => container.querySelector(`${projects} ${running}`)).not.toBeNull();
+      expect(container.querySelector(`${projects} ${done}`)).not.toBeNull();
+      expect(
+        container.querySelector(`[data-testid="sidebar-status-group-rows-done"] ${done}`),
+      ).not.toBeNull();
+      const rows = container.querySelectorAll<HTMLElement>(running);
+      expect(rows).toHaveLength(2);
+      expect(
+        container.querySelector('[data-testid="sidebar-status-group-count-running"]')?.textContent,
+      ).toBe("1");
+      expect(rows[0]!.closest('[data-testid="sidebar-status-group-rows-running"]')).not.toBeNull();
+      act(() => rows[1]!.click());
+      expect(opened).toEqual([{ serverId: SERVER_A, workspaceId: "ws-2" }]);
+    },
+  );
 
   it("includes service summary in row accessibility label across project, status, and none", async () => {
     const hosts: HostFixture[] = [

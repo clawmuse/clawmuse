@@ -317,7 +317,7 @@ export function WorkspaceSetupDialog() {
   ]);
 
   const handleCreateChatAgent = useCallback(
-    async ({ text, attachments, cwd }: MessagePayload) => {
+    async ({ text, attachments, cwd, pendingAttachments }: MessagePayload) => {
       try {
         setPendingAction("chat");
         setErrorMessage(null);
@@ -329,7 +329,10 @@ export function WorkspaceSetupDialog() {
           throw new Error(t("workspaceSetup.errors.selectModel"));
         }
 
-        const wirePayload = splitComposerAttachmentsForSubmit(attachments, {
+        const ready = pendingAttachments
+          ? [...attachments, ...(await pendingAttachments.resolve())]
+          : attachments;
+        const wirePayload = splitComposerAttachmentsForSubmit(ready, {
           format: resolveComposerAttachmentSubmitFormat({
             supportsForgeAttachments: supportsForgeSearch,
           }),
@@ -354,7 +357,7 @@ export function WorkspaceSetupDialog() {
         });
         const ensuredWorkspace = await ensureWorkspace({
           cwd,
-          attachments,
+          attachments: ready,
           agent: {
             ...agentInput,
             clientMessageId: `${pendingWorkspaceSetup.creationId}:initial-message`,

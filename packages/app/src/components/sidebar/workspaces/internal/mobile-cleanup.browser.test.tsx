@@ -15,6 +15,7 @@ import { ToastProvider } from "@/contexts/toast-context";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore, type HostRuntimeController } from "@/runtime/host-runtime";
+import { setNetworkStatus } from "@/runtime/network-status/model";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
@@ -473,6 +474,43 @@ describe("No project group", () => {
 
     expect(noProjectRows(container)).toEqual([`sidebar-workspace-row-${SERVER_ID}:scratch-a`]);
     expect(byTestId(container, "sidebar-project-empty-state")).toBeNull();
+  });
+
+  it("refreshes workspace directories when retrying an offline empty list", async () => {
+    const container = await mountSidebarList(
+      true,
+      [{ serverId: SERVER_ID, label: "Laptop", workspaces: [] }],
+      "sidebar-project-empty-state",
+    );
+    const runtime = getHostRuntimeStore();
+    const controller = (
+      runtime as unknown as { controllers: Map<string, HostRuntimeController> }
+    ).controllers.get(SERVER_ID) as unknown as {
+      updateSnapshot: (patch: Record<string, unknown>) => void;
+    };
+    const refresh = vi.spyOn(runtime, "refreshDirectories").mockResolvedValue();
+    const probe = vi.spyOn(runtime, "runProbeCycleNow").mockResolvedValue();
+    const connect = vi.spyOn(runtime, "ensureConnectedAll").mockImplementation(() => {});
+    const reconnect = vi.spyOn(runtime, "reconnectHost").mockResolvedValue();
+    try {
+      act(() => {
+        controller.updateSnapshot({ connectionStatus: "offline" });
+        setNetworkStatus({ online: false, type: "none" });
+      });
+      const retry = "sidebar-network-offline-retry";
+      await expect.poll(() => byTestId(container, retry)).not.toBeNull();
+      refresh.mockClear();
+      await page.getByTestId(retry).click();
+      expect(probe).toHaveBeenCalled();
+      expect(reconnect).toHaveBeenCalledWith(SERVER_ID);
+      expect(refresh).toHaveBeenCalledWith(SERVER_ID);
+    } finally {
+      act(() => setNetworkStatus({ online: true, type: "unknown" }));
+      refresh.mockRestore();
+      probe.mockRestore();
+      connect.mockRestore();
+      reconnect.mockRestore();
+    }
   });
 
   it("shows the empty state when there is no project and no workspace", async () => {

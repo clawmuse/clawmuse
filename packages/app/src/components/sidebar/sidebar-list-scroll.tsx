@@ -7,6 +7,7 @@ import {
   useRef,
   type ComponentProps,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { ScrollView, View, type CellRendererProps, type ViewStyle } from "react-native";
 import { NestableScrollContainer } from "react-native-draggable-flatlist";
@@ -17,6 +18,20 @@ import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region
 import { isNative } from "@/constants/platform";
 
 const RevealContext = createContext<((block: View) => Promise<void>) | null>(null);
+const ScrollRefContext = createContext<RefObject<ScrollView | null> | null>(null);
+
+/** Share the list's scroll view with the fixed header in this sidebar. */
+export function SidebarListScrollProvider({ children }: { children: ReactNode }) {
+  const scrollRef = useRef<ScrollView>(null);
+  return <ScrollRefContext.Provider value={scrollRef}>{children}</ScrollRefContext.Provider>;
+}
+
+export function useScrollSidebarListToTop() {
+  const scrollRef = useContext(ScrollRefContext);
+  return useCallback(() => {
+    scrollRef?.current?.scrollTo({ y: 0, animated: true });
+  }, [scrollRef]);
+}
 
 /** The native container is a one-cell list, and that cell has to fill it like the content does. */
 function FillingCell({ children, style, onLayout }: CellRendererProps<number>) {
@@ -98,14 +113,15 @@ export function SidebarListScroll({
 }) {
   const viewportRef = useRef<View>(null);
   const contentRef = useRef<View>(null);
-  const scrollRef = useRef<ScrollView>(null);
+  const localScrollRef = useRef<ScrollView>(null);
+  const scrollRef = useContext(ScrollRefContext) ?? localScrollRef;
   const prevScrollResetKeyRef = useRef(scrollResetKey);
   useEffect(() => {
     if (scrollResetKey !== undefined && prevScrollResetKeyRef.current !== scrollResetKey) {
       prevScrollResetKeyRef.current = scrollResetKey;
       scrollRef.current?.scrollTo({ y: 0, animated: false });
     }
-  }, [scrollResetKey]);
+  }, [scrollRef, scrollResetKey]);
   const bottomInsets = useSidebarListBottomInsets();
   const topScrimHeight = useContext(TopScrimHeightContext);
   const sidebarSurface = useSidebarSurface();
@@ -115,20 +131,23 @@ export function SidebarListScroll({
     [topScrimHeight],
   );
 
-  const reveal = useCallback(async (block: View) => {
-    const [viewport, content, group] = await Promise.all([
-      measure(viewportRef.current),
-      measure(contentRef.current),
-      measure(block),
-    ]);
-    if (!viewport || !content || !group) return;
-    // Scroll until the group's end is in view, but never so far that its header leaves the top.
-    const hidden = group.y + group.height - (viewport.y + viewport.height);
-    const distance = Math.min(hidden, group.y - viewport.y);
-    if (distance <= 0) return;
-    const offset = viewport.y - content.y;
-    scrollRef.current?.scrollTo({ y: offset + distance, animated: true });
-  }, []);
+  const reveal = useCallback(
+    async (block: View) => {
+      const [viewport, content, group] = await Promise.all([
+        measure(viewportRef.current),
+        measure(contentRef.current),
+        measure(block),
+      ]);
+      if (!viewport || !content || !group) return;
+      // Scroll until the group's end is in view, but never so far that its header leaves the top.
+      const hidden = group.y + group.height - (viewport.y + viewport.height);
+      const distance = Math.min(hidden, group.y - viewport.y);
+      if (distance <= 0) return;
+      const offset = viewport.y - content.y;
+      scrollRef.current?.scrollTo({ y: offset + distance, animated: true });
+    },
+    [scrollRef],
+  );
 
   const content = (
     <View ref={contentRef} style={FILL} collapsable={false}>

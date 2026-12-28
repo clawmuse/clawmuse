@@ -1716,6 +1716,7 @@ export const ru: TranslationResources = {
       hosts: "Хосты",
       settings: "Настройки",
       closeSidebar: "Закрыть боковую панель",
+      scrollToTop: "Перейти к началу списка",
       more: "Ещё",
       moreActions: "Дополнительные действия",
     },
@@ -1739,12 +1740,6 @@ export const ru: TranslationResources = {
       search: "Поиск",
       schedules: "Расписания",
       goals: "Цели",
-    },
-    worktreeSetup: {
-      title: "Настроить скрипты worktree",
-      description:
-        "Добавьте команды настройки для автоматической установки зависимостей и подготовки новых worktree.",
-      openProjectSettings: "Открыть настройки проекта",
     },
     project: {
       actions: {

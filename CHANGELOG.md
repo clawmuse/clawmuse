@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.6.5-beta.8 - 2026-12-28
+
+### Improved
+
+- Refine the mobile and compact sidebar layout with a pinned CM header, toolbar shortcuts for Usage and Plugins, tighter spacing, swipe-to-archive rows, and tap-logo scroll-to-top
+- Align chat typography and timing, improve mobile input and draft responsiveness, and keep project pickers scrollable
+
+### Fixed
+
+- Remove worktree setup callout prompts and restore the ClawMuse CM logo on the web and desktop splash screen
+- Show project groups below status groups in combined status + project sidebar mode
+- Show submitted prompts immediately, finish attachment delivery across tabs, keep Codex image reads in tool activity, and explain expired image previews
+- Make the Usage Auto Resume queue opt-in and guard native theme style reads against expired styles
+
 ## 1.6.5-beta.7 - 2026-12-27
 
 ### Fixed

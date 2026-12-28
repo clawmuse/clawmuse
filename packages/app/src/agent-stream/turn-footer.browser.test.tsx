@@ -5,6 +5,7 @@ import { PortalProvider } from "@gorhom/portal";
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { TOUCH_TARGET } from "@/components/ui/control-sizing";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { i18n } from "@/i18n/i18next";
 import type { TurnTiming } from "@/timeline/turn-time";
@@ -99,6 +100,19 @@ it.each([
 });
 
 const COMPLETED_TIMING: TurnTiming = { completedAt: FRIDAY_NIGHT, durationMs: 26_000 };
+
+it("centers the duration beside touch-sized actions", () => {
+  host.style.width = "360px";
+  renderCompletedFooter(COMPLETED_TIMING);
+  const copy = page.getByRole("button", { name: "Copy turn" }).element();
+  // The test stylesheet resolves breakpoints once, before the viewport can be resized.
+  if (!(copy instanceof HTMLElement)) throw new Error("Missing copy button");
+  copy.style.minHeight = `${TOUCH_TARGET}px`;
+  const button = copy.getBoundingClientRect();
+  const label = page.getByTestId("turn-footer-timing-label").element().getBoundingClientRect();
+  expect(button.height).toBe(TOUCH_TARGET);
+  expect(label.top + label.height / 2).toBeCloseTo(button.top + button.height / 2, 0);
+});
 
 describe("turn stats", () => {
   const metrics: AgentMetric[] = [

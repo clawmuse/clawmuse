@@ -1706,6 +1706,7 @@ export const ar: TranslationResources = {
       hosts: "المضيفون",
       settings: "إعدادات",
       closeSidebar: "إغلاق الشريط الجانبي",
+      scrollToTop: "التمرير إلى أعلى القائمة",
       more: "المزيد",
       moreActions: "المزيد من الإجراءات",
     },
@@ -1729,12 +1730,6 @@ export const ar: TranslationResources = {
       search: "بحث",
       schedules: "الجداول",
       goals: "الأهداف",
-    },
-    worktreeSetup: {
-      title: "إعداد البرامج النصية لشجرة العمل",
-      description:
-        "أضف أوامر الإعداد حتى تتمكن أشجار العمل الجديدة من تثبيت التبعيات وإعداد نفسها تلقائيًا.",
-      openProjectSettings: "افتح إعدادات المشروع",
     },
     project: {
       actions: {

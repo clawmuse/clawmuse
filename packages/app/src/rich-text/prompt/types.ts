@@ -113,6 +113,8 @@ export interface PromptEditorProps {
    * inserts one. Where key presses cannot be cancelled, this is the only way to keep Enter.
    */
   reserveEnter: boolean;
+  /** Native IME action, independent of desktop key presses and text changes. */
+  onNativeSubmit?(): void;
   onChangeText(text: string): void;
   onSelectionChange(selection: PromptSelection): void;
   /** Called before the editor handles a key. Never called during an IME composition. */

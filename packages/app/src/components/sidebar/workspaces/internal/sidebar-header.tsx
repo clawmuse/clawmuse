@@ -25,6 +25,7 @@ import {
   useSidebarSurfaceStyles,
 } from "@/components/sidebar-surface";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { StatusGroupCount } from "@/components/sidebar/status-group-count";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
 import { WaitingRingIcon } from "@/components/status-ring/waiting";
@@ -538,6 +539,13 @@ function GroupHeaderBody({
           <Text style={sidebarGroupStyles.name} numberOfLines={1}>
             {header.title}
           </Text>
+          {header.mark?.kind === "bucket" ? (
+            <StatusGroupCount
+              bucket={header.mark.bucket}
+              count={header.mark.count}
+              collapsed={header.collapsed}
+            />
+          ) : null}
           {showInlineChevron ? (
             <SidebarInlineChevron
               collapsed={header.collapsed}

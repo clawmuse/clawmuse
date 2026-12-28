@@ -22,8 +22,27 @@ const project: HostProjectListItem = {
 };
 
 describe("buildNewWorkspaceProjectIconTargets", () => {
+  it("only needs the selected icon until the picker opens", () => {
+    const other = { ...project, viewKey: "other" };
+    const projects = [other, project];
+    const targets = (open: boolean, selected: HostProjectListItem | null) =>
+      buildNewWorkspaceProjectIconTargets({ projects, serverId: "host-a", open, selected }).map(
+        (target) => target.projectViewKey,
+      );
+    expect(targets(false, null)).toEqual([]);
+    expect(targets(false, project)).toEqual(["project-view"]);
+    expect(targets(true, project)).toEqual(["other", "project-view"]);
+  });
+
   it("uses the host effective revision for the sidebar's project-icon cache identity", () => {
-    expect(buildNewWorkspaceProjectIconTargets([project], "host-a")).toEqual([
+    expect(
+      buildNewWorkspaceProjectIconTargets({
+        projects: [project],
+        serverId: "host-a",
+        open: false,
+        selected: project,
+      }),
+    ).toEqual([
       {
         projectViewKey: "project-view",
         projectId: "project-a",

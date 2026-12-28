@@ -1865,7 +1865,7 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
 
     await test.step("keeps New workspace off running-agent command list before a project is chosen", async () => {
       await page.goto("/new");
-      await expectNewWorkspaceProjectSelected(page, "Choose project");
+      await expectNewWorkspaceProjectSelected(page, /Choose project|No project/);
       await composerLocator(page).fill("/");
       const popover = autocompletePopover(page).first();
       await expect(popover).toContainText("Choose a project to see commands", { timeout: 30_000 });
@@ -1901,7 +1901,10 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
 
         await page.getByTestId("workspace-create-submit").click();
         await gate.waitForHeldClientRequest();
-        await expect(input).not.toBeEditable({ timeout: 10_000 });
+        await expect(page.getByTestId("user-message").filter({ hasText: "/h" })).toBeVisible({
+          timeout: 10_000,
+        });
+        await expect(input).toHaveCount(0);
         await expect(popover).toHaveCount(0);
         gate.releaseHeldClientRequest();
       });

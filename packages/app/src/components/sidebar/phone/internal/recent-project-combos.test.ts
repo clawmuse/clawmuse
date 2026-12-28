@@ -488,7 +488,7 @@ describe("resolveFloatingPillPlacement", () => {
     ).toEqual({
       direction: "left",
       horizontalOffset: 0,
-      pillStackBottom: 106,
+      pillStackBottom: 94,
       maxPillWidth: 358,
     });
   });

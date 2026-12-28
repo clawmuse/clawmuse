@@ -14,7 +14,7 @@ const SCRIM_OPACITY = 0.7;
 
 /** The bar's top, measured up from the screen's bottom edge, with the keyboard closed. */
 export function floatingBarTop(bottomInset: number, contentHeight: number): number {
-  return bottomInset + FLOATING_GAP + contentHeight;
+  return bottomInset + contentHeight;
 }
 
 /**
@@ -44,7 +44,7 @@ export function FloatingBar({
   children,
   testID,
 }: {
-  /** The space below the bar's gap that it never covers, such as the bottom safe area. */
+  /** Total distance from the bottom edge, including the safe area and any desired gap. */
   bottomInset: number;
   /** The height of what the bar holds. */
   contentHeight: number;
@@ -56,7 +56,7 @@ export function FloatingBar({
   testID?: string;
 }) {
   const layerStyle = styles.layer(floatingBarClearance(bottomInset, contentHeight, scrimOverhang));
-  const contentStyle = styles.content(bottomInset + FLOATING_GAP);
+  const contentStyle = styles.content(bottomInset);
   const showScrim = getPillMaterial() !== "glass";
   return (
     <View style={layerStyle} pointerEvents="box-none" testID={testID}>

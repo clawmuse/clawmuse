@@ -23,6 +23,7 @@ function createRecorder() {
   let callbackOwner: symbol | null = null;
   let latestOnChange: ((index: number) => void) | undefined;
   let latestOnDismiss: (() => void) | undefined;
+  let contentPanning = true;
 
   function putPortal(next: ReactNode, owner: symbol | null = null) {
     portalNode = next;
@@ -59,7 +60,9 @@ function createRecorder() {
       owner: symbol,
       onChange: ((index: number) => void) | undefined,
       onDismiss: (() => void) | undefined,
+      enableContentPanningGesture: boolean,
     ) {
+      contentPanning = enableContentPanningGesture;
       callbackOwner = owner;
       latestOnChange = onChange;
       latestOnDismiss = onDismiss;
@@ -74,10 +77,14 @@ function createRecorder() {
       putPortal(null);
       onDismiss?.();
     },
+    get contentPanning() {
+      return contentPanning;
+    },
     get stats() {
       return { mounts, unmounts, events: [...events] };
     },
     reset() {
+      contentPanning = true;
       portalNode = null;
       portalOwner = null;
       listeners.clear();
@@ -131,17 +138,19 @@ const BottomSheetModal = React.forwardRef(function BottomSheetModal(
     children,
     onChange,
     onDismiss,
+    enableContentPanningGesture = true,
   }: {
     children?: ReactNode;
     onChange?: (index: number) => void;
     onDismiss?: () => void;
+    enableContentPanningGesture?: boolean;
   },
   ref,
 ) {
   const [presented, setPresented] = useState(false);
   const ownerRef = React.useRef<symbol | null>(null);
   if (!ownerRef.current) ownerRef.current = Symbol("modal");
-  sheetRecorder.setCallbacks(ownerRef.current, onChange, onDismiss);
+  sheetRecorder.setCallbacks(ownerRef.current, onChange, onDismiss, enableContentPanningGesture);
   React.useEffect(() => {
     const owner = ownerRef.current!;
     sheetRecorder.recordMount();

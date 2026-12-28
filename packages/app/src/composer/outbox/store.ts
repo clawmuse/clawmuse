@@ -1,4 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect } from "react";
+import { useToast } from "@/contexts/toast-api-context";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { useShallow } from "zustand/shallow";
@@ -58,4 +60,23 @@ export function useAgentOutboxEntries(serverId: string, agentId: string): Outbox
       state.entries.filter((entry) => entry.serverId === serverId && entry.agentId === agentId),
     ),
   );
+}
+
+/** A disconnected send can time out or fail on reconnect long after the composer left. */
+export function OutboxFailureToasts(): null {
+  const toast = useToast();
+  useEffect(
+    () =>
+      useOutboxStore.subscribe(({ entries }, previous) => {
+        for (const entry of entries) {
+          if (entry.delivery.status !== "failed") continue;
+          const before = previous.entries.find(
+            (item) => item.clientMessageId === entry.clientMessageId,
+          );
+          if (before?.delivery.status === "waiting") toast.error(entry.delivery.error);
+        }
+      }),
+    [toast],
+  );
+  return null;
 }

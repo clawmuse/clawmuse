@@ -1,11 +1,11 @@
-import { useCallback, useMemo, useRef, type ComponentType, type RefObject } from "react";
+import { useCallback, useMemo, useRef, type ComponentType } from "react";
 import Check from "lucide-react-native/icons/check";
-import { Text, View, type ScrollView as NativeScrollView } from "react-native";
+import { Text, View, type FlatList as NativeFlatList, type ListRenderItemInfo } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { ScrollView } from "@/components/ui/scroll-view";
-import { useRevealActiveItem } from "@/components/ui/scroll-reveal";
+import { FlatList } from "@/components/ui/scroll-view";
+import { useRevealActiveFlatListRow } from "@/components/ui/scroll-reveal";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { settingsStyles } from "@/styles/settings";
@@ -64,16 +64,12 @@ function ResultRowView({
   index,
   active,
   disabled,
-  activeItemRef,
-  onActiveLayout,
   onSelect,
 }: {
   row: ResultRow;
   index: number;
   active: boolean;
   disabled: boolean;
-  activeItemRef: RefObject<View | null>;
-  onActiveLayout: () => void;
   onSelect: (index: number) => void;
 }) {
   const handlePress = useCallback(() => onSelect(index), [index, onSelect]);
@@ -84,8 +80,6 @@ function ResultRowView({
   const accessibilityState = useMemo(() => ({ selected: active, disabled }), [active, disabled]);
   return (
     <PressHighlight
-      ref={active ? activeItemRef : undefined}
-      onLayout={active ? onActiveLayout : undefined}
       accessibilityRole="button"
       accessibilityState={accessibilityState}
       disabled={disabled}
@@ -127,11 +121,28 @@ export function ResultList({
   disabled = false,
   testID,
 }: ResultListProps) {
-  const scrollRef = useRef<NativeScrollView>(null);
+  const listRef = useRef<NativeFlatList<ResultRow>>(null);
   const listKey = useMemo(() => rows.map((row) => row.id).join("\u0000"), [rows]);
-  const { activeItemRef, contentRef, onItemLayout, onViewportLayout, onScroll } =
-    useRevealActiveItem({ activeIndex, listKey, scrollRef });
+  const reveal = useRevealActiveFlatListRow({
+    listRef,
+    itemCount: rows.length,
+    activeIndex: activeIndex === 0 ? "top" : activeIndex,
+    listKey,
+    waitForViewable: true,
+  });
   const showNotice = notice && (rows.length === 0 || notice.kind === "error");
+  const renderItem = useCallback(
+    ({ item, index }: ListRenderItemInfo<ResultRow>) => (
+      <ResultRowView
+        row={item}
+        index={index}
+        active={index === activeIndex}
+        disabled={disabled}
+        onSelect={onSelect}
+      />
+    ),
+    [activeIndex, disabled, onSelect],
+  );
 
   return (
     <View style={styles.frame}>
@@ -148,30 +159,15 @@ export function ResultList({
       ) : null}
       {rows.length > 0 ? (
         <View style={[settingsStyles.card, styles.listCard]}>
-          <ScrollView
-            ref={scrollRef}
+          <FlatList
+            ref={listRef}
+            {...reveal}
+            data={rows}
+            renderItem={renderItem}
             keyboardShouldPersistTaps="always"
-            onLayout={onViewportLayout}
-            onScroll={onScroll}
-            scrollEventThrottle={16}
             showsVerticalScrollIndicator={false}
             testID={testID}
-          >
-            <View ref={contentRef} collapsable={false}>
-              {rows.map((row, index) => (
-                <ResultRowView
-                  key={row.id}
-                  row={row}
-                  index={index}
-                  active={index === activeIndex}
-                  disabled={disabled}
-                  activeItemRef={activeItemRef}
-                  onActiveLayout={onItemLayout}
-                  onSelect={onSelect}
-                />
-              ))}
-            </View>
-          </ScrollView>
+          />
         </View>
       ) : null}
     </View>

@@ -1,3 +1,4 @@
+import Headphones from "lucide-react-native/icons/headphones";
 import Server from "lucide-react-native/icons/server";
 import Settings from "lucide-react-native/icons/settings";
 import X from "lucide-react-native/icons/x";
@@ -6,8 +7,10 @@ import { useTranslation } from "react-i18next";
 import { View, type ViewStyle } from "react-native";
 import Animated, { type AnimatedStyle } from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { useAssistantPanel } from "@/voice/assistant-panel-store";
 import { SidebarHostPicker } from "@/components/sidebar/sidebar-host-picker";
 import { useOpenNewWorkspace } from "@/components/sidebar/sidebar-nav-rows";
+import { usePrepareNewWorkspace } from "@/navigation/new-workspace-presentation";
 import type { SidebarListBottomInsets } from "@/components/sidebar/sidebar-list-scroll";
 import { useSidebarSurface } from "@/components/sidebar-surface";
 import {
@@ -37,7 +40,7 @@ import {
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useOpenSidebarUsage, useUsageInSidebar } from "@/usage";
 import { PhonePluginsButton } from "./plugins-button";
-import type { FloatingPillDirection } from "./floating-pill-geometry";
+import { phoneControlsBottom, type FloatingPillDirection } from "./floating-pill-geometry";
 import { FloatingPlusLauncher } from "./floating-plus-launcher";
 import { PhoneMoreSheet, type PhoneMoreActions } from "./more-sheet";
 
@@ -60,17 +63,39 @@ export function phoneFloatingControlsInsets(
   stacked: boolean,
 ): SidebarListBottomInsets {
   const height = controlsHeight(stacked);
+  const bottom = phoneControlsBottom(bottomSafeArea);
   return {
-    list: floatingBarClearance(bottomSafeArea, height),
-    toasts: floatingBarTop(bottomSafeArea, height),
+    list: floatingBarClearance(bottom, height),
+    toasts: floatingBarTop(bottom, height),
   };
 }
 
 const ThemedUsage = withUnistyles(builtinSidebarNavIcon("usage"));
 const ThemedSearch = withUnistyles(builtinSidebarNavIcon("search"));
+const ThemedHeadphones = withUnistyles(Headphones);
 const ThemedServer = withUnistyles(Server);
 const ThemedSettings = withUnistyles(Settings);
 const ThemedX = withUnistyles(X);
+
+export function PhoneVoiceButton({ closeSidebar }: Pick<PhoneMoreActions, "closeSidebar">) {
+  const { t } = useTranslation();
+  const glyphSize = useIconButtonChromeGlyphSize("floating", true);
+  const openAssistant = useCallback(() => {
+    closeSidebar();
+    useAssistantPanel.getState().setOpen(true);
+  }, [closeSidebar]);
+  return (
+    <ToolbarButton
+      size="floating"
+      compact
+      label={t("speechSettings.assistantTitle")}
+      onPress={openAssistant}
+      testID="sidebar-voice-assistant"
+    >
+      <ThemedHeadphones size={glyphSize} uniProps={foregroundIconColorMapping} />
+    </ToolbarButton>
+  );
+}
 
 export function PhoneHostsButton({
   onAddHost,
@@ -203,23 +228,22 @@ export function PhoneMoreButton({
 export function PhoneNewWorkspaceLauncher({
   bottomSafeArea,
   verticalBarDirection = null,
-  closeSidebar,
   children,
 }: {
   bottomSafeArea: number;
   verticalBarDirection?: FloatingPillDirection | null;
-  closeSidebar: () => void;
   children: (plusButton: ReactNode, peerDimStyle: AnimatedStyle<ViewStyle>) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const openNewWorkspace = useOpenNewWorkspace(closeSidebar);
+  const prepareNewWorkspace = usePrepareNewWorkspace();
+  const openNewWorkspace = useOpenNewWorkspace(prepareNewWorkspace);
   return (
     <FloatingPlusLauncher
       bottomSafeArea={bottomSafeArea}
       verticalBarDirection={verticalBarDirection}
       accessibilityLabel={t(builtinSidebarNavLabelKey("new-workspace"))}
       onTapNewWorkspace={openNewWorkspace}
-      onBeforeNavigate={closeSidebar}
+      onBeforeNavigate={prepareNewWorkspace}
     >
       {children}
     </FloatingPlusLauncher>
@@ -252,7 +276,7 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
       );
       return (
         <FloatingBar
-          bottomInset={bottomSafeArea}
+          bottomInset={phoneControlsBottom(bottomSafeArea)}
           contentHeight={controlsHeight(stacked)}
           scrimOverhang={scrimOverhang}
           backdrop={sidebarSurface}
@@ -288,10 +312,7 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
 
   return (
     <View style={styles.overlay} pointerEvents="box-none" testID="sidebar-floating-controls">
-      <PhoneNewWorkspaceLauncher
-        bottomSafeArea={bottomSafeArea}
-        closeSidebar={actions.closeSidebar}
-      >
+      <PhoneNewWorkspaceLauncher bottomSafeArea={bottomSafeArea}>
         {renderFloatingBar}
       </PhoneNewWorkspaceLauncher>
     </View>

@@ -3,6 +3,11 @@ import {
   FLOATING_GAP,
   FLOATING_RAIL,
 } from "@/components/ui/floating-control";
+import { SPACING } from "@/styles/theme";
+
+export function phoneControlsBottom(bottomSafeArea: number, inVerticalBar = false): number {
+  return inVerticalBar ? bottomSafeArea + FLOATING_GAP : Math.max(bottomSafeArea, SPACING[1]);
+}
 
 /** Generous vertical overshoot above the top pill before scrubbing off the top cancels. */
 export const PILL_TOP_OVERSHOOT = 24;
@@ -61,7 +66,7 @@ export function resolveFloatingPillPlacement(input: {
     containerWidth = Math.min(viewportWidth, leadingWidth);
   }
   const maxPillWidth = Math.max(FLOATING_CONTROL_SIZE, containerWidth - 2 * FLOATING_RAIL);
-  const fallbackButtonBottom = bottomSafeArea + FLOATING_GAP;
+  const fallbackButtonBottom = phoneControlsBottom(bottomSafeArea, inVerticalBar);
 
   if (!inVerticalBar) {
     return {

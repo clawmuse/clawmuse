@@ -1,4 +1,5 @@
 import type { AttachmentMetadata, ComposerAttachment } from "@/attachments/types";
+import type { PendingAttachments } from "./attachments/preparations";
 
 export type ImageAttachment = AttachmentMetadata;
 
@@ -7,6 +8,7 @@ export interface MessagePayload {
   attachments: ComposerAttachment[];
   cwd: string;
   forceSend?: boolean;
+  pendingAttachments?: PendingAttachments;
 }
 
 /**

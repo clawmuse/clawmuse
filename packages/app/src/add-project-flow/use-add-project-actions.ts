@@ -7,7 +7,7 @@ import { getOpenProjectFailureReason, registerProjectDescriptor } from "@/hooks/
 import { useCloneGithubProject, useOpenProject } from "@/hooks/use-open-project";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
-import { usePanelStore } from "@/stores/panel-store";
+import { usePrepareNewWorkspace } from "@/navigation/new-workspace-presentation";
 import { useSessionStore } from "@/stores/session-store";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import {
@@ -46,6 +46,7 @@ export function useAddProjectActions(input: {
 }): AddProjectActions {
   const { t } = useTranslation();
   const { hostId, setState, onClose } = input;
+  const prepareNewWorkspace = usePrepareNewWorkspace();
   const client = useHostRuntimeClient(hostId ?? "");
   const openProject = useOpenProject(hostId);
   const cloneGithubProject = useCloneGithubProject(hostId);
@@ -84,7 +85,7 @@ export function useAddProjectActions(input: {
         return;
       }
       onClose();
-      usePanelStore.getState().showMobileAgent();
+      prepareNewWorkspace();
       router.navigate(
         buildNewWorkspaceRoute({
           serverId,
@@ -94,7 +95,7 @@ export function useAddProjectActions(input: {
         }),
       );
     },
-    [onClose, setState],
+    [onClose, prepareNewWorkspace, setState],
   );
 
   const openFolder = useCallback(

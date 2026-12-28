@@ -122,7 +122,7 @@ function areMarksEqual(a: Mark | null, b: Mark | null): boolean {
     return a.viewKey === b.viewKey && a.uri === b.uri && a.status === b.status;
   }
   if (a.kind === "bucket" && b.kind === "bucket") {
-    return a.bucket === b.bucket;
+    return a.bucket === b.bucket && a.count === b.count;
   }
   return true;
 }
@@ -1005,7 +1005,7 @@ function buildStatusGroupSection(args: {
       level: "group",
       title: group.label,
       label: input.t("sidebar.statusGroupAccessibility", { label: group.label }),
-      mark: { kind: "bucket", bucket: group.bucket },
+      mark: { kind: "bucket", bucket: group.bucket, count: group.rows.length },
       fold: { kind: "group", key: group.bucket },
       collapsed,
       chevron: "trailing",

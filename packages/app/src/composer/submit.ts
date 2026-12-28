@@ -41,11 +41,14 @@ function collectManagedAttachmentIds(attachments: readonly unknown[]): string[] 
 export interface AgentInputSubmitActionInput<TAttachment> {
   message: string;
   attachments: TAttachment[];
+  preparedAttachments?: () => TAttachment[];
   hasExternalContent?: boolean;
   allowEmptySubmit?: boolean;
   submitBehavior?: "clear" | "preserve-and-lock";
   forceSend?: boolean;
   isAgentRunning: boolean;
+  /** Existing conversations publish a local row and remain editable throughout delivery. */
+  background?: boolean;
   canSubmit: boolean;
   /** Resolves once the host has the message in its queue. */
   queueMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
@@ -100,7 +103,7 @@ export async function submitAgentInput<TAttachment>(
     }
     const submittedRevision = shouldClearOnSubmit ? input.getDraftRevision() : null;
     input.setSendError(null);
-    input.setIsProcessing(true);
+    if (!input.background) input.setIsProcessing(true);
 
     try {
       const deliver = shouldQueue ? input.queueMessage : input.submitMessage;
@@ -115,28 +118,36 @@ export async function submitAgentInput<TAttachment>(
       ) {
         input.clearDraft("sent");
       }
-      input.setIsProcessing(false);
       return shouldQueue ? "queued" : "submitted";
     } catch (error) {
       input.onSubmitError?.(error);
-      if (shouldClearOnSubmit) {
-        if (input.restoreDraftOnError) {
-          input.restoreDraftOnError({ message: trimmedMessage, attachments });
-        } else if (input.getDraftRevision() === submittedRevision) {
-          input.setUserInput(trimmedMessage);
-          input.setAttachments(attachments);
-        }
-      }
+      if (submittedRevision !== null)
+        restoreRejectedDraft(input, trimmedMessage, submittedRevision);
       if (!(error instanceof SubmitErrorShownByCaller)) {
         input.setSendError(describeSendError(error, input.failedToSendMessage));
       }
-      input.setIsProcessing(false);
       return "failed";
+    } finally {
+      if (!input.background) input.setIsProcessing(false);
     }
   } finally {
     for (const release of releaseAttachments) {
       release();
     }
+  }
+}
+
+function restoreRejectedDraft<T>(
+  input: AgentInputSubmitActionInput<T>,
+  message: string,
+  revision: number,
+) {
+  const attachments = [...input.attachments, ...(input.preparedAttachments?.() ?? [])];
+  if (input.restoreDraftOnError) {
+    input.restoreDraftOnError({ message, attachments });
+  } else if (input.getDraftRevision() === revision) {
+    input.setUserInput(message);
+    input.setAttachments(attachments);
   }
 }
 

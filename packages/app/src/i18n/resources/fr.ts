@@ -1725,6 +1725,7 @@ export const fr: TranslationResources = {
       hosts: "Hôtes",
       settings: "Paramètres",
       closeSidebar: "Fermer la barre latérale",
+      scrollToTop: "Revenir en haut de la liste",
       more: "Plus",
       moreActions: "Plus d’actions",
     },
@@ -1748,12 +1749,6 @@ export const fr: TranslationResources = {
       search: "Recherche",
       schedules: "Planifications",
       goals: "Objectifs",
-    },
-    worktreeSetup: {
-      title: "Configurer les scripts de worktree",
-      description:
-        "Ajoutez des commandes de configuration pour que les nouveaux worktrees installent leurs dépendances et se préparent automatiquement.",
-      openProjectSettings: "Ouvrir les paramètres du projet",
     },
     project: {
       actions: {

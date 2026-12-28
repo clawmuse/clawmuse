@@ -1997,6 +1997,7 @@ export const zhCN: TranslationResources = {
       hosts: "主机",
       settings: "设置",
       closeSidebar: "关闭侧边栏",
+      scrollToTop: "回到列表顶部",
       more: "更多",
       moreActions: "更多操作",
     },
@@ -2020,11 +2021,6 @@ export const zhCN: TranslationResources = {
       search: "搜索",
       schedules: "定时任务",
       goals: "任务与目标",
-    },
-    worktreeSetup: {
-      title: "设置 worktree 脚本",
-      description: "添加初始化命令，让新的 worktree 自动安装依赖并完成准备。",
-      openProjectSettings: "打开项目设置",
     },
     project: {
       actions: {

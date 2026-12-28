@@ -82,6 +82,7 @@ export interface SidebarSectionCallbacks {
   onBeforeCreateNavigate?: () => void;
   onAddProject?: () => void;
   onImportSession?: () => void;
+  onRefresh: () => void;
   parentGestureRef?: MutableRefObject<GestureType | undefined>;
 }
 
@@ -394,6 +395,7 @@ function SectionBlockView({
         <SidebarProjectEmptyState
           onAddProject={callbacks.onAddProject}
           onImportSession={callbacks.onImportSession}
+          onRefresh={callbacks.onRefresh}
         />
       );
 

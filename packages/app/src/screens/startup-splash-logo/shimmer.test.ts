@@ -1,4 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
+import { brandSymbolSvg } from "@/components/icons/brand-symbol.generated";
+import { StartupSplashLogo } from "./index.web";
 import {
   DESKTOP_SPLASH_LOGO_SIZE,
   MOBILE_SPLASH_LOGO_SIZE,
@@ -29,6 +33,11 @@ function sampleStopsAlpha(stops: readonly SplashShimmerStop[], stripWidth: numbe
 }
 
 describe("startup splash logo shimmer", () => {
+  test("uses the generated ClawMuse mark for the web and Electron splash", () => {
+    const markup = renderToStaticMarkup(createElement(StartupSplashLogo, { color: "#fafafa" }));
+    expect(markup).toContain(`data:image/svg+xml,${encodeURIComponent(brandSymbolSvg)}`);
+  });
+
   test("matches desktop and mobile splash dimensions and cycle duration", () => {
     expect(DESKTOP_SPLASH_LOGO_SIZE).toBe(96);
     expect(MOBILE_SPLASH_LOGO_SIZE).toBe(182);

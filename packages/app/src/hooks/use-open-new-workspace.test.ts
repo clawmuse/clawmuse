@@ -1,5 +1,35 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { usePanelStore } from "@/stores/panel-store";
+import { prepareNewWorkspace, presentNewWorkspace } from "@/navigation/new-workspace-presentation";
 import { resolveNewWorkspaceHost } from "./use-open-new-workspace";
+
+describe("new workspace sidebar handoff", () => {
+  const initial = usePanelStore.getState();
+  afterEach(() => usePanelStore.setState(initial, true));
+
+  it("keeps the previous conversation covered until the new screen appears", () => {
+    initial.showMobileAgentList();
+    prepareNewWorkspace({ isNewWorkspaceRoute: false });
+    expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
+    presentNewWorkspace();
+    expect(usePanelStore.getState().mobilePanel.target).toBe("agent");
+  });
+
+  it("closes immediately if the new workspace screen is already there", () => {
+    initial.showMobileAgentList();
+    prepareNewWorkspace({ isNewWorkspaceRoute: true });
+    expect(usePanelStore.getState().mobilePanel.target).toBe("agent");
+  });
+
+  it("ignores a late presentation after the user reopened the sidebar", () => {
+    initial.showMobileAgentList();
+    prepareNewWorkspace({ isNewWorkspaceRoute: false });
+    initial.showMobileAgent();
+    initial.showMobileAgentList();
+    presentNewWorkspace();
+    expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
+  });
+});
 
 describe("resolveNewWorkspaceHost", () => {
   it("starts on the active workspace's host when no host is pinned", () => {

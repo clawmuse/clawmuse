@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { Platform } from "react-native";
+import { Keyboard, Platform } from "react-native";
 import { IOS_TEARDOWN_GRACE_MS, useMenuState } from "./menu-context";
 
 /**
@@ -20,8 +20,28 @@ function setPlatform(os: string) {
 beforeEach(() => vi.useFakeTimers());
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   setPlatform(originalPlatform);
+});
+
+describe("useMenuState keyboard behavior", () => {
+  it("keeps the keyboard through opening and selecting a composer attachment", () => {
+    const dismiss = vi.spyOn(Keyboard, "dismiss");
+    const { result } = renderHook(() => useMenuState({ keepKeyboardOpen: true }));
+    act(() => result.current.setOpen(true));
+    act(() => vi.runAllTimers());
+    expect(result.current.open).toBe(true);
+    act(() => result.current.selectItem(undefined, true));
+    expect(result.current.open).toBe(false);
+    expect(dismiss).not.toHaveBeenCalled();
+  });
+
+  it("still dismisses the keyboard for ordinary menus", () => {
+    const dismiss = vi.spyOn(Keyboard, "dismiss");
+    renderHook(() => useMenuState({ defaultOpen: true }));
+    expect(dismiss).toHaveBeenCalled();
+  });
 });
 
 describe("useMenuState selectItem on iOS", () => {

@@ -1,17 +1,6 @@
-export interface SettingsTransitionEvent {
-  data: { closing: boolean };
-}
-
 export interface SettingsBeforeRemoveEvent {
   data: { action: { type: string } };
   preventDefault: () => void;
-}
-
-export interface SettingsTransitionNavigation {
-  addListener: (
-    event: "transitionStart" | "transitionEnd",
-    listener: (event: SettingsTransitionEvent) => void,
-  ) => () => void;
 }
 
 export interface SettingsBeforeRemoveNavigation {
@@ -19,23 +8,6 @@ export interface SettingsBeforeRemoveNavigation {
     event: "beforeRemove",
     listener: (event: SettingsBeforeRemoveEvent) => void,
   ) => () => void;
-}
-
-export function attachSettingsNativeTransitions(input: {
-  isWebPlatform: boolean;
-  navigation: SettingsTransitionNavigation;
-  onPresent: () => void;
-}): () => void {
-  if (input.isWebPlatform) return () => {};
-  const handleTransition = ({ data }: SettingsTransitionEvent) => {
-    if (!data.closing) input.onPresent();
-  };
-  const unsubscribeStart = input.navigation.addListener("transitionStart", handleTransition);
-  const unsubscribeEnd = input.navigation.addListener("transitionEnd", handleTransition);
-  return () => {
-    unsubscribeStart();
-    unsubscribeEnd();
-  };
 }
 
 export function attachSettingsRootBackGuard(input: {

@@ -1728,6 +1728,7 @@ export const ko: TranslationResources = {
       hosts: "호스트",
       settings: "설정",
       closeSidebar: "사이드바 닫기",
+      scrollToTop: "목록 맨 위로 이동",
       more: "더 보기",
       moreActions: "추가 작업",
     },
@@ -1751,12 +1752,6 @@ export const ko: TranslationResources = {
       search: "검색",
       schedules: "예약",
       goals: "목표",
-    },
-    worktreeSetup: {
-      title: "워크트리 스크립트 설정",
-      description:
-        "새 워크트리가 의존성을 설치하고 자동으로 준비될 수 있도록 설정 명령을 추가하세요.",
-      openProjectSettings: "프로젝트 설정 열기",
     },
     project: {
       actions: {

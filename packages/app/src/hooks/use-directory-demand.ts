@@ -11,7 +11,10 @@ import { getHostRuntimeStore } from "@/runtime/host-runtime";
 export function useDirectoryDemand(serverId: string | null | undefined): void {
   useEffect(() => {
     if (!serverId) return;
-    return getHostRuntimeStore().acquireDirectoryDemand(serverId);
+    const release = getHostRuntimeStore().acquireDirectoryDemand(serverId);
+    // React cleans up the outgoing route before mounting the incoming effects.
+    // Let a same-host handoff keep its live subscriptions through that commit.
+    return () => queueMicrotask(release);
   }, [serverId]);
 }
 

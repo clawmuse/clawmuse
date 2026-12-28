@@ -82,6 +82,7 @@ const ThemedSettings = withUnistyles(Settings);
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const CHIP_HEIGHT = 26;
+const CHIP_PADDING = SPACING[1.5];
 const CHIP_ICON_SIZE = 14;
 // Even sizes keep the 1px knockout ring centered on whole pixels.
 const ACTIVITY_DOT_SHELL_SIZE = 8;
@@ -823,12 +824,8 @@ const styles = StyleSheet.create((theme) => ({
   row: {
     flexDirection: "row",
     alignItems: "center",
-    // Keep "All"'s leading glyph on the 16px sidebar content rail (listContent spacing[2] +
-    // SidebarSectionHeader spacing[2]) after tightening pointer chip horizontal padding to 6px.
-    paddingLeft: bySizing({
-      touch: theme.spacing[2],
-      pointer: SPACING[4] - SPACING[1.5],
-    }),
+    // Align the "All" label with the sidebar's 16px content rail.
+    paddingLeft: SPACING[4] - CHIP_PADDING,
     paddingRight: theme.spacing[1],
     gap: theme.spacing[0.5],
   },
@@ -852,7 +849,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[1],
     minHeight: CHIP_HEIGHT,
-    paddingHorizontal: bySizing({ touch: theme.spacing[2], pointer: theme.spacing[1.5] }),
+    paddingHorizontal: CHIP_PADDING,
     borderRadius: theme.borderRadius.full,
   },
   chipHovered: {

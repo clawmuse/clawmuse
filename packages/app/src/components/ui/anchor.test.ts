@@ -4,6 +4,7 @@ import {
   fitSurfaceWidth,
   getTransformOrigin,
   holdSurfaceEdge,
+  keyboardMenuFrame,
   surfaceFrameStyles,
   type Rect,
 } from "./anchor";
@@ -11,6 +12,30 @@ import {
 const DISPLAY: Rect = { x: 0, y: 0, width: 1000, height: 800 };
 const TRIGGER: Rect = { x: 100, y: 100, width: 40, height: 20 };
 const CONTENT = { width: 200, height: 100 };
+
+describe("keyboardMenuFrame", () => {
+  it("keeps a tall menu above the lifted button inside an offset host", () => {
+    const { anchorRect, displayArea } = keyboardMenuFrame({
+      trigger: { x: 56, y: 720, width: 40, height: 40 },
+      host: { x: 32, y: 20, width: 350, height: 800 },
+      safeArea: { x: 0, y: 50, width: 390 },
+      lift: 340,
+      offset: 8,
+    });
+    expect(anchorRect).toEqual({ x: 24, y: 700, width: 40, height: 40 });
+    const height = displayArea.height - 16;
+    const placed = position({
+      triggerRect: anchorRect,
+      contentSize: { width: 260, height },
+      displayArea,
+      placement: "top",
+      offset: 8,
+    });
+    expect(placed.y + 20 - 340).toBe(58);
+    expect(placed.y + height + 20 - 340).toBe(720 - 340 - 8);
+    expect(placed.x).toBe(24);
+  });
+});
 
 function position(overrides: Partial<Parameters<typeof computePosition>[0]> = {}) {
   return computePosition({

@@ -182,16 +182,6 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
     [updatePreferences],
   );
 
-  // The store reads what the host offers when a command runs; each render publishes the latest.
-  const catalogRef = useRef<AgentFormCatalog>(EMPTY_CATALOG);
-  const [formStore] = useState(() => openAgentForm(() => catalogRef.current));
-  const { form: formState, resolution } = useSyncExternalStore(
-    formStore.subscribe,
-    formStore.getState,
-    formStore.getState,
-  );
-  const dispatch = formStore.dispatch;
-
   const {
     entries: snapshotEntries,
     isLoading: snapshotIsLoading,
@@ -236,6 +226,49 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
     () => buildProviderModelsByProvider(snapshotEntries),
     [snapshotEntries],
   );
+  const inputs = useMemo(
+    () => ({
+      type: "INPUTS_CHANGED" as const,
+      serverId,
+      isVisible,
+      isCreateFlow,
+      isPreferencesLoading,
+      hasSnapshot: snapshotEntries !== undefined,
+      initialValues,
+      preferences,
+      providerModelsByProvider: snapshotProviderModelsByProvider,
+      allowedProviderMap: snapshotResolvableProviderDefinitionMap,
+    }),
+    [
+      serverId,
+      isVisible,
+      isCreateFlow,
+      isPreferencesLoading,
+      snapshotEntries,
+      initialValues,
+      preferences,
+      snapshotProviderModelsByProvider,
+      snapshotResolvableProviderDefinitionMap,
+    ],
+  );
+
+  // The store reads what the host offers when a command runs; each render publishes the latest.
+  const catalogRef = useRef<AgentFormCatalog>(EMPTY_CATALOG);
+  const [formStore] = useState(() => {
+    const store = openAgentForm(() => catalogRef.current);
+    // A warm catalog and preferences can resolve the first frame without a loading pass.
+    store.dispatch(inputs);
+    return store;
+  });
+  const { form: formState, resolution } = useSyncExternalStore(
+    formStore.subscribe,
+    formStore.getState,
+    formStore.getState,
+  );
+  const dispatch = formStore.dispatch;
+
+  useEffect(() => dispatch(inputs), [dispatch, inputs]);
+
   const snapshotModelSelectorProviders = useMemo(
     () =>
       buildSelectableProviderSelectorProviders(snapshotEntries, {
@@ -280,32 +313,6 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
     !selectedProviderHasError &&
     (resolution.status === "pending" || snapshotIsLoading || selectedProviderIsLoading);
   const isAllModelsLoading = isModelSelectionLoading;
-
-  useEffect(() => {
-    dispatch({
-      type: "INPUTS_CHANGED",
-      serverId,
-      isVisible,
-      isCreateFlow,
-      isPreferencesLoading,
-      hasSnapshot: snapshotEntries !== undefined,
-      initialValues,
-      preferences,
-      providerModelsByProvider: snapshotProviderModelsByProvider,
-      allowedProviderMap: snapshotResolvableProviderDefinitionMap,
-    });
-  }, [
-    serverId,
-    isVisible,
-    isCreateFlow,
-    isPreferencesLoading,
-    snapshotEntries,
-    initialValues,
-    preferences,
-    snapshotProviderModelsByProvider,
-    snapshotResolvableProviderDefinitionMap,
-    dispatch,
-  ]);
 
   const setProviderAndModelFromUser = useCallback(
     (provider: AgentProvider, modelId: string): boolean => {

@@ -44,7 +44,7 @@ describe("Combobox lazy sheet mounting", () => {
   let setActive: (active: boolean) => void;
   const onOpenChange = vi.fn<(open: boolean) => void>();
 
-  function Harness() {
+  function Harness({ options = OPTIONS }: { options?: typeof OPTIONS }) {
     const anchorRef = useRef<View | null>(null);
     const [active, updateActive] = useState(true);
     const [open, updateOpen] = useState(false);
@@ -61,7 +61,7 @@ describe("Combobox lazy sheet mounting", () => {
             <RetainedPanelActivity active={active}>
               <View ref={anchorRef} />
               <Combobox
-                options={OPTIONS}
+                options={options}
                 value="main"
                 onSelect={NOOP}
                 title="Branch"
@@ -103,6 +103,19 @@ describe("Combobox lazy sheet mounting", () => {
 
     expect(portalText()).toBe("");
     expect(sheetRecorder.stats).toEqual({ mounts: 0, unmounts: 0, events: [] });
+  });
+
+  it("lets long lists scroll at the first detent without mounting every row", () => {
+    const options = Array.from({ length: 200 }, (_, index) => ({
+      id: String(index),
+      label: `Project ${index}`,
+    }));
+    act(() => root.render(<Harness options={options} />));
+    act(() => setOpen(true));
+    act(() => sheetRecorder.emitChange(0));
+    expect(sheetRecorder.contentPanning).toBe(false);
+    expect(portalText()).toContain("Project 0");
+    expect(portalText()).not.toContain("Project 199");
   });
 
   it("presents on open and leaves the tree only once the dismissal completes", () => {

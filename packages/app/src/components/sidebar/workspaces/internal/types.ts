@@ -52,7 +52,7 @@ export type CreateTarget =
 
 export type Mark =
   | { kind: "icon"; viewKey: string; uri: string | null; status: SidebarStateBucket | null }
-  | { kind: "bucket"; bucket: StatusBucket }
+  | { kind: "bucket"; bucket: StatusBucket; count: number }
   | { kind: "folder" };
 
 export type ProjectHeaderMenu = Pick<SidebarProjectEntry, "viewKey" | "hosts" | "projectName">;

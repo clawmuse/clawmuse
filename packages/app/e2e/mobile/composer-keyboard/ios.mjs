@@ -359,14 +359,17 @@ async function runControlTaps() {
     "message-input-attach-button",
   );
   dragTap(attach.rect);
-  // Wide layouts show the attachment menu as a popover and phones as a sheet; both list the items.
-  await waitFor("controls-attach-menu", (snap) =>
-    Boolean(nodeById(snap, "message-input-attachment-menu-item-file")),
+  const menuId = "message-input-attachment-menu";
+  const menu = await settledWithKeyboard("controls-attach-menu", menuId);
+  const menuRect = nodeById(menu, menuId).rect;
+  if (menuRect.y < 0 || Math.abs(menuRect.y + menuRect.height - (attach.rect.y - 8)) > 2) {
+    throw new Error("Attachment menu moved away from the lifted attach button");
+  }
+  ad("press", String(Math.round(attach.rect.x + 8)), String(Math.round(attach.rect.y + 8)));
+  await waitFor("controls-attach-closed", (snap) => !nodeById(snap, menuId) && keyboardShown(snap));
+  process.stdout.write(
+    "PASS attachment menu stayed above the trigger and kept the keyboard open\n",
   );
-  process.stdout.write("PASS drag tap on attach opened the attachment menu\n");
-  // The open menu hides the composer from accessibility. Its backdrop covers the top-left corner.
-  ad("press", "20", "120");
-  await waitFor("controls-attach-closed", (snap) => Boolean(nodeById(snap, "message-input-root")));
   await clearInput("controls-model");
 
   const trigger = nodeById(
@@ -655,15 +658,20 @@ if (scenario === "send") {
   const composer = (snap) => nodeById(snap, "message-input-root")?.rect;
   const idle = (snap) =>
     composer(snap) &&
-    !keyboardShown(snap) &&
     !composerText(snap) &&
     !snap.data.nodes.some((node) => node.label === "Stop agent");
-  const baseline = await waitFor("send-resting", idle, 60_000);
-  const resting = composer(baseline);
+  const baseline = await waitFor(
+    "send-resting",
+    (snap) => idle(snap) && !keyboardShown(snap),
+    60_000,
+  );
   const timeline = (snap) => nodeById(snap, "composer-dock-content").rect;
   if (timeline(baseline).y !== nodeById(baseline, "composer-viewport").rect.y) {
     throw new Error("Start with the keyboard closed and the chat at rest");
   }
+  focusAtEnd(baseline);
+  const editing = await settledWithKeyboard("send-editing", "message-input-root");
+  const resting = composer(editing);
   for (let round = 1; round <= 3; round += 1) {
     ad("fill", "editable=true", "one\ntwo\nthree\nfour\nfive\nsix");
     await waitFor(
@@ -671,19 +679,36 @@ if (scenario === "send") {
       (snap) => keyboardShown(snap) && sendButton(snap) && composer(snap)?.height > resting.height,
     );
     await sendWhileBusy();
-    const settled = await waitFor(`send-${round}-closed`, idle, 30_000);
-    const closed = composer(settled);
-    if (Math.abs(closed.y - resting.y) > 1 || Math.abs(closed.height - resting.height) > 1) {
+    const settled = await waitFor(
+      `send-${round}-cleared`,
+      (snap) => {
+        if (!keyboardShown(snap) || Math.abs(keyboardTop(snap) - keyboardTop(editing)) > 1) {
+          throw new Error(`Send ${round}: keyboard moved or closed`);
+        }
+        return idle(snap);
+      },
+      30_000,
+    );
+    const cleared = composer(settled);
+    if (Math.abs(cleared.y - resting.y) > 1 || Math.abs(cleared.height - resting.height) > 1) {
       throw new Error(
-        `Send ${round}: expected composer at ${resting.y} height ${resting.height}, got ${closed.y} height ${closed.height}`,
+        `Send ${round}: expected composer at ${resting.y} height ${resting.height}, got ${cleared.y} height ${cleared.height}`,
       );
     }
-    if (Math.abs(timeline(settled).y - timeline(baseline).y) > 1) {
-      throw new Error(`Send ${round}: chat stayed at ${timeline(settled).y}`);
+    if (Math.abs(timeline(settled).y - timeline(editing).y) > 1) {
+      throw new Error(`Send ${round}: chat moved to ${timeline(settled).y}`);
     }
     process.stdout.write(
-      `PASS Send ${round}: composer returned to ${closed.y} height ${closed.height}\n`,
+      `PASS Send ${round}: keyboard stayed open and composer cleared in place\n`,
     );
+  }
+  await dismissKeyboard(snapshot("send-before-dismiss"));
+  const closed = await waitFor("send-closed", (snap) => idle(snap) && !keyboardShown(snap));
+  if (
+    Math.abs(composer(closed).y - composer(baseline).y) > 1 ||
+    Math.abs(timeline(closed).y - timeline(baseline).y) > 1
+  ) {
+    throw new Error("Chat or composer did not return to rest after keyboard dismissal");
   }
   process.exit(0);
 }

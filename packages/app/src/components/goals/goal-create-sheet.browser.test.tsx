@@ -29,6 +29,16 @@ vi.mock("@/components/toast-host", () => ({
   ToastProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
+vi.mock("@/contexts/toast-context", () => {
+  const toast = { show: () => () => {}, error: () => () => {}, success: () => () => {} };
+  return {
+    useToast: () => toast,
+    useOptionalToast: () => toast,
+    ToastApiProvider: ({ children }: { children: React.ReactNode }) => children,
+    ToastProvider: ({ children }: { children: React.ReactNode }) => children,
+  };
+});
+
 // Vite's test runtime lacks Reanimated's native/Metro prop updater. Keep the
 // real controls and input events; animation interpolation is outside this test.
 vi.mock("react-native-reanimated", async (importOriginal) => {

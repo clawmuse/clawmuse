@@ -11,6 +11,7 @@ import {
 } from "../support/helpers/agent-stream";
 import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
 import {
+  attachFileFromMenu,
   attachImageFromMenu,
   expectComposerText,
   expectComposerEditable,
@@ -1302,6 +1303,80 @@ test.describe("Agent message submission", () => {
     await retryRestoredSubmission(page, prompt);
   });
 
+  test("sends a file before upload confirmation and finishes in the original tab", async ({
+    page,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "background-file-",
+      title: "File sender",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expectAgentIdle(page);
+      gate.holdNextServerMessage("file.upload.response");
+      await attachFileFromMenu(page, {
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Pending file"),
+      });
+      await gate.waitForHeldServerMessage("file.upload.response");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      const row = page.getByTestId("user-message").filter({ hasText: "notes.txt" });
+      await expect(row).toBeVisible();
+      await expect(page.getByTestId("composer-pending-file-attachment")).toHaveCount(0);
+      await expectComposerText(page, "");
+      await createAgentTabFromMenu(page);
+      await expectComposerVisible(page);
+      await fillComposerDraft(page, "New tab draft");
+      gate.holdNextServerMessage("send_agent_message_response");
+      gate.releaseHeldServerMessage("file.upload.response");
+      await gate.waitForHeldServerMessage("send_agent_message_response");
+      gate.releaseHeldServerMessage("send_agent_message_response");
+      await expectComposerText(page, "New tab draft");
+      await expect(page.getByTestId("composer-file-attachment-pill")).toHaveCount(0);
+      await page
+        .getByTestId(`workspace-tab-agent_${agent.agentId}`)
+        .click({ position: { x: 12, y: 13 } });
+      await expect(row).toHaveAttribute("aria-busy", "false");
+      await expect(row).toHaveCount(1);
+    } finally {
+      gate.restore();
+      await agent.cleanup();
+    }
+  });
+
+  test("reports a background rejection without replacing the other tab's draft", async ({
+    page,
+  }) => {
+    const gate = await gateNextAgentMessage(page);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "background-rejection-",
+      title: "Background send",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expectAgentIdle(page);
+      const prompt = "Restore in the first tab.";
+      await submitMessage(page, prompt);
+      await gate.waitForRequest();
+      await createAgentTabFromMenu(page);
+      await expectComposerVisible(page);
+      await fillComposerDraft(page, "Keep this other tab.");
+      gate.reject();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Requested submission test rejection" }),
+      ).toBeVisible();
+      await expectComposerText(page, "Keep this other tab.");
+      await page
+        .getByTestId(`workspace-tab-agent_${agent.agentId}`)
+        .click({ position: { x: 12, y: 13 } });
+      await expectComposerText(page, prompt);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
   test("keeps a follow-up draft after the earlier send is rejected", async ({ page }, testInfo) => {
     const gate = await gateNextAgentMessage(page);
     const agent = await seedMockAgentWorkspace({
@@ -1315,7 +1390,15 @@ test.describe("Agent message submission", () => {
       await expectAgentIdle(page);
       await submitMessage(page, "Send this first.");
       await gate.waitForRequest();
+      await expect(
+        page.getByTestId("user-message").filter({ hasText: "Send this first." }),
+      ).toBeVisible();
       await fillComposerDraft(page, "Keep this follow-up.");
+      await expect(
+        page.getByRole("button", {
+          name: /^(Send and steer|Send message|Queue message|Send and interrupt)$/,
+        }),
+      ).toBeEnabled();
       gate.accept();
       await expect(
         page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),

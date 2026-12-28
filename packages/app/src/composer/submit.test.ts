@@ -26,6 +26,39 @@ function createDeferredPromise<T>() {
 }
 
 describe("submitAgentInput", () => {
+  it("clears immediately without locking the composer and restores newly prepared files on failure", async () => {
+    const send = createDeferredPromise<void>();
+    const setIsProcessing = vi.fn();
+    const setUserInput = vi.fn();
+    const setAttachments = vi.fn();
+    const finished: string[] = [];
+    const result = submitAgentInput({
+      background: true,
+      message: "with photo",
+      attachments: ["existing"],
+      preparedAttachments: () => finished,
+      isAgentRunning: false,
+      canSubmit: true,
+      queueMessage: vi.fn(),
+      submitMessage: () => send.promise,
+      getDraftRevision: () => 0,
+      clearDraft: vi.fn(),
+      setUserInput,
+      setAttachments,
+      setSendError: vi.fn(),
+      setIsProcessing,
+    });
+    expect(setUserInput).toHaveBeenCalledWith("");
+    expect(setAttachments).toHaveBeenCalledWith([]);
+    expect(setIsProcessing).not.toHaveBeenCalled();
+    finished.push("photo");
+    send.reject(new Error("Failed to send"));
+    expect(await result).toBe("failed");
+    expect(setAttachments).toHaveBeenLastCalledWith(["existing", "photo"]);
+    expect(setUserInput).toHaveBeenLastCalledWith("with photo");
+    expect(setIsProcessing).not.toHaveBeenCalled();
+  });
+
   it("explains an interrupted send and restores the draft", async () => {
     let draft = "hello";
     let sendError: string | null = null;

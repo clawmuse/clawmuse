@@ -506,8 +506,10 @@ test.describe("Sidebar chrome, help, and settings", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openCompactSidebar(page);
     await expectCompactSidebarOpen(page);
+    const phoneUsageButton = page.getByTestId("sidebar-floating-bar").getByTestId("sidebar-usage");
     await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveCount(1);
-    await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+    await expect(phoneUsageButton).toHaveAccessibleName("Usage");
+    await expect(phoneUsageButton).toHaveText("");
     await openPhoneMoreSheet(page);
     await expect(phoneMoreRow(page, "Usage")).toHaveCount(0);
     await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveCount(1);
@@ -744,12 +746,14 @@ test.describe("Compact mobile sidebar sheets and help", () => {
       });
 
       await test.step("floating controls expose Search, Settings, More, New workspace and Help diagnostics", async () => {
-        const buttons = phoneFloatingControls(page).getByRole("button");
-        await expect(buttons).toHaveCount(4);
-        await expect(buttons.nth(0)).toHaveAccessibleName("Search");
-        await expect(buttons.nth(1)).toHaveAccessibleName("Settings");
-        await expect(buttons.nth(2)).toHaveAccessibleName("More");
-        await expect(buttons.nth(3)).toHaveAccessibleName("New workspace");
+        await expect(
+          page.getByTestId("sidebar-phone-top-capsule").getByTestId("sidebar-voice-assistant"),
+        ).toBeVisible();
+        for (const name of ["Search", "Settings", "More", "New workspace"]) {
+          await expect(
+            phoneFloatingControls(page).getByRole("button", { name, exact: true }),
+          ).toBeVisible();
+        }
 
         await chooseFromPhoneMore(page, "Help and support");
         await expect(page.getByTestId("sidebar-help-diagnostics")).toBeVisible();
@@ -774,10 +778,20 @@ test.describe("Phone More sheet and Hosts picker on narrow viewports", () => {
     await openCompactSidebar(page);
     await openPhoneMoreSheet(page);
     await expect(phoneMoreSheet(page)).toBeVisible();
-    const expectedRows = ["Usage", "Archived", "Schedules", "Add project", "Help and support"];
+    const expectedRows = [
+      "Usage",
+      "Tasks & Goals",
+      "AI archive",
+      "Archived",
+      "Schedules",
+      "Add project",
+      "Sign in to ClawMuse",
+      "Help and support",
+    ];
     await expectPhoneMoreRows(page, expectedRows);
     for (const label of expectedRows) {
       const row = phoneMoreRow(page, label);
+      await row.scrollIntoViewIfNeeded();
       await expect(row).toBeInViewport();
       await row.click({ trial: true });
     }

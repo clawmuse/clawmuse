@@ -20,7 +20,28 @@ describe("useDirectoryDemand", () => {
     vi.restoreAllMocks();
   });
 
-  it("demands the host directory while mounted and releases it on unmount", () => {
+  it("keeps the subscription live across a workspace to new draft handoff", async () => {
+    let readers = 0;
+    let subscriptions = 0;
+    vi.spyOn(getHostRuntimeStore(), "acquireDirectoryDemand").mockImplementation(() => {
+      if (readers === 0) subscriptions++;
+      readers++;
+      return () => {
+        readers--;
+      };
+    });
+    root = createRoot(document.createElement("div"));
+    act(() => root?.render(<Probe key="workspace" serverId="srv_a" />));
+    act(() => root?.render(<Probe key="new" serverId="srv_a" />));
+    await Promise.resolve();
+    expect(subscriptions).toBe(1);
+    expect(readers).toBe(1);
+    act(() => root?.render(null));
+    await Promise.resolve();
+    expect(readers).toBe(0);
+  });
+
+  it("demands the host directory while mounted and releases it on unmount", async () => {
     const release = vi.fn();
     const acquire = vi
       .spyOn(getHostRuntimeStore(), "acquireDirectoryDemand")
@@ -34,6 +55,7 @@ describe("useDirectoryDemand", () => {
     expect(release).not.toHaveBeenCalled();
 
     act(() => root?.render(<Probe serverId={null} />));
+    await Promise.resolve();
     expect(release).toHaveBeenCalledTimes(1);
     expect(acquire).toHaveBeenCalledTimes(1);
   });

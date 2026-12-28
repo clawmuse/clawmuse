@@ -1708,6 +1708,7 @@ export const ja: TranslationResources = {
       hosts: "ホスト",
       settings: "設定",
       closeSidebar: "サイドバーを閉じる",
+      scrollToTop: "リストの先頭に戻る",
       more: "その他",
       moreActions: "その他のアクション",
     },
@@ -1731,12 +1732,6 @@ export const ja: TranslationResources = {
       search: "検索",
       schedules: "スケジュール",
       goals: "ゴール",
-    },
-    worktreeSetup: {
-      title: "ワークツリースクリプトを設定",
-      description:
-        "新しいワークツリーが依存関係をインストールして自動的に準備できるようにセットアップコマンドを追加してください。",
-      openProjectSettings: "プロジェクト設定を開く",
     },
     project: {
       actions: {

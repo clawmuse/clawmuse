@@ -1,5 +1,9 @@
 import type { Theme } from "@/styles/theme";
 
+export function contentLineHeight(fontSize: number): number {
+  return Math.round(fontSize * 1.6);
+}
+
 export function contentText(
   theme: Theme,
   { compact = false, bold = false }: { compact?: boolean; bold?: boolean } = {},
@@ -9,7 +13,7 @@ export function contentText(
     fontFamily: theme.fontFamily.ui,
     fontSize,
     fontWeight: bold ? theme.fontWeight.bold : theme.fontWeight.normal,
-    lineHeight: Math.round(fontSize * (compact ? 1.4 : 1.6)),
+    lineHeight: compact ? Math.round(fontSize * 1.4) : contentLineHeight(fontSize),
     color: theme.colors.foreground,
   };
 }

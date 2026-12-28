@@ -259,7 +259,7 @@ export async function chooseProjectWithKeyboard(page: Page, projectName: string)
 
 export async function expectNewWorkspaceProjectSelected(
   page: Page,
-  projectDisplayName: string,
+  projectDisplayName: string | RegExp,
 ): Promise<void> {
   const projectPicker = page.getByRole("button", { name: "Workspace project" });
   await expect(projectPicker).toBeVisible({ timeout: 30_000 });

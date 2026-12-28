@@ -66,6 +66,72 @@ for (const platform of ["ios", "android"]) {
 }
 
 test(
+  "Unistyles tolerates a retired style during a read and subsequent Pressable relink",
+  { skip: process.platform !== "darwin" },
+  () => {
+    const header = readFileSync(
+      "node_modules/react-native-unistyles/cxx/core/UnistyleWrapper.h",
+      "utf8",
+    );
+    // Run the installed lookup paths without a JS engine. Reaching the theme parser
+    // means the getter would attempt to rebuild the style.
+    const lookup = header.match(
+      /auto unistyle = registry\.getUnistyleById\(unistyleID\);[\s\S]*?(?=auto scopedTheme)/,
+    );
+    const relink = header.match(/auto unistyles = unistylesFromHashKeys[\s\S]*?return unistyles;/);
+    assert.ok(lookup && relink);
+    const output = mkdtempSync(path.join(tmpdir(), "unistyles-lookup-"));
+    const binary = path.join(output, "test");
+    try {
+      const compiled = spawnSync(
+        "xcrun",
+        ["clang++", "-std=c++20", "-x", "c++", "-", "-o", binary],
+        {
+          encoding: "utf8",
+          input: `#include <algorithm>
+#include <vector>
+namespace jsi {
+    struct Object { int value; };
+    struct JSError { JSError(int, const char*) {} };
+}
+struct Unistyle { using Shared = Unistyle*; } live, fallback;
+struct Registry {
+    Unistyle* getUnistyleById(int id) { return id ? &live : nullptr; }
+} registry;
+int rt = 0;
+jsi::Object readStyle(int unistyleID) {
+    ${lookup[0]}
+    return jsi::Object{1};
+}
+std::vector<Unistyle*> unistylesFromHashKeys(int, int, int key) {
+    return {registry.getUnistyleById(key)};
+}
+Unistyle* unistyleFromStaticStyleSheet(int, int) { return &fallback; }
+std::vector<Unistyle*> linkStyle(int unistyleHashKeys) {
+    int value = 0;
+    ${relink[0]}
+}
+int main() {
+    if (readStyle(0).value != 0 || readStyle(1).value != 1) return 1;
+    if (linkStyle(0).at(0) != &fallback || linkStyle(1).at(0) != &live) return 2;
+}
+`,
+        },
+      );
+      assert.equal(compiled.status, 0, compiled.stderr);
+      const result = spawnSync(binary, [], { encoding: "utf8" });
+      assert.equal(
+        result.status,
+        0,
+        result.stderr || result.signal || "unexpected style resolution",
+      );
+    } finally {
+      rmSync(output, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "the native paste fallback distinguishes dictated text and truncated headers from image bytes",
   { skip: process.platform !== "darwin" },
   () => {

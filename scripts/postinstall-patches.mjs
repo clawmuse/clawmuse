@@ -57,6 +57,9 @@ const patchedPackages = [
   // <Suspense> only gets suspend(), never unlink, and a theme change then wrote through its freed
   // family (#12362). Remove the LinkedFamily, PinnedShadowLeafUpdate and mergeNativeProps hunks
   // at >= 3.9.1.
+  // A stale uni__getStyles lookup passed null to Parser::rebuildUnistyle on iOS. Treat it as
+  // empty and let Pressable re-link inline styles. Recheck both paths when upgrading, since
+  // 3.9.1 throws a JS error for a missing entry and these render callbacks cannot handle it.
   {
     nodeModulesPath: "node_modules/react-native-unistyles",
     patchPrefix: "react-native-unistyles+",

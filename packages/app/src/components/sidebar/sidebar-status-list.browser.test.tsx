@@ -8,7 +8,8 @@ import type { StatusBucket } from "@/hooks/sidebar-status-view-model";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { MIN_SIDEBAR_WIDTH } from "@/stores/panel-store";
-import { resolveStatusGroupCountPresentation, StatusGroupHeader } from "./sidebar-status-list";
+import { resolveStatusGroupCountPresentation } from "./status-group-count";
+import { StatusGroupHeader } from "./sidebar-status-list";
 import { SidebarWorkspaceRowContent } from "./sidebar-workspace-row-content";
 
 beforeEach(() => vi.stubGlobal("React", React));
@@ -103,6 +104,7 @@ describe("resolveStatusGroupCountPresentation", () => {
     ["needs_input", true, { kind: "pill", label: "3", variant: "warning" }],
     ["failed", false, { kind: "pill", label: "3", variant: "error" }],
     ["failed", true, { kind: "pill", label: "3", variant: "error" }],
+    ["waiting", false, { kind: "pill", label: "3", variant: "running" }],
     ["running", false, { kind: "pill", label: "3", variant: "running" }],
     ["running", true, { kind: "pill", label: "3", variant: "running" }],
     ["attention", false, { kind: "pill", label: "3", variant: "muted" }],

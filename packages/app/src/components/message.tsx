@@ -29,6 +29,7 @@ import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
 import { PromptText } from "@/rich-text";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { contentLineHeight } from "@/styles/content-text";
 import { messageActionStyles } from "@/styles/message-actions";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import type {
@@ -319,12 +320,8 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   text: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.content,
-    ...(isWeb
-      ? {
-          lineHeight: Math.round(theme.fontSize.content * 1.6),
-          overflowWrap: "anywhere" as const,
-        }
-      : {}),
+    lineHeight: contentLineHeight(theme.fontSize.content),
+    ...(isWeb ? { overflowWrap: "anywhere" as const } : {}),
   },
   attachmentPreviewContainer: {
     flexDirection: "row",
@@ -584,7 +581,7 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     minWidth: 0,
     minHeight: 28,
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     gap: theme.spacing[2],
   },
   copyButton: {

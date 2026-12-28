@@ -28,19 +28,19 @@ describe("estimateUserMessageOverflow", () => {
   });
 
   it("returns true for multi-line prompts taller than the 240dp preview height", () => {
-    const twelveLines = Array.from({ length: 12 }, (_, idx) => `Line ${idx + 1}`).join("\n");
-    const elevenLines = Array.from({ length: 11 }, (_, idx) => `Line ${idx + 1}`).join("\n");
+    const nineLines = Array.from({ length: 9 }, (_, idx) => `Line ${idx + 1}`).join("\n");
+    const eightLines = Array.from({ length: 8 }, (_, idx) => `Line ${idx + 1}`).join("\n");
 
     expect(
       estimateUserMessageOverflow({
-        text: elevenLines,
+        text: eightLines,
         hasAttachments: false,
         textWidth: phoneTextWidth,
       }),
     ).toBe(false);
     expect(
       estimateUserMessageOverflow({
-        text: twelveLines,
+        text: nineLines,
         hasAttachments: false,
         textWidth: phoneTextWidth,
       }),
@@ -48,25 +48,25 @@ describe("estimateUserMessageOverflow", () => {
   });
 
   it("accounts for wrapping width, attachment row height, and font scale", () => {
-    const tenLines = Array.from({ length: 10 }, (_, idx) => `Line ${idx + 1}`).join("\n");
+    const eightLines = Array.from({ length: 8 }, (_, idx) => `Line ${idx + 1}`).join("\n");
 
     expect(
       estimateUserMessageOverflow({
-        text: tenLines,
+        text: eightLines,
         hasAttachments: false,
         textWidth: phoneTextWidth,
       }),
     ).toBe(false);
     expect(
       estimateUserMessageOverflow({
-        text: tenLines,
+        text: eightLines,
         hasAttachments: true,
         textWidth: phoneTextWidth,
       }),
     ).toBe(true);
     expect(
       estimateUserMessageOverflow({
-        text: tenLines,
+        text: eightLines,
         hasAttachments: false,
         textWidth: phoneTextWidth,
         fontScale: 1.3,

@@ -71,17 +71,16 @@ const SECTION_RULES: SizingValue = { touch: 0, pointer: 1 };
 /** The glyph that starts every kind of item: a row's avatar, a plugin icon, a project tile. */
 const LEADING_GLYPH = iconSizeFor("md");
 /** A workspace row's padding, above its title line and below its last line. */
-const SIDEBAR_ROW_PADDING = SPACING[2];
+const SIDEBAR_ROW_PADDING: SizingValue = { touch: SPACING[1], pointer: SPACING[2] };
 /** A workspace row's title line, which centres its avatar. */
 const SIDEBAR_ROW_TITLE_LINE = 20;
 /** A workspace row's meta line, under its title. */
 const SIDEBAR_ROW_META_LINE = 16;
 /**
- * A one-line sidebar row, such as a plugin item. Touch-sized it is a workspace row without its
- * meta line; pointer-sized it is a tight row.
+ * One-line items such as plugins keep their own height independent of workspace padding.
  */
 const ONE_LINE_ROW_HEIGHTS: SizingValue = {
-  touch: SIDEBAR_ROW_PADDING + SIDEBAR_ROW_TITLE_LINE + SIDEBAR_ROW_PADDING,
+  touch: 36,
   pointer: TIGHT_ROW_HEIGHTS.pointer,
 };
 
@@ -110,7 +109,7 @@ export function sidebarMetrics(baseFontSize: number, defaultFontSize = initialUi
   const px = (value: number) => scaleSidebarMetric(value, scale);
   const scaled = (values: SizingValue) => perSizing((sizing) => px(values[sizing]));
   const titleLine = px(SIDEBAR_ROW_TITLE_LINE);
-  const rowPadding = px(SIDEBAR_ROW_PADDING);
+  const rowPadding = scaled(SIDEBAR_ROW_PADDING);
   const itemGap = px(SIDEBAR_ITEM_GAP);
   const textLine = px(SIDEBAR_TEXT_LINE);
   const heights = {
@@ -126,8 +125,8 @@ export function sidebarMetrics(baseFontSize: number, defaultFontSize = initialUi
     const glyph = LEADING_GLYPH[sizing];
     if (kind === "row") {
       // Touch rows end on the metadata line. Pointer rows end on the avatar.
-      if (edge === "last" && sizing === "touch") return rowPadding;
-      return rowPadding + (titleLine - glyph) / 2;
+      if (edge === "last" && sizing === "touch") return rowPadding[sizing];
+      return rowPadding[sizing] + (titleLine - glyph) / 2;
     }
     const content = kind === "link" ? textLine : glyph;
     return (heights[kind][sizing] - content) / 2;
@@ -154,7 +153,7 @@ export function sidebarMetrics(baseFontSize: number, defaultFontSize = initialUi
   return {
     scale,
     titleLine,
-    rowPadding,
+    rowPadding: bySizing(rowPadding),
     itemGap,
     textLine,
     lead,

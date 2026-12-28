@@ -2,6 +2,9 @@ import React, { act, useCallback, useEffect, useRef, useState, type ReactNode } 
 import { createRoot, type Root } from "react-dom/client";
 import { ScrollView, Text, View, type ViewStyle } from "react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { PortalProvider } from "@gorhom/portal";
+import { FloatingPanelPortalHost } from "../floating-panel-portal";
+import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,6 +86,10 @@ afterEach(async () => {
 
 const OFFSET = 12;
 const PILL_POSITION = { position: "absolute", top: 700, left: 40 } as const;
+const ZERO_INSETS = { top: 0, bottom: 0, left: 0, right: 0 };
+const PORTAL_HOST = { width: 390, height: 680, marginLeft: 30, marginTop: 20 };
+const ATTACH_POSITION = { position: "absolute", top: 300, left: 20 } as const;
+const LONG_MENU_BODY = { height: 440 };
 const SHORT: Size = { width: 200, height: 40 };
 const TALL: Size = { width: 200, height: 240 };
 const WIDE: Size = { width: 480, height: 40 };
@@ -150,6 +157,41 @@ function mountMenuWithPressHandler(onPress: () => void, onOpenChange: (open: boo
 describe("anchored menu surface on web", () => {
   beforeEach(async () => {
     await page.viewport(1280, 900);
+  });
+
+  it("keeps a scrollable toolbar menu above its trigger and selects across the portal", async () => {
+    const select = vi.fn();
+    mount(
+      <SafeAreaInsetsContext.Provider value={ZERO_INSETS}>
+        <KeyboardShiftProvider>
+          <PortalProvider>
+            <View style={PORTAL_HOST}>
+              <MenuRoot keepKeyboardOpen>
+                <MenuTrigger testID="attach" style={ATTACH_POSITION}>
+                  <Text>Attach</Text>
+                </MenuTrigger>
+                <MenuSurface testID="attachments" side="top" offset={8} scrollable>
+                  <MenuItem testID="photo" onSelect={select}>
+                    Recent photo
+                  </MenuItem>
+                  <View style={LONG_MENU_BODY} />
+                </MenuSurface>
+              </MenuRoot>
+              <FloatingPanelPortalHost />
+            </View>
+          </PortalProvider>
+        </KeyboardShiftProvider>
+      </SafeAreaInsetsContext.Provider>,
+    );
+    act(() => element("attach").click());
+    const trigger = element("attach").getBoundingClientRect();
+    await expect
+      .poll(() => element("attachments").getBoundingClientRect().bottom)
+      .toBeCloseTo(trigger.top - 8, 0);
+    expect(element("attachments").getBoundingClientRect().top).toBeGreaterThanOrEqual(28);
+    await page.getByTestId("photo").click();
+    expect(select).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByTestId("attachments")).not.toBeInTheDocument();
   });
 
   it("calls the trigger's press handler before opening the menu", async () => {

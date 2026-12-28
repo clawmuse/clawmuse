@@ -97,12 +97,13 @@ function useWebContentEntering({
 
 /**
  * Resolves where an anchored surface sits: measures the anchor, measures the content, and runs
- * the two through `computePosition`. Opening a native menu dismisses the keyboard; wait for
- * that motion to finish before measuring the trigger in its resting position.
+ * the two through `computePosition`. A keyboard-following portal supplies both rectangles in
+ * the portal's untranslated coordinate space.
  */
 export function useAnchoredPosition({
   open,
   anchorRect,
+  displayArea,
   anchorRef,
   side,
   align,
@@ -113,6 +114,7 @@ export function useAnchoredPosition({
 }: {
   open: boolean;
   anchorRect: Rect | null;
+  displayArea?: Rect;
   anchorRef: React.RefObject<View | null>;
   side: Placement;
   align: Alignment;
@@ -128,8 +130,9 @@ export function useAnchoredPosition({
 }) {
   const viewport = useViewportSnapshot();
   const screenWidth = viewport.width;
-  const screenHeight = viewport.height;
-  const resolvedContentArea = resolveContentArea(viewport);
+  const screenHeight = displayArea?.height ?? viewport.height;
+  const areaTop = displayArea?.y ?? 0;
+  const resolvedContentArea = displayArea ?? resolveContentArea(viewport);
   const contentAreaX = resolvedContentArea.x;
   const contentAreaWidth = resolvedContentArea.width;
   const contentArea = useMemo(
@@ -211,7 +214,7 @@ export function useAnchoredPosition({
     const result = computePosition({
       triggerRect,
       contentSize: outerSize,
-      displayArea: { x: contentAreaX, y: 0, width: contentAreaWidth, height: screenHeight },
+      displayArea: { x: contentAreaX, y: areaTop, width: contentAreaWidth, height: screenHeight },
       placement: heldSide ?? side,
       alignment: align,
       offset,
@@ -226,6 +229,7 @@ export function useAnchoredPosition({
     visibleContentSize,
     contentAreaX,
     contentAreaWidth,
+    areaTop,
     screenHeight,
     side,
     align,
@@ -260,6 +264,7 @@ export interface AnchoredSurfaceProps {
   onClose: () => void;
   onExited?: () => void;
   anchorRect: Rect | null;
+  displayArea?: Rect;
   anchorRef: React.RefObject<View | null>;
   side?: Placement;
   align?: Alignment;
@@ -365,6 +370,7 @@ export function AnchoredSurface({
   onClose,
   onExited,
   anchorRect,
+  displayArea,
   anchorRef,
   side = "bottom",
   align = "start",
@@ -396,6 +402,7 @@ export function AnchoredSurface({
   } = useAnchoredPosition({
     open,
     anchorRect,
+    displayArea,
     anchorRef,
     side,
     align,
@@ -509,6 +516,7 @@ export function AnchoredSurface({
           {scrollable ? (
             <FloatingScrollView
               bounces={false}
+              keyboardShouldPersistTaps={displayArea ? "always" : undefined}
               showsVerticalScrollIndicator
               style={scrollViewportStyle}
               contentContainerStyle={SCROLL_CONTENT_STYLE}
@@ -531,11 +539,13 @@ export function AnchoredSurface({
  */
 export function MenuOverlay({
   visible,
+  inline = false,
   onClose,
   restoreFocusRef,
   children,
 }: {
   visible: boolean;
+  inline?: boolean;
   onClose: () => void;
   restoreFocusRef?: RefObject<View | null>;
   children: ReactElement | null;
@@ -585,6 +595,7 @@ export function MenuOverlay({
     </OverlayLayerProvider>
   );
 
+  if (inline) return overlay;
   if (isWeb && typeof document !== "undefined") {
     return createPortal(overlay, getOverlayRoot());
   }

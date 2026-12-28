@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
+import { openCompactSidebar } from "../support/helpers/usage-sidebar-item";
+import { waitForSettledPosition } from "../support/helpers/sheet-layout";
 import { runCommandCenterItem } from "../support/helpers/command-center";
 import {
   composerLocator,
   enterComposerFullscreen,
-  exitComposerFullscreen,
   expectComposerText,
   resizeComposerViewport,
   typeInComposerAndClickBeforeRender,
@@ -328,8 +329,79 @@ async function expectConnectedHostPreselected(page: Page, projectName: RegExp): 
   });
 }
 
+async function swipeProjectList(page: Page, footer: { x: number; y: number; width: number }) {
+  const point = (dy: number) => [{ x: footer.x + footer.width / 2, y: footer.y - 25 - dy, id: 1 }];
+  const cdp = await page.context().newCDPSession(page);
+  // At the bottom the rows can look still while Chromium still consumes taps to stop a fling.
+  const scroll = await page.evaluateHandle(() => {
+    const state = { ended: false };
+    document.addEventListener(
+      "scrollend",
+      () => {
+        state.ended = true;
+      },
+      { capture: true, once: true },
+    );
+    return state;
+  });
+  try {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(0) });
+    for (let step = 1; step <= 10; step++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: point(step * 27),
+      });
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => scroll.evaluate((state) => state.ended)).toBe(true);
+  } finally {
+    await scroll.dispose();
+    await cdp.detach();
+  }
+}
+
 test.describe("New workspace form", () => {
   test.describe.configure({ timeout: 240_000 });
+
+  test.describe("phone", () => {
+    test.use({ hasTouch: true });
+
+    test("the first swipe scrolls projects from the sidebar's new draft", async ({ page }) => {
+      const projects: SeededWorkspace[] = [];
+      try {
+        for (let i = 0; i < 11; i++) {
+          projects.push(await seedWorkspace({ repoPrefix: `picker-${i}-`, git: false }));
+        }
+        await gotoAppShell(page);
+        await waitForSidebarHydration(page);
+        await visitWorkspace(page, projects[0]);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await openCompactSidebar(page);
+        await page.getByTestId("sidebar-global-new-workspace").tap();
+        const trigger = page.getByTestId("new-workspace-project-picker-trigger");
+        await expect(trigger).toContainText(projects[0].projectDisplayName);
+        await trigger.tap();
+        const footer = page.getByTestId("new-workspace-project-picker-add-project");
+        const rows = page.getByTestId(/^new-workspace-project-picker-option-/);
+        await expect(footer).toBeInViewport();
+        await waitForSettledPosition(footer);
+        await expect(rows.first()).toBeInViewport();
+        await expect(rows.nth(7)).not.toBeInViewport();
+        await swipeProjectList(page, (await footer.boundingBox())!);
+        await expect(rows.first()).not.toBeInViewport();
+        await expect(footer).toBeInViewport();
+        const last = rows.nth(projects.length - 1);
+        await expect(last).toBeInViewport({ ratio: 1 });
+        await waitForSettledPosition(last);
+        const label = await last.getAttribute("aria-label");
+        if (!label) throw new Error("Missing project label");
+        await last.tap();
+        await expect(trigger).toContainText(label);
+      } finally {
+        for (const project of projects) await project.cleanup();
+      }
+    });
+  });
 
   test("entry points, project choice, isolation and the in-progress form on one host", async ({
     page,
@@ -569,7 +641,7 @@ test.describe("New workspace form", () => {
     }
   });
 
-  test("creating: a pending submit stays locked, the worktree choice sticks, the draft is spent", async ({
+  test("creating: the first prompt appears while the workspace is pending, then the draft is spent", async ({
     page,
   }) => {
     const project = await seedWorkspace({
@@ -579,7 +651,6 @@ test.describe("New workspace form", () => {
     const creation = await delayBrowserWorkspaceCreatedResponse(page);
     const composer = composerLocator(page);
     const createButton = page.getByRole("button", { name: "Create", exact: true });
-    const spinner = page.getByRole("progressbar");
 
     try {
       await gotoAppShell(page);
@@ -594,7 +665,7 @@ test.describe("New workspace form", () => {
         await selectBranchInPicker(page, "dev");
       });
 
-      await test.step("a fullscreen submit returns inline with the draft, locked and spinning", async () => {
+      await test.step("a fullscreen submit immediately shows the message and keeps navigation available", async () => {
         await resizeComposerViewport(page, "portrait");
         await fillNewWorkspaceDraft(page, DRAFT);
         await enterComposerFullscreen(page);
@@ -602,20 +673,10 @@ test.describe("New workspace form", () => {
         await creation.waitForCreateRequest();
 
         await expect(page.getByTestId("composer-fullscreen")).toHaveCount(0);
-        await expectComposerText(page, DRAFT);
-        await expect(composer).not.toBeEditable();
-        await expect(createButton).toBeDisabled();
-        await expect(spinner).toBeVisible();
-      });
-
-      await test.step("reopening fullscreen while pending neither unlocks nor resubmits", async () => {
-        await enterComposerFullscreen(page);
-        await expect(page.getByTestId("composer-fullscreen")).toBeVisible();
-        await expectComposerText(page, DRAFT);
-        await expect(composer).not.toBeEditable();
-        await expect(createButton).toBeDisabled();
-        await expect(spinner).toBeVisible();
-        await exitComposerFullscreen(page);
+        await expect(page.getByTestId("user-message").filter({ hasText: DRAFT })).toBeVisible();
+        await expect(page.getByTestId("new-workspace-header")).toBeVisible();
+        await expect(createButton).toHaveCount(0);
+        await expect(composer).toHaveCount(0);
       });
 
       await test.step("releasing the response opens one worktree workspace with an empty composer", async () => {

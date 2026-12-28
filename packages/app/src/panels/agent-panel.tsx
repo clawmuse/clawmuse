@@ -75,7 +75,6 @@ import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import { useWorkspaceAttachmentScopeKey } from "@/attachments/workspace-attachments-store";
 import { COMPACT_CONTENT_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
-import { hasSoftwareKeyboard } from "@/keyboard";
 import { useAgentAttentionClear } from "@/hooks/use-agent-attention-clear";
 import { useCommittedKeyGuard } from "@/hooks/use-committed-key-guard";
 import { useAgentInputDraft, type AgentInputDraft } from "@/composer/draft/input-draft";
@@ -2117,7 +2116,6 @@ function AgentComposer({
         agentId={agentId}
         serverId={serverId}
         workspaceId={workspaceId}
-        blurOnSubmit={hasSoftwareKeyboard}
         isPaneFocused={isPaneFocused}
         textSource={agentInputDraft.textSource}
         onChangeText={agentInputDraft.editText}
@@ -2128,6 +2126,7 @@ function AgentComposer({
         onChangeAttachments={agentInputDraft.setAttachments}
         cwd={cwd}
         getDraftRevision={agentInputDraft.getRevision}
+        restoreDraftIfEmpty={agentInputDraft.restoreIfEmpty}
         clearDraft={agentInputDraft.clear}
         editingSession={editingSession}
         autoFocus={autoFocus}

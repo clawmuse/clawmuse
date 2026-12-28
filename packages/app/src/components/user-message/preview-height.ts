@@ -1,5 +1,6 @@
 import { CHIP_HEIGHT } from "@/components/compact-attachments/geometry";
-import { DEFAULT_CONTENT_MAX_WIDTH } from "@/styles/theme";
+import { contentLineHeight } from "@/styles/content-text";
+import { DEFAULT_CONTENT_MAX_WIDTH, FONT_SIZE } from "@/styles/theme";
 import { LRUCache } from "@/utils/lru-cache";
 
 /** A prompt whose body is taller than this draws cut to it, above a "Show more" control. */
@@ -7,9 +8,8 @@ export const USER_MESSAGE_PREVIEW_HEIGHT = 240;
 // One small line of text for the collapsed control.
 export const USER_MESSAGE_COLLAPSED_HEIGHT = USER_MESSAGE_PREVIEW_HEIGHT + 18;
 
-// Plain-text geometry shared with `initial-row-estimate.ts` (`fontSize: theme.fontSize.content = 15`,
-// `lineHeight ≈ 21`) and `userMessageStylesheet.bubble` inside `AgentStreamView`.
-export const USER_MESSAGE_LINE_HEIGHT = 21;
+// Use the default chat line height until the list measures the rendered message.
+export const USER_MESSAGE_LINE_HEIGHT = contentLineHeight(FONT_SIZE.content);
 export const USER_MESSAGE_GLYPH_WIDTH = 7.5;
 export const USER_MESSAGE_MIN_CHARS_PER_LINE = 20;
 const MIN_TEXT_WIDTH = 120;

@@ -1,3 +1,4 @@
+import type { PendingAttachments } from "./attachments/preparations";
 import type { SelectedFile } from "@/attachments/selected-file";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import {
@@ -263,7 +264,26 @@ export function cancelComposerAgent(input: CancelComposerAgentInput): Promise<vo
   }
 }
 
+// Publish rows immediately. Serialize only the work that can reach the same agent, even
+// across a tab remount, so a queued follow-up cannot overtake a photo upload.
+const deliveries = new Map<string, Promise<void>>();
+
+async function deliverInOrder(key: string | undefined, run: () => Promise<void>) {
+  if (!key) return run();
+  const previous = deliveries.get(key);
+  const delivery = (previous ?? Promise.resolve()).then(run);
+  const settled = delivery.catch(() => {});
+  deliveries.set(key, settled);
+  try {
+    await delivery;
+  } finally {
+    if (deliveries.get(key) === settled) deliveries.delete(key);
+  }
+}
+
 export interface DispatchComposerAgentMessageInput {
+  deliveryKey?: string;
+  pendingAttachments?: PendingAttachments;
   client: ComposerSendClient;
   agentId: string;
   text: string;
@@ -333,7 +353,7 @@ export async function dispatchComposerAgentMessage(
     text: input.text,
     timestamp,
     images: [...wirePayload.images, ...sent.images],
-    attachments: sent.attachments,
+    attachments: [...sent.attachments, ...(input.pendingAttachments?.previews ?? [])],
   });
   const held: HeldAgentMessage = {
     agentId: input.agentId,
@@ -351,29 +371,41 @@ export async function dispatchComposerAgentMessage(
     userMessage,
     pendingProviderSwitch ? { providerSwitch: pendingProviderSwitch } : undefined,
   );
-  if (!input.client.isConnected && !input.stagedProviderSwitch && input.outbox) {
-    input.outbox.hold(held, null);
-    return;
-  }
-  try {
-    await deliverComposerMessage(input, clientMessageId, wirePayload);
-  } catch (error) {
-    const kind = classifyDeliveryError(error);
-    if (kind === "outcome_unknown") {
-      // The daemon holds a receipt for this id; its canonical row settles the row.
-      input.submission.accept(input.agentId, clientMessageId);
-      return;
+  await deliverInOrder(input.deliveryKey, async () => {
+    if (input.pendingAttachments) {
+      try {
+        const ready = splitComposerAttachmentsForSubmit(await input.pendingAttachments.resolve());
+        wirePayload.images.push(...ready.images);
+        wirePayload.attachments.push(...ready.attachments);
+      } catch (error) {
+        input.submission.reject(input.agentId, clientMessageId);
+        throw error;
+      }
     }
-    if (kind === "connection" && !input.stagedProviderSwitch && input.outbox) {
+    if (!input.client.isConnected && !input.stagedProviderSwitch && input.outbox) {
       input.outbox.hold(held, null);
       return;
     }
-    input.submission.reject(input.agentId, clientMessageId);
-    if (error instanceof AgentProviderSwitchError && error.agent) {
-      await input.onProviderSwitchCommitted?.(error.agent);
+    try {
+      await deliverComposerMessage(input, clientMessageId, wirePayload);
+    } catch (error) {
+      const kind = classifyDeliveryError(error);
+      if (kind === "outcome_unknown") {
+        // The daemon holds a receipt for this id; its canonical row settles the row.
+        input.submission.accept(input.agentId, clientMessageId);
+        return;
+      }
+      if (kind === "connection" && !input.stagedProviderSwitch && input.outbox) {
+        input.outbox.hold(held, null);
+        return;
+      }
+      input.submission.reject(input.agentId, clientMessageId);
+      if (error instanceof AgentProviderSwitchError && error.agent) {
+        await input.onProviderSwitchCommitted?.(error.agent);
+      }
+      throw error;
     }
-    throw error;
-  }
+  });
 }
 
 async function deliverComposerMessage(
@@ -512,7 +544,7 @@ export async function enqueueComposerAgentMessage(
   > & { onProviderSwitchQueued?: () => void },
 ): Promise<void> {
   const text = input.text.trim();
-  if (!text && input.attachments.length === 0) return;
+  if (!text && input.attachments.length === 0 && !input.pendingAttachments) return;
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
@@ -524,37 +556,50 @@ export async function enqueueComposerAgentMessage(
         buildOptimisticQueueItem({
           messageId,
           text,
-          wirePayload,
+          wirePayload: {
+            ...wirePayload,
+            attachments: [
+              ...wirePayload.attachments,
+              ...(input.pendingAttachments?.previews ?? []),
+            ],
+          },
           stagedProviderSwitch: input.stagedProviderSwitch,
           canSwitchProvider: Boolean(input.client.switchAgentProvider),
         }),
       )
     : null;
-  try {
-    await input.waitForAgentArchiveSettled?.();
-    const imagePayload = await prepareImagePayload(input, wirePayload.images);
-    const queued = {
-      messageId,
-      activeTurnBehavior: "queue" as const,
-      ...(imagePayload.images ? { images: imagePayload.images } : {}),
-      attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
-    };
-    if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
-      await input.client.switchAgentProvider(input.agentId, {
-        ...input.stagedProviderSwitch,
-        ...queued,
-        text,
-      });
+  await deliverInOrder(input.deliveryKey, async () => {
+    try {
+      if (input.pendingAttachments) {
+        const ready = splitComposerAttachmentsForSubmit(await input.pendingAttachments.resolve());
+        wirePayload.images.push(...ready.images);
+        wirePayload.attachments.push(...ready.attachments);
+      }
+      await input.waitForAgentArchiveSettled?.();
+      const imagePayload = await prepareImagePayload(input, wirePayload.images);
+      const queued = {
+        messageId,
+        activeTurnBehavior: "queue" as const,
+        ...(imagePayload.images ? { images: imagePayload.images } : {}),
+        attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
+      };
+      if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
+        await input.client.switchAgentProvider(input.agentId, {
+          ...input.stagedProviderSwitch,
+          ...queued,
+          text,
+        });
+        optimistic?.commit();
+        input.onProviderSwitchQueued?.();
+        return;
+      }
+      await input.client.sendAgentMessage(input.agentId, text, queued);
       optimistic?.commit();
-      input.onProviderSwitchQueued?.();
-      return;
+    } catch (error) {
+      optimistic?.rollback();
+      throw error;
     }
-    await input.client.sendAgentMessage(input.agentId, text, queued);
-    optimistic?.commit();
-  } catch (error) {
-    optimistic?.rollback();
-    throw error;
-  }
+  });
 }
 
 export interface OpenComposerAttachmentInput {

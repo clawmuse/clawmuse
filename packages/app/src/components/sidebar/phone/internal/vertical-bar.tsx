@@ -16,6 +16,7 @@ import {
 import {
   PhoneCloseButton,
   PhoneHostsButton,
+  PhoneVoiceButton,
   PhoneMoreButton,
   PhoneNewWorkspaceLauncher,
   PhoneSearchButton,
@@ -60,7 +61,16 @@ function SidebarVerticalBarSlot({
   const { inSidebar: usageInSidebar } = useUsageInSidebar();
 
   const bottomGroups = useMemo<readonly VerticalBarGroupSpec<ReactNode>[]>(() => {
-    const displayHostsTriggers: VerticalBarTriggerItem<ReactNode>[] = [];
+    const displayHostsTriggers: VerticalBarTriggerItem<ReactNode>[] = [
+      {
+        id: "voice-assistant",
+        node: (
+          <DimmedTrigger dimStyle={peerDimStyle}>
+            <PhoneVoiceButton closeSidebar={actions.closeSidebar} />
+          </DimmedTrigger>
+        ),
+      },
+    ];
     if (showDisplayMenu) {
       displayHostsTriggers.push({
         id: "display-preferences",
@@ -219,7 +229,6 @@ export const PhoneSidebarVerticalBar = memo(function PhoneSidebarVerticalBar({
       <PhoneNewWorkspaceLauncher
         bottomSafeArea={bottomSafeArea}
         verticalBarDirection={verticalBarDirection}
-        closeSidebar={actions.closeSidebar}
       >
         {renderSlot}
       </PhoneNewWorkspaceLauncher>

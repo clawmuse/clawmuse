@@ -5,6 +5,7 @@ import {
   resolveComposerAttachmentSubmitFormat,
   splitComposerAttachmentsForSubmit,
 } from "@/composer/attachments/submit";
+import type { PendingAttachments } from "../attachments/preparations";
 import { SubmitErrorShownByCaller } from "@/composer/submit";
 import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-flow-store";
 import { handoffCreatedAgentMessageSubmission } from "@/composer/submission/writer";
@@ -81,6 +82,7 @@ interface CreateRequestResult<TCreateResult> {
 }
 
 interface SubmitContext {
+  pendingAttachments?: PendingAttachments;
   text: string;
   attachments: ComposerAttachment[];
   cwd: string;
@@ -177,13 +179,30 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
   );
 
   const runCreateAttempt = useCallback(
-    async ({ attempt, cwd }: { attempt: CreateAttempt; cwd: string }) => {
+    async ({
+      attempt: preview,
+      cwd,
+      pendingAttachments,
+    }: {
+      attempt: CreateAttempt;
+      cwd: string;
+      pendingAttachments?: PendingAttachments;
+    }) => {
       const pendingServerId = getPendingServerId();
       if (!pendingServerId) {
         return rejectSubmission(t("composer.errors.noHostSelected"));
       }
 
       try {
+        let attempt = preview;
+        if (pendingAttachments) {
+          const ready = splitComposerAttachmentsForSubmit(await pendingAttachments.resolve());
+          attempt = {
+            ...preview,
+            images: [...(preview.images ?? []), ...ready.images],
+            attachments: [...(preview.attachments ?? []), ...ready.attachments],
+          };
+        }
         await onBeforeSubmit?.({
           attempt,
           text: attempt.text,
@@ -244,7 +263,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
   );
 
   const handleCreateFromInput = useCallback(
-    async ({ text, attachments, cwd }: SubmitContext) => {
+    async ({ text, attachments, cwd, pendingAttachments }: SubmitContext) => {
       const existing = useCreateFlowStore.getState().pendingByDraftId[draftId];
       if (
         isSubmitting ||
@@ -269,15 +288,19 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
         }),
       });
       const images = wirePayload.images;
-
-      const hasAttachmentContent = images.length > 0 || wirePayload.attachments.length > 0;
+      const previewFiles = pendingAttachments?.previews ?? [];
+      const hasAttachmentContent =
+        images.length > 0 || wirePayload.attachments.length + previewFiles.length > 0;
       if (!trimmedPrompt && !hasAttachmentContent && !allowEmptyText) {
         return rejectSubmission(t("composer.errors.initialPromptRequired"));
       }
 
       const validationError = validateBeforeSubmit?.({
         text: trimmedPrompt,
-        attachments,
+        attachments: [
+          ...attachments,
+          ...previewFiles.map((attachment) => ({ kind: "file" as const, attachment })),
+        ],
         cwd,
       });
       if (validationError) {
@@ -300,14 +323,12 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
         clientMessageId: attempt.clientMessageId,
         text: attempt.text,
         timestamp: attempt.timestamp.getTime(),
-        ...(attempt.images && attempt.images.length > 0 ? { images: attempt.images } : {}),
-        ...(attempt.attachments && attempt.attachments.length > 0
-          ? { attachments: attempt.attachments }
-          : {}),
+        images: attempt.images,
+        attachments: [...wirePayload.attachments, ...previewFiles],
       });
 
       onCreateStart?.();
-      await runCreateAttempt({ attempt, cwd });
+      await runCreateAttempt({ attempt, cwd, pendingAttachments });
     },
     [
       allowEmptyText,

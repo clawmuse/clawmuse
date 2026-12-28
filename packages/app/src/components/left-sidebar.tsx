@@ -153,6 +153,7 @@ import {
 } from "@/navigation/route-location";
 import { getSettingsSidebarWorkspace } from "@/navigation/settings-presentation";
 import { openSettingsFromSidebar } from "@/navigation/settings-navigation";
+import { usePrepareNewWorkspace } from "@/navigation/new-workspace-presentation";
 import { UsageSidebarItem, UsageSidebarRoot, useOpenSidebarUsage } from "@/usage";
 import {
   getSidebarSurfaceStyles,
@@ -260,6 +261,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
   const setSidebarWidth = usePanelStore((state) => state.setSidebarWidth);
 
   const openProjectPicker = useOpenAddProject();
+  const prepareNewWorkspace = usePrepareNewWorkspace();
   const { open: openImportSession, sheet: importSessionSheet } = useImportSession();
 
   const readSidebarSettingsOrigin = useCallback(() => {
@@ -458,7 +460,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
           )}
           <SidebarHostStrip
             onOpenHostSettings={handleOpenHostSettings}
-            onBeforeNavigate={isCompactLayout ? closeSidebar : undefined}
+            onBeforeNavigate={prepareNewWorkspace}
             panelGestureRef={isCompactLayout ? closeGestureRef : undefined}
           />
 
@@ -510,6 +512,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       isWideTouchPill,
       labels,
       openImportSession,
+      prepareNewWorkspace,
     ],
   );
 
@@ -594,6 +597,7 @@ function SidebarWorkspaceBody({
   leading: ReactNode;
 }) {
   const { entriesStore, isInitialLoad, hasActiveHostFilter } = useSidebarListMeta();
+  const prepareNewWorkspace = usePrepareNewWorkspace();
 
   const showSkeleton = isInitialLoad && !hasActiveHostFilter;
 
@@ -613,7 +617,7 @@ function SidebarWorkspaceBody({
             onAddProject={onAddProject}
             onImportSession={onImportSession}
             parentGestureRef={parentGestureRef}
-            onBeforeCreateNavigate={closeSidebar}
+            onBeforeCreateNavigate={prepareNewWorkspace}
           />
         )}
         <SidebarSelectionHostConnector active={active} entriesStore={entriesStore} />
@@ -684,7 +688,8 @@ export function DesktopSidebarTopChrome({
     closeSidebar();
     setAssistantOpen(true);
   }, [closeSidebar, setAssistantOpen]);
-  const handleNewWorkspace = useOpenNewWorkspace(closeSidebar);
+  const prepareNewWorkspace = usePrepareNewWorkspace();
+  const handleNewWorkspace = useOpenNewWorkspace(prepareNewWorkspace);
   const showSidebarToggle = !hasTopLeftWindowControls && (isDocked || active);
 
   // `sidebarSurfaceStyle` already applies `leading.insets.top`, so only the overhang top-guard

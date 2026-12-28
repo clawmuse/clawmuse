@@ -1,3 +1,4 @@
+import { attachNativeScreenTransitions } from "../native-screen-presentation";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHosts } from "@/runtime/host-runtime";
 import { usePanelStore } from "@/stores/panel-store";
@@ -13,11 +14,7 @@ import {
   useLastWorkspaceServerId,
 } from "@/stores/navigation-active-workspace-store";
 import { settingsPresentation as selection } from "./session";
-import {
-  attachSettingsNativeTransitions,
-  attachSettingsRootBackGuard,
-  presentSettingsWebContent,
-} from "./content-presentation";
+import { attachSettingsRootBackGuard, presentSettingsWebContent } from "./content-presentation";
 export {
   getSettingsSidebarWorkspace,
   isSettingsPathname,
@@ -92,7 +89,7 @@ export function useSettingsContentPresented(isRoot = false) {
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
 
   useLayoutEffect(() => {
-    return attachSettingsNativeTransitions({
+    return attachNativeScreenTransitions({
       isWebPlatform: isWeb,
       navigation,
       onPresent: presentSettingsContent,

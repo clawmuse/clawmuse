@@ -21,28 +21,28 @@ function estimate(item: StreamItem, width = PHONE_WIDTH) {
 
 describe("estimateInitialStreamItemHeight", () => {
   it("estimates a one-line message as one line and its chrome", () => {
-    expect(estimate(assistant("ok"))).toBe(24 + 21);
-    expect(estimate(user("ok"))).toBe(80 + 21);
+    expect(estimate(assistant("ok"))).toBe(24 + 27);
+    expect(estimate(user("ok"))).toBe(80 + 27);
   });
 
   it("wraps prose to the column, without capping a long message at a screenful", () => {
     const text = "a".repeat(2450);
 
-    expect(estimate(assistant(text))).toBe(24 + 50 * 21);
-    expect(estimate(assistant(text), 800)).toBe(24 + 25 * 21);
+    expect(estimate(assistant(text))).toBe(24 + 50 * 27);
+    expect(estimate(assistant(text), 800)).toBe(24 + 25 * 27);
   });
 
   it("grows a short prompt line by line and every collapsed prompt to one height", () => {
     const prompt = (lines: number) => estimate(user("line\n".repeat(lines))) ?? 0;
 
-    expect(prompt(11) - prompt(10)).toBe(21);
-    expect(prompt(10_000)).toBe(prompt(12));
+    expect(prompt(8) - prompt(7)).toBe(27);
+    expect(prompt(10_000)).toBe(prompt(9));
   });
 
   it("counts short lines and the gaps between markdown blocks", () => {
     const text = "## Summary\n\n- one\n- two\n- three\n\n\nDone.";
 
-    expect(estimate(assistant(text))).toBe(24 + 5 * 21 + 2 * 12);
+    expect(estimate(assistant(text))).toBe(24 + 5 * 27 + 2 * 12);
   });
 
   it("does not wrap code or table rows", () => {
@@ -50,8 +50,8 @@ describe("estimateInitialStreamItemHeight", () => {
     const code = `\`\`\`ts\n${longLine}\n\n${longLine}\n\`\`\``;
     const table = `| ${longLine} |\n| ${longLine} |`;
 
-    expect(estimate(assistant(code))).toBe(24 + 24 + 3 * 21);
-    expect(estimate(assistant(table))).toBe(24 + 2 * 21);
+    expect(estimate(assistant(code))).toBe(24 + 24 + 3 * 27);
+    expect(estimate(assistant(table))).toBe(24 + 2 * 27);
   });
 
   it("bounds the estimate of a very long message", () => {

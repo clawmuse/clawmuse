@@ -23,8 +23,15 @@ vi.mock("@/runtime/host-runtime", () => ({
   isHostRuntimeConnected: () => runtimeState.connected,
   useHostRuntimeClient: () => null,
   useHostRuntimeConnectionStatus: () => (runtimeState.connected ? "online" : "offline"),
+  useHostRuntimeConnectionStatuses: (serverIds: readonly string[]) =>
+    new Map(serverIds.map((serverId) => [serverId, runtimeState.connected ? "online" : "offline"])),
   useHostRuntimeIsConnected: () => runtimeState.connected,
   useHostRuntimeSnapshot: () => null,
+  useHostRuntimeStore: () => ({
+    createViewedTimelineOwner: mockCreateViewedTimelineOwner,
+    fetchAgentTimeline: vi.fn(),
+    prepareAgentTimeline: vi.fn(async () => undefined),
+  }),
   useHosts: () => [],
   getHostRuntimeStore: () => ({
     createViewedTimelineOwner: mockCreateViewedTimelineOwner,

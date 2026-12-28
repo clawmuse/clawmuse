@@ -31,8 +31,8 @@ vi.mock("@/clawmuse/account-provider", () => ({
   }),
 }));
 
-vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeClient: () => ({
+vi.mock("@/runtime/host-runtime", () => {
+  const client = {
     isConnected: true,
     getRemoteAccessState: fixture.getRemoteAccessState,
     revokeRemoteController: fixture.revokeRemoteController,
@@ -40,12 +40,23 @@ vi.mock("@/runtime/host-runtime", () => ({
     createRemoteAccessInvitation: fixture.createRemoteAccessInvitation,
     getDaemonConfig: fixture.getDaemonConfig,
     getLastServerInfoMessage: () => ({ serverId: "srv_1" }),
-  }),
-  getHostRuntimeStore: () => ({
+  };
+  const store = {
     enforceLocalAccessPolicy: fixture.enforceLocalAccessPolicy,
     getHosts: () => [],
-  }),
-}));
+    getClient: () => client,
+    getSnapshot: () => ({ connectionStatus: "online" }),
+  };
+  return {
+    useHostRuntimeClient: () => client,
+    useHostRuntimeConnectionStatus: () => "online",
+    useHostRuntimeConnectionStatuses: (serverIds: readonly string[]) =>
+      new Map(serverIds.map((serverId) => [serverId, "online"])),
+    useHostRuntimeIsConnected: () => true,
+    useHostRuntimeStore: () => store,
+    getHostRuntimeStore: () => store,
+  };
+});
 
 let root: Root;
 let container: HTMLDivElement;

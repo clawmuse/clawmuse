@@ -36,14 +36,17 @@ export function MenuRoot({
   defaultOpen,
   onOpenChange,
   compactMode,
+  keepKeyboardOpen,
   children,
 }: PropsWithChildren<{
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   compactMode?: MenuCompactMode;
+  /** Keep the native editor focused while a popover opens above its toolbar. */
+  keepKeyboardOpen?: boolean;
 }>): ReactElement {
-  const value = useMenuState({ open, defaultOpen, onOpenChange, compactMode });
+  const value = useMenuState({ open, defaultOpen, onOpenChange, compactMode, keepKeyboardOpen });
   return <MenuContextProvider value={value}>{children}</MenuContextProvider>;
 }
 

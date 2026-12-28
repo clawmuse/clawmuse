@@ -396,8 +396,9 @@ run_chat_baseline() {
   keyboard_shift="$(read_keyboard_shift)"
   adb shell input tap "${attach_x}" "$((attach_y - keyboard_shift))"
   sleep 1
+  wait_for_ime true
   adb shell ime set "${HELPER_IME}" >/dev/null
-  ad wait 'id="message-input-attachment-menu-content"' 10000
+  ad wait 'id="message-input-attachment-menu-item-image"' 10000
   ad press 540 600 --settle
 
   open_gboard "${input_x}" "${input_y}"
@@ -607,7 +608,8 @@ run_host_overlays() {
     echo "PASS host=${host}: model selector keyboard=${mode}"
     prepare_composer "${mode}"
     press_composer_control message-input-attach-button
-    ad wait 'id="message-input-attachment-menu-content"' 10000
+    ad wait 'id="message-input-attachment-menu-item-image"' 10000
+    if [[ "${mode}" == open ]]; then wait_for_ime true; else wait_for_ime false; fi
     capture_screen "${ARTIFACTS_DIR}/${host}-attachments-${mode}.png"
     ad press 'id="message-input-attachment-menu-item-github"' --settle
     ad wait 'text="Attach issue or PR"' 10000

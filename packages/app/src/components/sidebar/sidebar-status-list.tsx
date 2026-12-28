@@ -92,7 +92,7 @@ import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pi
 import { DraggableList, type DraggableRenderItemInfo } from "@/components/draggable-list";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
-import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
+import { StatusGroupCount } from "./status-group-count";
 
 // Themed icon wrappers
 const mutedGroupIconProps = densityIconProps("sm", (theme) => ({
@@ -636,34 +636,6 @@ function buildStatusRowProjectPresentation({
   };
 }
 
-export type StatusGroupCountPresentation =
-  | { kind: "pill"; label: string; variant: StatusBadgeVariant }
-  | { kind: "plain"; label: string }
-  | null;
-
-export function resolveStatusGroupCountPresentation(input: {
-  bucket: StatusBucket;
-  count: number;
-  collapsed: boolean;
-}): StatusGroupCountPresentation {
-  const { bucket, count, collapsed } = input;
-  if (count <= 0) return null;
-  const label = String(count);
-  switch (bucket) {
-    case "needs_input":
-      return { kind: "pill", label, variant: "warning" };
-    case "failed":
-      return { kind: "pill", label, variant: "error" };
-    case "running":
-    case "waiting":
-      return { kind: "pill", label, variant: "running" };
-    case "attention":
-      return { kind: "pill", label, variant: "muted" };
-    case "done":
-      return collapsed ? { kind: "plain", label } : null;
-  }
-}
-
 export function StatusGroupHeader({
   group,
   collapsed,
@@ -686,12 +658,6 @@ export function StatusGroupHeader({
     [isHovered],
   );
   const accessibilityState = useMemo(() => ({ expanded: !collapsed }), [collapsed]);
-  const countPresentation = resolveStatusGroupCountPresentation({
-    bucket: group.leading.bucket,
-    count: group.rows.length,
-    collapsed,
-  });
-
   return (
     <View onPointerEnter={handleHoverIn} onPointerLeave={handleHoverOut}>
       <Pressable
@@ -715,24 +681,11 @@ export function StatusGroupHeader({
             <Text style={styles.statusGroupTitle} numberOfLines={1}>
               {group.label}
             </Text>
-            {countPresentation ? (
-              <View
-                style={styles.statusGroupCountSlot}
-                testID={`sidebar-status-group-count-${group.key}`}
-              >
-                {countPresentation.kind === "pill" ? (
-                  <StatusBadge
-                    label={countPresentation.label}
-                    variant={countPresentation.variant}
-                    size="xs"
-                  />
-                ) : (
-                  <Text style={styles.statusGroupCollapsedDoneCount} numberOfLines={1}>
-                    {countPresentation.label}
-                  </Text>
-                )}
-              </View>
-            ) : null}
+            <StatusGroupCount
+              bucket={group.leading.bucket}
+              count={group.rows.length}
+              collapsed={collapsed}
+            />
           </View>
         </View>
       </Pressable>
@@ -1429,17 +1382,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     minWidth: 0,
     flexShrink: 1,
-  },
-  statusGroupCountSlot: {
-    flexShrink: 0,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  statusGroupCollapsedDoneCount: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.normal,
-    fontVariant: ["tabular-nums"],
-    color: theme.colors.foregroundExtraMuted,
   },
   workspaceRowContainer: {
     position: "relative",

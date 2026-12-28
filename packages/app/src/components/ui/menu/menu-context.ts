@@ -39,6 +39,7 @@ export interface MenuContextValue {
   anchorRect: Rect | null;
   setAnchorRect: (rect: Rect | null) => void;
   presentation: MenuPresentation;
+  keepKeyboardOpen: boolean;
   path: MenuPath;
   openSub: (sub: { id: string; depth: number }) => void;
   closeSub: (depth: number) => void;
@@ -104,11 +105,13 @@ export function useMenuState({
   defaultOpen,
   onOpenChange,
   compactMode = "popover",
+  keepKeyboardOpen = false,
 }: {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   compactMode?: MenuCompactMode;
+  keepKeyboardOpen?: boolean;
 }): MenuContextValue {
   const triggerRef = useRef<View>(null);
   const [anchorRect, setAnchorRect] = useState<Rect | null>(null);
@@ -124,7 +127,8 @@ export function useMenuState({
     if (path.length > 0) setPath(MENU_ROOT_PATH);
     if (anchorRect !== null) setAnchorRect(null);
   }
-  useDismissKeyboardOnOpen(isOpen);
+  const preserveKeyboard = keepKeyboardOpen && presentation === "popover";
+  useDismissKeyboardOnOpen(isOpen, !preserveKeyboard);
   useDismissibleOverlay(isOpen, () => setOpen(false));
 
   const selectItem = useCallback(
@@ -178,6 +182,7 @@ export function useMenuState({
       anchorRect,
       setAnchorRect,
       presentation,
+      keepKeyboardOpen: preserveKeyboard,
       path,
       openSub,
       closeSub,
@@ -190,6 +195,7 @@ export function useMenuState({
       selectItem,
       anchorRect,
       presentation,
+      preserveKeyboard,
       path,
       openSub,
       closeSub,

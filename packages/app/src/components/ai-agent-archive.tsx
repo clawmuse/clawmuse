@@ -10,7 +10,7 @@ export { AiAgentArchiveSheet } from "./ai-archive/sheet";
 
 const NO_SHORTCUTS: [] = [];
 
-export function AiAgentArchiveButton({ variant = "sidebar" }: { variant?: "sidebar" | "header" }) {
+export function useAiAgentArchiveSheet() {
   const { t } = useTranslation();
   const [mode, setMode] = useState<"closed" | "open" | "minimized">("closed");
   const [backgroundStatus, setBackgroundStatus] = useState<AiArchiveBackgroundStatus | null>(null);
@@ -38,6 +38,20 @@ export function AiAgentArchiveButton({ variant = "sidebar" }: { variant?: "sideb
     return t("aiArchive.minimizedLabel");
   }, [backgroundStatus, mode, t]);
 
+  const sheet =
+    mode !== "closed" ? (
+      <AiAgentArchiveSheet
+        visible={mode === "open"}
+        onMinimize={minimizeSheet}
+        onClose={closeSheet}
+        onBackgroundStatusChange={setBackgroundStatus}
+      />
+    ) : null;
+  return { buttonLabel, openSheet, isActive: mode !== "closed", sheet };
+}
+
+export function AiAgentArchiveButton({ variant = "sidebar" }: { variant?: "sidebar" | "header" }) {
+  const { buttonLabel, openSheet, isActive, sheet } = useAiAgentArchiveSheet();
   return (
     <>
       {variant === "header" ? (
@@ -55,19 +69,12 @@ export function AiAgentArchiveButton({ variant = "sidebar" }: { variant?: "sideb
         <SidebarNavIconButton
           icon={Archive}
           label={buttonLabel}
-          isActive={mode !== "closed"}
+          isActive={isActive}
           onPress={openSheet}
           testID="sidebar-ai-archive"
         />
       )}
-      {mode !== "closed" ? (
-        <AiAgentArchiveSheet
-          visible={mode === "open"}
-          onMinimize={minimizeSheet}
-          onClose={closeSheet}
-          onBackgroundStatusChange={setBackgroundStatus}
-        />
-      ) : null}
+      {sheet}
     </>
   );
 }

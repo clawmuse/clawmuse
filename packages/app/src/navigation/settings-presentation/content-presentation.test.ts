@@ -1,22 +1,24 @@
+import {
+  attachNativeScreenTransitions,
+  type ScreenTransitionEvent,
+} from "../native-screen-presentation";
 import { describe, expect, it } from "vitest";
 import {
-  attachSettingsNativeTransitions,
   attachSettingsRootBackGuard,
   presentSettingsWebContent,
   type SettingsBeforeRemoveEvent,
-  type SettingsTransitionEvent,
 } from "./content-presentation";
 
 function createTestNavigationAdapter() {
   const transitionListeners = {
-    transitionStart: new Set<(event: SettingsTransitionEvent) => void>(),
-    transitionEnd: new Set<(event: SettingsTransitionEvent) => void>(),
+    transitionStart: new Set<(event: ScreenTransitionEvent) => void>(),
+    transitionEnd: new Set<(event: ScreenTransitionEvent) => void>(),
   };
   const beforeRemoveListeners = new Set<(event: SettingsBeforeRemoveEvent) => void>();
 
   function addListener(
     event: "transitionStart" | "transitionEnd",
-    listener: (event: SettingsTransitionEvent) => void,
+    listener: (event: ScreenTransitionEvent) => void,
   ): () => void;
   function addListener(
     event: "beforeRemove",
@@ -25,7 +27,7 @@ function createTestNavigationAdapter() {
   function addListener(
     event: "transitionStart" | "transitionEnd" | "beforeRemove",
     listener:
-      | ((event: SettingsTransitionEvent) => void)
+      | ((event: ScreenTransitionEvent) => void)
       | ((event: SettingsBeforeRemoveEvent) => void),
   ): () => void {
     if (event === "beforeRemove") {
@@ -35,7 +37,7 @@ function createTestNavigationAdapter() {
         beforeRemoveListeners.delete(fn);
       };
     }
-    const fn = listener as (event: SettingsTransitionEvent) => void;
+    const fn = listener as (event: ScreenTransitionEvent) => void;
     transitionListeners[event].add(fn);
     return () => {
       transitionListeners[event].delete(fn);
@@ -107,7 +109,7 @@ describe("settings content presentation", () => {
       presentCalls += 1;
     };
 
-    const detachWeb = attachSettingsNativeTransitions({
+    const detachWeb = attachNativeScreenTransitions({
       isWebPlatform: true,
       navigation: adapter.navigation,
       onPresent,
@@ -116,7 +118,7 @@ describe("settings content presentation", () => {
     expect(adapter.transitionListenerCount("transitionEnd")).toBe(0);
     detachWeb();
 
-    const detachNative = attachSettingsNativeTransitions({
+    const detachNative = attachNativeScreenTransitions({
       isWebPlatform: false,
       navigation: adapter.navigation,
       onPresent,

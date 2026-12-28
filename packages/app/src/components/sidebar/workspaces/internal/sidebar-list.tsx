@@ -95,6 +95,8 @@ export function SidebarWorkspaceList({
     persistSectionReorder(order, reorderedVisibleKeys);
   }, []);
 
+  const onRefresh = useCallback(() => stores.listMetaStore.getSnapshot().refreshAll(), [stores]);
+
   const callbacks = useMemo<SidebarSectionCallbacks>(
     () => ({
       onToggleFold,
@@ -105,6 +107,7 @@ export function SidebarWorkspaceList({
       onBeforeCreateNavigate,
       onAddProject,
       onImportSession,
+      onRefresh,
       parentGestureRef,
     }),
     [
@@ -117,6 +120,7 @@ export function SidebarWorkspaceList({
       onToggleMore,
       onToggleWorkspacePin,
       parentGestureRef,
+      onRefresh,
     ],
   );
 

@@ -59,13 +59,14 @@ import { useMenuContext, MenuContextProvider } from "./menu-context";
 import { MenuPage } from "./menu-item";
 import { currentPageId, isSubPageOpen } from "./menu-navigation";
 import { AnchoredSurface, MenuOverlay } from "./menu-overlay";
+import { KeyboardMenuPortal } from "./keyboard-menu-portal";
 import { isHoverPointer } from "./menu-pointer";
 import {
   getMenuSheetBottomPadding,
   resolveSheetCanvasScrollContentHeight,
   resolveSheetCanvasStaticContentHeight,
 } from "./menu-sheet-layout";
-import type { Alignment, Placement } from "../anchor";
+import type { Alignment, Placement, Rect } from "../anchor";
 import type { KeyboardFocusScope } from "@/keyboard";
 
 const ThemedChevronLeft = withUnistyles(ChevronLeft);
@@ -304,14 +305,20 @@ function MenuPopoverSurface({
     };
   }, [openPages, pages, surfaceValue]);
 
-  return (
-    <MenuSurfaceContext.Provider value={hoverValue}>
-      <MenuOverlay visible={menu.open} onClose={handleClose} restoreFocusRef={menu.triggerRef}>
-        <>
+  const renderPopover = (anchorRect: Rect | null, displayArea?: Rect) => (
+    <MenuOverlay
+      visible={menu.open}
+      inline={menu.keepKeyboardOpen}
+      onClose={handleClose}
+      restoreFocusRef={menu.triggerRef}
+    >
+      <MenuContextProvider value={menu}>
+        <MenuSurfaceContext.Provider value={hoverValue}>
           <AnchoredSurface
             open={menu.open}
             onClose={handleClose}
-            anchorRect={menu.anchorRect}
+            anchorRect={anchorRect}
+            displayArea={displayArea}
             anchorRef={menu.triggerRef}
             side={side}
             align={align}
@@ -342,9 +349,16 @@ function MenuPopoverSurface({
               testID={testID ? `${testID}-${page.id}` : undefined}
             />
           ))}
-        </>
-      </MenuOverlay>
-    </MenuSurfaceContext.Provider>
+        </MenuSurfaceContext.Provider>
+      </MenuContextProvider>
+    </MenuOverlay>
+  );
+
+  if (!menu.keepKeyboardOpen) return renderPopover(menu.anchorRect);
+  return (
+    <KeyboardMenuPortal triggerRef={menu.triggerRef} offset={offset} onClose={handleClose}>
+      {renderPopover}
+    </KeyboardMenuPortal>
   );
 }
 

@@ -93,6 +93,25 @@ function queryButton(container: HTMLElement, testID: string): HTMLElement {
 }
 
 describe("PhoneFloatingControls", () => {
+  it.each([
+    { width: 390, bottomSafeArea: 34, offset: 34 },
+    { width: 280, bottomSafeArea: 24, offset: 24 },
+    { width: 390, bottomSafeArea: 0, offset: 4 },
+  ])(
+    "sits at the safe bottom edge at $width with inset $bottomSafeArea",
+    ({ width, bottomSafeArea, offset }) => {
+      const container = mountControls({ width, bottomSafeArea });
+      const launcher = queryButton(
+        container,
+        "sidebar-global-new-workspace",
+      ).getBoundingClientRect();
+      const search = queryButton(container, "sidebar-search").getBoundingClientRect();
+      const center = container.getBoundingClientRect().bottom - offset - 24;
+      expect(launcher.top + launcher.height / 2).toBe(center);
+      expect(search.top + search.height / 2).toBe(center);
+    },
+  );
+
   it("places Usage and Plugins beside Search and keeps More free of duplicates", async () => {
     const container = mountControls();
     const bar = queryButton(container, "sidebar-floating-bar");
@@ -114,7 +133,14 @@ describe("PhoneFloatingControls", () => {
     const menuItems = Array.from(sheet.querySelectorAll('[role="menuitem"]')).map((node) =>
       node.textContent?.trim(),
     );
-    expect(menuItems).toEqual(["Archived", "Schedules", "Add project", "Help and support"]);
+    expect(menuItems).toEqual([
+      "Tasks & Goals",
+      "AI archive",
+      "Archived",
+      "Schedules",
+      "Add project",
+      "Help and support",
+    ]);
   });
 
   it("keeps both shortcuts clear of the launcher on narrow phones", () => {
@@ -150,6 +176,8 @@ describe("PhoneFloatingControls", () => {
     );
     expect(menuItems).toEqual([
       "Usage",
+      "Tasks & Goals",
+      "AI archive",
       "Archived",
       "Schedules",
       "Add project",
