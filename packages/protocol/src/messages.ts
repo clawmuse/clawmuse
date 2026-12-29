@@ -8674,7 +8674,33 @@ export const UsageDailyPointSchema = z.object({
   modelCacheWriteTokens: z.array(z.number()).optional(),
   modelOutputTokens: z.array(z.number()).optional(),
 });
+// Compact, host-local hour buckets. Native session IDs, paths and prompts stay on the host.
+export const UsageActivitySchema = UsageDailyModelEntrySchema.extend({
+  day: z.string(),
+  hour: z.number().int().min(0).max(23),
+  session: z.string(),
+  project: z.string().optional(),
+  projectKey: z.string().optional(),
+  agentId: z.string().optional(),
+  tokens: z.number(),
+  calls: z.number(),
+  // Input, output, cache read and cache write, in that order.
+  parts: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  reported: z.number().optional(),
+});
+export type UsageActivity = z.infer<typeof UsageActivitySchema>;
 export const UsageDailyHistorySchema = z.object({
+  insights: z
+    .object({
+      collectedAt: z.number(),
+      activity: z.array(UsageActivitySchema),
+      truncated: z.boolean().optional(),
+      archiveUnavailable: z.boolean().optional(),
+      months: z.array(
+        z.object({ month: z.string(), tokens: z.number(), uncached: z.number().optional() }),
+      ),
+    })
+    .optional(),
   days: z.array(z.string()),
   daily: z.array(UsageDailyPointSchema),
   models: z.array(UsageDailyModelEntrySchema).optional(),

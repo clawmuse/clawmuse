@@ -2227,7 +2227,7 @@ export const zhTW: TranslationResources = {
       hostFilter: {
         label: "主機",
         all: "所有主機",
-        allShort: "全部",
+        allShort: "主機",
         selectOnly: "只看此主機",
         addToFilter: "加入多選",
         removeFromFilter: "移出多選",
@@ -2248,6 +2248,14 @@ export const zhTW: TranslationResources = {
       projectFilter: {
         label: "專案",
         all: "所有專案",
+        allShort: "專案",
+        selectOnly: "只看此專案",
+        addToFilter: "加入多選",
+        removeFromFilter: "移出多選",
+        shownCount: "顯示 {{count}} 個專案",
+        clear: "清除",
+        running: "{{count}} 個執行中",
+        needsInput: "等你回覆",
       },
     },
     filterEmpty: {

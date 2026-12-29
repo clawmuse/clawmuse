@@ -1674,7 +1674,7 @@ export const ko: TranslationResources = {
       hostFilter: {
         label: "호스트",
         all: "모든 호스트",
-        allShort: "전체",
+        allShort: "호스트",
         selectOnly: "이 호스트만 보기",
         addToFilter: "필터에 추가",
         removeFromFilter: "필터에서 제거",
@@ -1695,6 +1695,14 @@ export const ko: TranslationResources = {
       projectFilter: {
         label: "프로젝트",
         all: "모든 프로젝트",
+        allShort: "프로젝트",
+        selectOnly: "이 프로젝트만 보기",
+        addToFilter: "필터에 추가",
+        removeFromFilter: "필터에서 제거",
+        shownCount: "표시 중인 프로젝트: {{count}}",
+        clear: "지우기",
+        running: "실행 중: {{count}}",
+        needsInput: "응답 대기 중",
       },
     },
     filterEmpty: {

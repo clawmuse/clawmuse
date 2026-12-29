@@ -1671,7 +1671,7 @@ export const fr: TranslationResources = {
       hostFilter: {
         label: "Hôte",
         all: "Tous les hôtes",
-        allShort: "Tous",
+        allShort: "Hôtes",
         selectOnly: "Afficher uniquement cet hôte",
         addToFilter: "Ajouter au filtre",
         removeFromFilter: "Retirer du filtre",
@@ -1692,6 +1692,14 @@ export const fr: TranslationResources = {
       projectFilter: {
         label: "Projet",
         all: "Tous les projets",
+        allShort: "Projets",
+        selectOnly: "Afficher uniquement ce projet",
+        addToFilter: "Ajouter au filtre",
+        removeFromFilter: "Retirer du filtre",
+        shownCount: "Projets affichés : {{count}}",
+        clear: "Effacer",
+        running: "En cours : {{count}}",
+        needsInput: "En attente de vous",
       },
     },
     filterEmpty: {

@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { bySizing } from "@/components/ui/control-sizing";
+import { Button } from "@/components/ui/button";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -15,6 +17,7 @@ import {
   buildHostUsageWidgetSnapshot,
   buildMergedUsageWidgetState,
   formatShortResetDuration,
+  mapSourceLogo,
   sortWidgetSourcesByReset,
   type MobileUsageWidgetSource,
   type UsageWidgetState,
@@ -27,7 +30,8 @@ import {
 } from "./model";
 import { useRelativeTimeTick } from "./use-relative-time-tick";
 import type { UsageDisplay } from "./display";
-import type { UsageView } from "./types";
+import { useReportRefresh } from "./queries";
+import type { UsageReportEntry, UsageView } from "./types";
 
 const ThemedEye = withUnistyles(Eye);
 const ThemedEyeOff = withUnistyles(EyeOff);
@@ -188,17 +192,91 @@ function ProviderFilterChip({
   );
 }
 
-function resolveOverviewAccountName(
-  source: MobileUsageWidgetSource,
-  showAccountEmail: boolean,
-): string {
-  if (showAccountEmail || !source.name.includes("@")) {
-    return source.name;
-  }
+function AccountLabel({
+  source,
+  showAccountEmail,
+}: {
+  source: Pick<MobileUsageWidgetSource, "name" | "logo" | "providerLabel" | "sub" | "hostNames">;
+  showAccountEmail: boolean;
+}) {
+  const Icon = useProviderIcon(source.logo ?? "");
+  const accountName =
+    showAccountEmail || !source.name.includes("@")
+      ? source.name
+      : (source.providerLabel ??
+        (source.logo ? LOGO_PROVIDER_NAMES[source.logo] : undefined) ??
+        source.name);
+  const metaLine = [source.sub, source.hostNames?.join(", ")].filter(Boolean).join(" · ");
   return (
-    source.providerLabel ??
-    (source.logo ? LOGO_PROVIDER_NAMES[source.logo] : undefined) ??
-    source.name
+    <View style={styles.account}>
+      <View style={styles.iconSlot}>
+        <DensityIcon icon={Icon} size="lg" color="foregroundMuted" />
+      </View>
+      <View style={styles.accountText}>
+        <Text numberOfLines={1} style={styles.label}>
+          {accountName}
+        </Text>
+        {metaLine ? (
+          <Text numberOfLines={2} style={styles.meta}>
+            {metaLine}
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+interface UnmeasuredAccount {
+  host: OverviewHost["host"];
+  entry: UsageReportEntry;
+}
+
+function UnmeasuredRow({
+  account,
+  showAccountEmail,
+}: {
+  account: UnmeasuredAccount;
+  showAccountEmail: boolean;
+}) {
+  const { host, entry } = account;
+  const { t } = useTranslation();
+  const connected = useHostRuntimeIsConnected(host.serverId);
+  const { refresh, refreshState } = useReportRefresh(host.serverId, entry);
+  const failed = refreshState === "failed" || entry.report.status === "error";
+  const source = useMemo(
+    () => ({
+      name: entry.account.label || entry.sourceLabel,
+      logo: mapSourceLogo(entry.sourceId),
+      providerLabel: entry.sourceLabel,
+      hostNames: [host.label],
+      sub: failed ? t("providerUsage.status.readFailed") : null,
+    }),
+    [entry.account.label, entry.sourceLabel, entry.sourceId, host.label, failed, t],
+  );
+  return (
+    <View style={styles.row}>
+      <AccountLabel source={source} showAccountEmail={showAccountEmail} />
+      {host.isConnected === false || entry.savedOnly ? (
+        <Text style={styles.meta}>
+          {t(
+            host.isConnected === false
+              ? "devices.status.offline"
+              : "providerUsage.status.unavailable",
+          )}
+        </Text>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          testID="usage-overview-refresh-account"
+          disabled={!connected}
+          loading={refreshState === "pending"}
+          onPress={refresh}
+        >
+          {t(failed ? "providerUsage.retry" : "providerUsage.checkUsage")}
+        </Button>
+      )}
+    </View>
   );
 }
 
@@ -214,29 +292,9 @@ function QuotaRow({
   remaining: boolean;
 }) {
   const { t } = useTranslation();
-  const Icon = useProviderIcon(source.logo ?? "");
-  const accountName = resolveOverviewAccountName(source, showAccountEmail);
-  const metaParts = [source.sub, source.hostNames?.join(", ")].filter((part): part is string =>
-    Boolean(part && part.trim().length > 0),
-  );
-  const metaLine = metaParts.join(" · ");
   return (
     <View style={[styles.row, source.stale && styles.stale]}>
-      <View style={styles.account}>
-        <View style={styles.iconSlot}>
-          <DensityIcon icon={Icon} size="lg" color="foregroundMuted" />
-        </View>
-        <View style={styles.accountText}>
-          <Text numberOfLines={1} style={styles.label}>
-            {accountName}
-          </Text>
-          {metaLine ? (
-            <Text numberOfLines={2} style={styles.meta}>
-              {metaLine}
-            </Text>
-          ) : null}
-        </View>
-      </View>
+      <AccountLabel source={source} showAccountEmail={showAccountEmail} />
       <View style={styles.readings}>
         {source.windows?.length ? (
           source.windows.map((window) => {
@@ -287,8 +345,20 @@ function QuotaRow({
 }
 
 interface OverviewHost {
-  host: { serverId: string; label: string };
+  host: { serverId: string; label: string; isConnected?: boolean };
   view: UsageView;
+}
+
+function OverviewUpdated({ at, now }: { at?: number | null; now: number }) {
+  const { t } = useTranslation();
+  if (!at) return null;
+  const relativeTime = formatAgo(new Date(at).toISOString(), now, t);
+  if (!relativeTime) return null;
+  return (
+    <Text style={[styles.meta, now - at >= 6 * 3600000 && styles.warning]}>
+      {t("providerUsage.timing.updated", { relativeTime })}
+    </Text>
+  );
 }
 
 export function UsageWidgetOverview({
@@ -326,23 +396,48 @@ export function UsageWidgetOverview({
     () => setShowAntigravityGpt(!showAntigravityGpt),
     [setShowAntigravityGpt, showAntigravityGpt],
   );
-  const snapshot = useMemo(() => {
+  const { snapshot, unmeasured } = useMemo(() => {
     const states: Record<string, UsageWidgetState> = {};
+    const accounts = new Map<string, UnmeasuredAccount>();
+    const measured = new Set<string>();
     for (const { host, view } of views) {
       if (view.kind !== "ready") continue;
       const reports = display.arrange(view.reports).filter(display.isCardOn);
+      const deviceName =
+        host.isConnected === false ? `${host.label} · ${t("devices.status.offline")}` : host.label;
       const { snapshot: hostSnapshot } = buildHostUsageWidgetSnapshot({
         reports,
         agents: [],
-        deviceName: host.label,
+        deviceName,
         locale: i18n.language,
         nowMs: now,
       });
+      // Accounts without readings stay in the panel, even if the only pool is hidden.
+      // Keep placeholders out of the native widget's numeric data.
+      if (host.isConnected === false) {
+        for (const source of hostSnapshot.sources) source.stale = true;
+      }
+      const visibleIds = new Set(
+        hostSnapshot.sources
+          .filter((source) => showAntigravityGpt || !isAntigravityGptSource(source))
+          .map((source) => source.id.split(/:(?:group|balance):/)[0]),
+      );
+      for (const entry of reports) {
+        const email = entry.account.label?.trim().toLowerCase();
+        const key = email?.includes("@")
+          ? JSON.stringify([entry.sourceId, email])
+          : JSON.stringify([host.serverId, entry.id]);
+        if (visibleIds.has(entry.id)) {
+          measured.add(key);
+        } else if (!accounts.has(key) || accounts.get(key)?.host.isConnected === false) {
+          accounts.set(key, { host, entry });
+        }
+      }
       if (!hostSnapshot.sources.length) continue;
-      if (!allHosts) return hostSnapshot;
+      if (!allHosts) return { snapshot: hostSnapshot, unmeasured: [...accounts.values()] };
       states[host.serverId] = {
         kind: "snapshot",
-        deviceName: host.label,
+        deviceName,
         receivedAtMs: now,
         snapshot: hostSnapshot,
       };
@@ -351,8 +446,12 @@ export function UsageWidgetOverview({
       states,
       computers: views.map(({ host }) => ({ id: host.serverId, name: host.label })),
     });
-    return merged?.kind === "snapshot" ? merged.snapshot : null;
-  }, [allHosts, display, i18n.language, now, views]);
+    for (const key of measured) accounts.delete(key);
+    return {
+      snapshot: merged?.kind === "snapshot" ? merged.snapshot : null,
+      unmeasured: [...accounts.values()],
+    };
+  }, [allHosts, display, i18n.language, now, showAntigravityGpt, t, views]);
   const orderedSources = useMemo(() => {
     if (!snapshot?.sources.length) return [];
     return sortByReset ? sortWidgetSourcesByReset(snapshot.sources, now) : snapshot.sources;
@@ -372,9 +471,8 @@ export function UsageWidgetOverview({
         : groupSources.filter((source) => !isAntigravityGptSource(source)),
     [groupSources, showAntigravityGpt],
   );
-  if (!snapshot?.sources.length) return null;
-  const updated =
-    snapshot.updatedAtMs && formatAgo(new Date(snapshot.updatedAtMs).toISOString(), now, t);
+  if (!snapshot?.sources.length && !unmeasured.length) return null;
+  const checks = unmeasured.filter(({ entry }) => matchesUsageProviderFilter(activeFilter, entry));
   const emailToggleLabel = t(
     showAccountEmail ? "providerUsage.hideEmail" : "providerUsage.showEmail",
   );
@@ -410,18 +508,7 @@ export function UsageWidgetOverview({
             />
           ) : null}
         </View>
-        {updated ? (
-          <Text
-            style={[
-              styles.meta,
-              snapshot.updatedAtMs !== null &&
-                now - snapshot.updatedAtMs >= 6 * 3600000 &&
-                styles.warning,
-            ]}
-          >
-            {t("providerUsage.timing.updated", { relativeTime: updated })}
-          </Text>
-        ) : null}
+        <OverviewUpdated at={snapshot?.updatedAtMs} now={now} />
       </View>
       <View style={styles.filterRow} testID="usage-overview-group-filter">
         {PROVIDER_FILTER_OPTIONS.map((option) => (
@@ -444,7 +531,14 @@ export function UsageWidgetOverview({
           showAccountEmail={showAccountEmail}
         />
       ))}
-      {visibleSources.length === 0 && activeFilter !== "all" ? (
+      {checks.map((account) => (
+        <UnmeasuredRow
+          key={JSON.stringify([account.host.serverId, account.entry.id])}
+          account={account}
+          showAccountEmail={showAccountEmail}
+        />
+      ))}
+      {visibleSources.length === 0 && !checks.length && activeFilter !== "all" ? (
         <Text style={styles.meta} testID="usage-overview-filter-empty">
           {t("providerUsage.groupFilter.empty")}
         </Text>

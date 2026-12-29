@@ -13,6 +13,8 @@ import {
   type Page,
 } from "./content";
 import { languages, locales, type Language } from "./i18n/locales";
+import { faqItems } from "./i18n/faq";
+import { release } from "./downloads";
 import { agentFor, agentRoutes, isAgentPage } from "./agents-content";
 import {
   articleFor,
@@ -37,6 +39,106 @@ function escapeAttribute(value: string) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 }
+const BREADCRUMB_ONLY_PAGES = new Set<Page>([
+  "/security",
+  "/pricing",
+  "/changelog",
+  "/support",
+  "/about",
+]);
+
+function buildBreadcrumb(items: { name: string; item: string }[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: items.map((entry, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      name: entry.name,
+      item: entry.item,
+    })),
+  };
+}
+
+function buildSoftwareApp(page: Page, language: Language, url: string) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "ClawMuse",
+    url,
+    downloadUrl: `${origin}${href("/download", language)}`,
+    installUrl: `${origin}${href("/download", language)}`,
+    softwareVersion: release.version,
+    applicationCategory: "DeveloperApplication",
+    operatingSystem: "macOS, Windows, Linux, iOS, Android, Web",
+    license: "https://www.apache.org/licenses/LICENSE-2.0",
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+    },
+    description: descriptionFor(language, page),
+  };
+}
+
+function corePageStructuredData(
+  page: Page,
+  language: Language,
+  url: string,
+  organization: { "@type": string; name: string; url: string },
+) {
+  const homeItem = { name: "ClawMuse", item: `${origin}${href("/", language)}` };
+  if (page === "/download" || page === "/product") {
+    return [
+      buildSoftwareApp(page, language, url),
+      buildBreadcrumb([homeItem, { name: titleFor(page, language), item: url }]),
+    ];
+  }
+  if (page === "/docs/linux") {
+    return [
+      {
+        "@context": "https://schema.org",
+        "@type": "TechArticle",
+        headline: documentTitleFor(page, language),
+        description: descriptionFor(language, page),
+        inLanguage: language,
+        mainEntityOfPage: url,
+        author: organization,
+        publisher: organization,
+      },
+      buildBreadcrumb([
+        homeItem,
+        { name: titleFor("/docs", language), item: `${origin}${href("/docs", language)}` },
+        { name: titleFor(page, language), item: url },
+      ]),
+    ];
+  }
+  if (BREADCRUMB_ONLY_PAGES.has(page)) {
+    return [buildBreadcrumb([homeItem, { name: titleFor(page, language), item: url }])];
+  }
+  if (page !== "/") return [];
+  return [
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      name: "ClawMuse",
+      url,
+      inLanguage: language,
+      publisher: organization,
+    },
+    buildSoftwareApp(page, language, url),
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: faqItems(language).map(([question, answer]) => ({
+        "@type": "Question",
+        name: question,
+        acceptedAnswer: { "@type": "Answer", text: answer },
+      })),
+    },
+  ];
+}
+
 function structuredData(page: Page, language: Language) {
   const url = `${origin}${href(page, language)}`;
   const organization = { "@type": "Organization", name: "ClawMuse", url: origin };
@@ -113,25 +215,11 @@ function structuredData(page: Page, language: Language) {
           applicationCategory: "DeveloperApplication",
         },
       },
-      {
-        "@context": "https://schema.org",
-        "@type": "BreadcrumbList",
-        itemListElement: [
-          {
-            "@type": "ListItem",
-            position: 1,
-            name: "ClawMuse",
-            item: `${origin}${href("/", language)}`,
-          },
-          {
-            "@type": "ListItem",
-            position: 2,
-            name: titleFor("/agents", language),
-            item: `${origin}${href("/agents", language)}`,
-          },
-          { "@type": "ListItem", position: 3, name: agent.name, item: url },
-        ],
-      },
+      buildBreadcrumb([
+        { name: "ClawMuse", item: `${origin}${href("/", language)}` },
+        { name: titleFor("/agents", language), item: `${origin}${href("/agents", language)}` },
+        { name: agent.name, item: url },
+      ]),
       {
         "@context": "https://schema.org",
         "@type": "FAQPage",
@@ -166,19 +254,10 @@ function structuredData(page: Page, language: Language) {
           (section) => section.sources?.map((source) => source.url) ?? [],
         ),
       },
-      {
-        "@context": "https://schema.org",
-        "@type": "BreadcrumbList",
-        itemListElement: [
-          {
-            "@type": "ListItem",
-            position: 1,
-            name: titleFor(collection, language),
-            item: `${origin}${href(collection, language)}`,
-          },
-          { "@type": "ListItem", position: 2, name: article.title, item: url },
-        ],
-      },
+      buildBreadcrumb([
+        { name: titleFor(collection, language), item: `${origin}${href(collection, language)}` },
+        { name: article.title, item: url },
+      ]),
       {
         "@context": "https://schema.org",
         "@type": "FAQPage",
@@ -214,26 +293,7 @@ function structuredData(page: Page, language: Language) {
       },
     ];
   }
-  if (page !== "/") return [];
-  return [
-    {
-      "@context": "https://schema.org",
-      "@type": "WebSite",
-      name: "ClawMuse",
-      url,
-      inLanguage: language,
-      publisher: organization,
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "SoftwareApplication",
-      name: "ClawMuse",
-      url,
-      applicationCategory: "DeveloperApplication",
-      operatingSystem: "macOS, Windows, Linux, iOS, Android, Web",
-      description: descriptionFor(language, page),
-    },
-  ];
+  return corePageStructuredData(page, language, url, organization);
 }
 async function renderPage(page: Page, language: Language, found = true) {
   const missingPath = `${locales[language].prefix}/404.html`;
@@ -303,20 +363,37 @@ for (const language of languages) {
     if (pageLanguages(page).includes(language)) await renderPage(page, language);
   await renderPage("/", language, false);
 }
+const releaseDate = release.publishedAt?.slice(0, 10) ?? editorialDate;
+function lastmodFor(page: Page, language: Language): string | null {
+  if (isArticlePage(page)) return articleFor(page, language).updated ?? editorialDate;
+  if (
+    page === "/" ||
+    page === "/download" ||
+    page === "/product" ||
+    page === "/docs" ||
+    page === "/docs/linux" ||
+    page === "/changelog" ||
+    page === "/plugins" ||
+    page === "/agents"
+  ) {
+    return releaseDate;
+  }
+  return null;
+}
 const urls = routes.flatMap((page) =>
-  pageLanguages(page).map(
-    (language) =>
-      `<url><loc>${origin}${href(page, language)}</loc>${isArticlePage(page) ? `<lastmod>${articleFor(page, language).updated ?? editorialDate}</lastmod>` : ""}${pageLanguages(
-        page,
+  pageLanguages(page).map((language) => {
+    const lastmod = lastmodFor(page, language);
+    return `<url><loc>${origin}${href(page, language)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ""}${pageLanguages(
+      page,
+    )
+      .map(
+        (lang) =>
+          `<xhtml:link rel="alternate" hreflang="${lang}" href="${origin}${href(page, lang)}" />`,
       )
-        .map(
-          (lang) =>
-            `<xhtml:link rel="alternate" hreflang="${lang}" href="${origin}${href(page, lang)}" />`,
-        )
-        .join(
-          "",
-        )}<xhtml:link rel="alternate" hreflang="x-default" href="${origin}${href(page, "en")}" /></url>`,
-  ),
+      .join(
+        "",
+      )}<xhtml:link rel="alternate" hreflang="x-default" href="${origin}${href(page, "en")}" /></url>`;
+  }),
 );
 await writeFile(
   resolve(output, "sitemap.xml"),

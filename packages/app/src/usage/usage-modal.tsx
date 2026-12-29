@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/icon-button-chrome";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { hostLabelColorStyle } from "@/hosts/host-badge";
 import type { HostColor } from "@/hosts/appearance";
@@ -22,6 +22,7 @@ import { useHosts } from "@/runtime/host-runtime";
 import { builtinSidebarNavLabelKey } from "@/sidebar-nav";
 import { hasUsageControls, UsageControls } from "./controls";
 import { useUsageDisplay, type UsageDisplay } from "./display";
+import { useUsageTabs, type UsageTab, ForecastPanel, SessionRanking } from "./activity-panels";
 import { UsageHistoryCard, type HostDailyHistoryEntry } from "./history-card";
 import { formatUsageHostLabel, useUsageHostSelection } from "./hosts";
 import { SortedUsageList } from "./list";
@@ -153,8 +154,25 @@ function UsageModalHostSwitcher({
   );
 }
 
-type UsageSurfaceTab = "quota" | "usage";
-
+function AdditionalUsageTab({
+  tab,
+  views,
+  display,
+  hosts,
+  onClose,
+}: {
+  tab: "sessions" | "forecast";
+  views: ReturnType<typeof useHostsUsage>["views"];
+  display: UsageDisplay;
+  hosts: HostDailyHistoryEntry[];
+  onClose: () => void;
+}) {
+  return tab === "forecast" ? (
+    <ForecastPanel views={views} display={display} />
+  ) : (
+    <SessionRanking hosts={hosts} onClose={onClose} />
+  );
+}
 function HostUsageModal({
   serverId,
   hosts,
@@ -166,7 +184,7 @@ function HostUsageModal({
   onSelectHost: (serverId: string) => void;
 }) {
   const [monitoring, setMonitoring] = useState(false);
-  const [activeTab, setActiveTab] = useState<UsageSurfaceTab>("quota");
+  const [activeTab, setActiveTab] = useState<UsageTab>("quota");
   const [providerFilter, setProviderFilter] = useState<UsageProviderFilter>("all");
   const [sortByReset, setSortByReset] = useState(true);
   const toggleSortByReset = useCallback(() => setSortByReset((enabled) => !enabled), []);
@@ -198,18 +216,14 @@ function HostUsageModal({
       })),
     [hostColors, views],
   );
-  const hasAnyReadyHost = views.some(({ view }) => view.kind === "ready");
-  const hasHistoryData =
-    hasAnyReadyHost || hostHistories.some((entry) => entry.dailyUsage !== undefined);
-  const showTabs =
-    hasHistoryData || views.some(({ view }) => view.kind !== "off" && view.kind !== "unavailable");
-  const tabOptions = useMemo<SegmentedControlOption<UsageSurfaceTab>[]>(
-    () => [
-      { value: "quota", label: t("providerUsage.tabs.quota"), testID: "usage-view-tab-quota" },
-      { value: "usage", label: t("providerUsage.tabs.usage"), testID: "usage-view-tab-usage" },
-    ],
-    [t],
+  const hasHistoryData = views.some(
+    ({ view, dailyUsage }) => view.kind === "ready" || dailyUsage !== undefined,
   );
+  const showTabs = views.some(
+    ({ view, dailyUsage }) =>
+      dailyUsage !== undefined || (view.kind !== "off" && view.kind !== "unavailable"),
+  );
+  const tabOptions = useUsageTabs();
   const { display } = useUsageDisplay(reports);
   const sortAvailable = reports.length > 0 && activeTab === "quota" && !monitoring;
   const showSortedQuotas = sortByReset && sortAvailable;
@@ -324,6 +338,16 @@ function HostUsageModal({
         {quotaNodes}
       </>
     );
+  } else if (activeTab !== "usage") {
+    modalBody = (
+      <AdditionalUsageTab
+        tab={activeTab}
+        views={views}
+        display={display}
+        hosts={hostHistories}
+        onClose={props.onClose}
+      />
+    );
   } else if (hasHistoryData) {
     modalBody = (
       <UsageHistoryCard
@@ -348,16 +372,8 @@ function HostUsageModal({
         <>
           {showTabs ? (
             <>
-              <UsageWidgetOverview
-                visible={props.visible}
-                allHosts={serverId === ALL_HOSTS_OPTION_ID}
-                views={views}
-                display={display}
-                sortByReset={sortByReset}
-                providerFilter={providerFilter}
-                onProviderFilterChange={setProviderFilter}
-              />
               <SegmentedControl
+                size="sm"
                 options={tabOptions}
                 value={activeTab}
                 onValueChange={setActiveTab}
@@ -365,6 +381,17 @@ function HostUsageModal({
                 style={styles.viewTabs}
                 testID="usage-view-tabs"
               />
+              {activeTab === "quota" ? (
+                <UsageWidgetOverview
+                  visible={props.visible}
+                  allHosts={serverId === ALL_HOSTS_OPTION_ID}
+                  views={views}
+                  display={display}
+                  sortByReset={sortByReset}
+                  providerFilter={providerFilter}
+                  onProviderFilterChange={setProviderFilter}
+                />
+              ) : null}
             </>
           ) : null}
           <UsageModalHostSwitcher

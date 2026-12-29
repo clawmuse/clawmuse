@@ -3175,6 +3175,442 @@ export default function contribute() {
   }, 20_000);
 });
 
+describe("retired bundled plugins and registry migration", () => {
+  async function createHome(): Promise<string> {
+    const home = await mkdtemp(path.join(tmpdir(), "paseo-plugin-counterpart-"));
+    roots.push(home);
+    return home;
+  }
+
+  function createSimpleRuntime(options?: { failStart?: (pluginId: string) => Error | undefined }) {
+    const running = new Set<string>();
+    const runtime: TestPluginRuntime = {
+      ...emptyUsageRuntime,
+      catalog: () => [...running].map((id) => ({ id, clientBundle: "bundle" })),
+      getLogs: () => [],
+      clearLogs: () => undefined,
+      startPlugin: async (pluginId, _path, canPublish) => {
+        if (!canPublish()) throw new Error(`Plugin start cancelled: ${pluginId}`);
+        const failure = options?.failStart?.(pluginId);
+        if (failure) throw failure;
+        running.add(pluginId);
+      },
+      stopPluginById: async (pluginId) => running.delete(pluginId),
+      stopAll: async () => {
+        running.clear();
+      },
+      subscribe: () => () => undefined,
+      bindPaseoSessionHost: () => undefined,
+    };
+    return { runtime, running };
+  }
+
+  async function createGitPluginRepo(id: string): Promise<{ dir: string; commit: string }> {
+    const dir = await mkdtemp(path.join(tmpdir(), `paseo-git-${id}-`));
+    roots.push(dir);
+    await writeFile(path.join(dir, "paseo-plugin.json"), JSON.stringify({ id }));
+    await writeFile(path.join(dir, "index.server.ts"), "export default () => () => {};");
+    await runGitCommand(["init", "-b", "main"], { cwd: dir });
+    await runGitCommand(["config", "user.email", "test@example.com"], { cwd: dir });
+    await runGitCommand(["config", "user.name", "Test"], { cwd: dir });
+    await runGitCommand(["add", "."], { cwd: dir });
+    await runGitCommand(["commit", "-m", "initial"], { cwd: dir });
+    const commit = (await runGitCommand(["rev-parse", "HEAD"], { cwd: dir })).stdout.trim();
+    return { dir, commit };
+  }
+
+  it("omits retired bundled plugins on fresh hosts and allows installing device-preview directly", async () => {
+    const home = await createHome();
+    const builtinRoot = await mkdtemp(path.join(tmpdir(), "paseo-builtin-fresh-"));
+    roots.push(builtinRoot);
+    const repo = await createGitPluginRepo("device-preview");
+    const { runtime } = createSimpleRuntime();
+    const managedSources = new ManagedPluginSources(home);
+    const service = createService(
+      home,
+      {},
+      {
+        runtime: { ...runtime, validatePlugin: async () => undefined },
+        managedSources,
+        builtinPlugins: new BuiltinPluginLoader(
+          builtinRoot,
+          [],
+          [],
+          [],
+          ["device-preview", "multi-agent-orchestration"],
+        ),
+      },
+    );
+    onTestFinished(() => service.stopAllPlugins());
+    await service.start();
+
+    expect(await service.listPlugins()).toEqual([]);
+    await service.installSource({ source: `git:${pathToFileURL(repo.dir).href}` });
+    expect(catalogIds(service)).toEqual(["device-preview"]);
+    expect(await service.listPlugins()).toMatchObject([
+      { id: "device-preview", enabled: true, status: "running", source: "git" },
+    ]);
+  });
+
+  it("relocates an active legacy bundled entry, replaces it on standalone install, and prunes disabled leftovers on boot", async () => {
+    const home = await createHome();
+    const builtinRoot = await mkdtemp(path.join(tmpdir(), "paseo-builtin-legacy-"));
+    roots.push(builtinRoot);
+    const bundledOrchDir = path.join(builtinRoot, "multi-agent-orchestration");
+    await mkdir(bundledOrchDir, { recursive: true });
+    await writeFile(
+      path.join(bundledOrchDir, "paseo-plugin.json"),
+      JSON.stringify({ id: "multi-agent-orchestration", name: "Multi-Agent Orchestration" }),
+    );
+    const oldBundledOrchPath =
+      "/Applications/ClawMuse-Old.app/Contents/Resources/builtin-plugins/multi-agent-orchestration";
+    const oldBundledDevicePath =
+      "/Applications/ClawMuse-Old.app/Contents/Resources/builtin-plugins/device-preview";
+
+    const store = createStore(home, {
+      "multi-agent-orchestration": {
+        source: "directory",
+        path: oldBundledOrchPath,
+        enabled: true,
+      },
+      "device-preview": {
+        source: "directory",
+        path: oldBundledDevicePath,
+        enabled: false,
+      },
+    });
+    const { runtime } = createSimpleRuntime();
+    const managedSources = new ManagedPluginSources(home);
+    const service = bindTestSessionHost(
+      createPluginTestServiceForStore({
+        home,
+        store,
+        runtime: { ...runtime, validatePlugin: async () => undefined },
+        managedSources,
+        builtinPlugins: new BuiltinPluginLoader(
+          builtinRoot,
+          [],
+          [],
+          [],
+          ["device-preview", "multi-agent-orchestration"],
+        ),
+      }),
+    );
+    onTestFinished(() => service.stopAllPlugins());
+    await service.start();
+
+    // Disabled retired bundled entry is pruned; active legacy bundled entry relocates and keeps running.
+    expect(store.get().plugins?.["device-preview"]).toBeUndefined();
+    expect(catalogIds(service)).toEqual(["multi-agent-orchestration"]);
+    expect(await service.listPlugins()).toMatchObject([
+      {
+        id: "multi-agent-orchestration",
+        path: bundledOrchDir,
+        enabled: true,
+        status: "running",
+      },
+    ]);
+
+    // Installing the standalone marketplace copy removes the retired bundled entry so only one copy exists.
+    const standaloneRepo = await createGitPluginRepo("clawmuse-multi-agent-orchestration");
+    const notified: string[] = [];
+    service.subscribe((pluginId) => notified.push(pluginId));
+    await service.installSource({ source: `git:${pathToFileURL(standaloneRepo.dir).href}` });
+
+    expect(catalogIds(service)).toEqual(["clawmuse-multi-agent-orchestration"]);
+    expect(notified).toContain("multi-agent-orchestration");
+    expect(notified).toContain("clawmuse-multi-agent-orchestration");
+    expect(store.get().plugins?.["multi-agent-orchestration"]).toBeUndefined();
+    expect(await service.listPlugins()).toMatchObject([
+      { id: "clawmuse-multi-agent-orchestration", enabled: true, status: "running" },
+    ]);
+  });
+
+  it("prunes superseded retired bundled copies on boot when a standalone copy is already enabled", async () => {
+    const home = await createHome();
+    const builtinRoot = await mkdtemp(path.join(tmpdir(), "paseo-builtin-boot-"));
+    roots.push(builtinRoot);
+    const bundledDir = path.join(builtinRoot, "multi-agent-orchestration");
+    await mkdir(bundledDir, { recursive: true });
+    await writeFile(
+      path.join(bundledDir, "paseo-plugin.json"),
+      JSON.stringify({ id: "multi-agent-orchestration" }),
+    );
+    const standaloneDir = await createPlugin(
+      "clawmuse-multi-agent-orchestration",
+      "export default () => () => {};",
+    );
+
+    const store = createStore(home, {
+      "multi-agent-orchestration": { source: "directory", path: bundledDir, enabled: true },
+      "clawmuse-multi-agent-orchestration": {
+        source: "directory",
+        path: standaloneDir,
+        enabled: true,
+      },
+    });
+    const { runtime } = createSimpleRuntime();
+    const service = bindTestSessionHost(
+      createPluginTestServiceForStore({
+        home,
+        store,
+        runtime,
+        builtinPlugins: new BuiltinPluginLoader(
+          builtinRoot,
+          [],
+          [],
+          [],
+          ["multi-agent-orchestration"],
+        ),
+      }),
+    );
+    onTestFinished(() => service.stopAllPlugins());
+
+    await service.start();
+    expect(catalogIds(service)).toEqual(["clawmuse-multi-agent-orchestration"]);
+    expect(store.get().plugins?.["multi-agent-orchestration"]).toBeUndefined();
+    expect(store.get().plugins?.["clawmuse-multi-agent-orchestration"]?.enabled).toBe(true);
+    expect(await service.listPlugins()).toMatchObject([
+      { id: "clawmuse-multi-agent-orchestration", enabled: true, status: "running" },
+    ]);
+  });
+
+  it("replaces an active retired bundled device-preview in place on marketplace install and restores it on failure", async () => {
+    const home = await createHome();
+    const builtinRoot = await mkdtemp(path.join(tmpdir(), "paseo-builtin-device-replace-"));
+    roots.push(builtinRoot);
+    const bundledDir = path.join(builtinRoot, "device-preview");
+    await mkdir(bundledDir, { recursive: true });
+    await writeFile(
+      path.join(bundledDir, "paseo-plugin.json"),
+      JSON.stringify({ id: "device-preview" }),
+    );
+    const repo = await createGitPluginRepo("device-preview");
+
+    let failNextStart = false;
+    const { runtime } = createSimpleRuntime({
+      failStart: (pluginId) => {
+        if (pluginId === "device-preview" && failNextStart) {
+          failNextStart = false;
+          return new Error("boom on managed start");
+        }
+        return undefined;
+      },
+    });
+    const store = createStore(home, {
+      "device-preview": { source: "directory", path: bundledDir, enabled: true },
+    });
+    const service = bindTestSessionHost(
+      createPluginTestServiceForStore({
+        home,
+        store,
+        runtime: { ...runtime, validatePlugin: async () => undefined },
+        managedSources: new ManagedPluginSources(home),
+        builtinPlugins: new BuiltinPluginLoader(builtinRoot, [], [], [], ["device-preview"]),
+      }),
+    );
+    onTestFinished(() => service.stopAllPlugins());
+
+    await service.start();
+    expect(catalogIds(service)).toEqual(["device-preview"]);
+
+    // Failed upgrade restores the legacy bundled copy.
+    failNextStart = true;
+    await expect(
+      service.installSource({ source: `git:${pathToFileURL(repo.dir).href}` }),
+    ).rejects.toThrow("boom on managed start");
+    expect(catalogIds(service)).toEqual(["device-preview"]);
+    expect(store.get().plugins?.["device-preview"]?.path).toBe(bundledDir);
+
+    // Succeeding upgrade replaces the retired bundled entry with the managed git installation.
+    await service.installSource({ source: `git:${pathToFileURL(repo.dir).href}` });
+    expect(catalogIds(service)).toEqual(["device-preview"]);
+    expect(await service.listPlugins()).toMatchObject([
+      { id: "device-preview", enabled: true, status: "running", source: "git" },
+    ]);
+  });
+
+  it("keeps user local directory forks intact (disabling instead of deleting) and respects required counterparts", async () => {
+    const home = await createHome();
+    const builtinRoot = await mkdtemp(path.join(tmpdir(), "paseo-builtin-local-fork-"));
+    roots.push(builtinRoot);
+    const localForkDir = await createPlugin(
+      "multi-agent-orchestration",
+      "export default () => () => {};",
+    );
+    const standaloneDir = await createPlugin(
+      "clawmuse-multi-agent-orchestration",
+      "export default () => () => {};",
+    );
+    const store = createStore(home, {
+      "multi-agent-orchestration": {
+        source: "directory",
+        path: localForkDir,
+        enabled: true,
+        required: true,
+      },
+    });
+    const { runtime } = createSimpleRuntime();
+    const service = bindTestSessionHost(
+      createPluginTestServiceForStore({
+        home,
+        store,
+        runtime,
+        builtinPlugins: new BuiltinPluginLoader(
+          builtinRoot,
+          [],
+          [],
+          [],
+          ["multi-agent-orchestration"],
+        ),
+      }),
+    );
+    onTestFinished(() => service.stopAllPlugins());
+    await service.start();
+
+    await expect(service.installDirectory({ path: standaloneDir })).rejects.toThrow(
+      /required counterpart plugin multi-agent-orchestration/i,
+    );
+    expect(catalogIds(service)).toEqual(["multi-agent-orchestration"]);
+
+    await service.setPluginRequired("multi-agent-orchestration", false);
+    await service.installDirectory({ path: standaloneDir });
+    expect(catalogIds(service)).toEqual(["clawmuse-multi-agent-orchestration"]);
+    // User's own local directory entry is disabled rather than removed.
+    expect(await service.listPlugins()).toMatchObject([
+      { id: "clawmuse-multi-agent-orchestration", enabled: true, status: "running" },
+      { id: "multi-agent-orchestration", path: localForkDir, enabled: false, status: "disabled" },
+    ]);
+
+    await service.enablePlugin("multi-agent-orchestration");
+    expect(catalogIds(service)).toEqual(["multi-agent-orchestration"]);
+    expect(await service.listPlugins()).toMatchObject([
+      { id: "clawmuse-multi-agent-orchestration", enabled: false, status: "disabled" },
+      { id: "multi-agent-orchestration", enabled: true, status: "running" },
+    ]);
+  });
+
+  it("restores the retired bundled counterpart when a managed standalone install fails to start", async () => {
+    const home = await createHome();
+    const builtinRoot = await mkdtemp(path.join(tmpdir(), "paseo-builtin-rollback-"));
+    roots.push(builtinRoot);
+    const bundledDir = path.join(builtinRoot, "multi-agent-orchestration");
+    await mkdir(bundledDir, { recursive: true });
+    await writeFile(
+      path.join(bundledDir, "paseo-plugin.json"),
+      JSON.stringify({ id: "multi-agent-orchestration" }),
+    );
+    const repo = await createGitPluginRepo("clawmuse-multi-agent-orchestration");
+
+    const { runtime } = createSimpleRuntime({
+      failStart: (pluginId) =>
+        pluginId === "clawmuse-multi-agent-orchestration" ? new Error("boom on start") : undefined,
+    });
+    const store = createStore(home, {
+      "multi-agent-orchestration": { source: "directory", path: bundledDir, enabled: true },
+    });
+    const managedSources = new ManagedPluginSources(home);
+    const service = bindTestSessionHost(
+      createPluginTestServiceForStore({
+        home,
+        store,
+        runtime: { ...runtime, validatePlugin: async () => undefined },
+        managedSources,
+        builtinPlugins: new BuiltinPluginLoader(
+          builtinRoot,
+          [],
+          [],
+          [],
+          ["multi-agent-orchestration"],
+        ),
+      }),
+    );
+    onTestFinished(() => service.stopAllPlugins());
+    await service.start();
+    expect(catalogIds(service)).toEqual(["multi-agent-orchestration"]);
+
+    await expect(
+      service.installSource({ source: `git:${pathToFileURL(repo.dir).href}` }),
+    ).rejects.toThrow("boom on start");
+    expect(catalogIds(service)).toEqual(["multi-agent-orchestration"]);
+    expect(await service.listPlugins()).toMatchObject([
+      { id: "multi-agent-orchestration", enabled: true, status: "running" },
+    ]);
+  });
+
+  it("matches custom-ID registry installs against their retired bundled counterpart", async () => {
+    const home = await createHome();
+    const builtinRoot = await mkdtemp(path.join(tmpdir(), "paseo-builtin-registry-"));
+    roots.push(builtinRoot);
+    const bundledDir = path.join(builtinRoot, "multi-agent-orchestration");
+    await mkdir(bundledDir, { recursive: true });
+    await writeFile(
+      path.join(bundledDir, "paseo-plugin.json"),
+      JSON.stringify({ id: "multi-agent-orchestration" }),
+    );
+    const repo = await createGitPluginRepo("clawmuse-multi-agent-orchestration");
+
+    const registryServer = createServer((req, res) => {
+      if (req.url === "/plugins/clawmuse/multi-agent-orchestration.json") {
+        res.setHeader("Content-Type", "application/json");
+        res.end(
+          JSON.stringify({
+            id: "clawmuse/multi-agent-orchestration",
+            artifact: { kind: "git", remote: pathToFileURL(repo.dir).href, commit: repo.commit },
+          }),
+        );
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>((resolve) => registryServer.listen(0, "127.0.0.1", resolve));
+    const closeRegistryServer = () =>
+      new Promise<void>((resolve) => {
+        registryServer.close(() => resolve());
+      });
+    onTestFinished(closeRegistryServer);
+    const address = registryServer.address();
+    if (!address || typeof address === "string") throw new Error("Missing registry port");
+
+    const { runtime } = createSimpleRuntime();
+    const store = createStore(home, {
+      "multi-agent-orchestration": { source: "directory", path: bundledDir, enabled: true },
+    });
+    const managedSources = new ManagedPluginSources(home, {
+      defaultUrl: `http://127.0.0.1:${address.port}`,
+    });
+    const service = bindTestSessionHost(
+      createPluginTestServiceForStore({
+        home,
+        store,
+        runtime: { ...runtime, validatePlugin: async () => undefined },
+        managedSources,
+        builtinPlugins: new BuiltinPluginLoader(
+          builtinRoot,
+          [],
+          [],
+          [],
+          ["multi-agent-orchestration"],
+        ),
+      }),
+    );
+    onTestFinished(() => service.stopAllPlugins());
+    await service.start();
+    expect(catalogIds(service)).toEqual(["multi-agent-orchestration"]);
+
+    await service.installSource({
+      source: "clawmuse/multi-agent-orchestration",
+      id: "custom-orch",
+    });
+    expect(catalogIds(service)).toEqual(["custom-orch"]);
+    expect(store.get().plugins?.["multi-agent-orchestration"]).toBeUndefined();
+    expect(await service.listPlugins()).toMatchObject([
+      { id: "custom-orch", enabled: true, status: "running" },
+    ]);
+  });
+});
+
 async function applyReviewedUpdate(service: PluginService, pluginId: string) {
   const [preview] = await service.previewUpdates({ pluginId });
   expect(preview?.outcome).toBe("update");

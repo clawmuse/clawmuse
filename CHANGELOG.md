@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.5-beta.9 - 2026-12-29
+
+### Added
+
+- Add usage analytics with session and project rankings, quota forecasts, and durable monthly activity archives
+- Add expandable execution history panels on schedule rows with one-click navigation to each run's session
+- Add a mobile sidebar project filter strip with explicit Hosts and Projects reset chips
+
+### Fixed
+
+- Distribute `multi-agent-orchestration` and `device-preview` exclusively through the ClawMuse plugin registry, with automatic migration and duplicate-counterpart reconciliation on existing hosts to prevent tool collisions in normal chats
+- Persist known usage accounts until their paired host is removed, reuse host reports for Antigravity, drop consolidated accounts after subscription merges, and keep compact error freshness text visible
+- Preserve enrolled device access when issuing new pairing links
+- Serve Linux `.deb` and `.rpm` packages on the desktop updates feed, polish collapsed user message toggle transitions, and filter automated bot traffic from website GA4 reporting
+
 ## 1.6.5-beta.8 - 2026-12-28
 
 ### Improved

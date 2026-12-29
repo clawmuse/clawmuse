@@ -1,3 +1,5 @@
+import { ActivityDetails, TokenMode } from "./activity-panels";
+import { excludeCacheReads } from "./insights";
 import { useRelativeTimeTick } from "./use-relative-time-tick";
 import { HistoryRangeControl } from "./history-range-control";
 import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
@@ -922,6 +924,31 @@ function UsageHistorySummaryAndChart({
   );
 }
 
+function CacheWarning({
+  uncached,
+  isZh,
+  resolvedHosts,
+}: {
+  uncached: boolean;
+  isZh: boolean;
+  resolvedHosts: readonly HostDailyHistoryEntry[];
+}) {
+  return (
+    <>
+      {" "}
+      {uncached &&
+      resolvedHosts.some((host) =>
+        host.dailyUsage?.daily.some(
+          (day) => day.tokens.some((n) => n > 0) && day.cacheReadTokens === undefined,
+        ),
+      ) ? (
+        <Text style={styles.metaText}>
+          {isZh ? "缺少缓存明细的日期未计入" : "Dates without cache detail excluded"}
+        </Text>
+      ) : null}
+    </>
+  );
+}
 export function UsageHistoryCard({
   histories,
   hostHistories,
@@ -936,6 +963,7 @@ export function UsageHistoryCard({
   testID?: string;
 }) {
   const { t, i18n } = useTranslation();
+  const [uncached, setUncached] = useState(false);
   const [rangeDays, setRangeDays] = useState<HistoryRange>(30);
   const [selectedHostIds, setSelectedHostIds] = useState<string[]>([]);
   const [selectedHarness, setSelectedHarness] = useState<UsageHistoryHarness | "all">("all");
@@ -964,7 +992,11 @@ export function UsageHistoryCard({
     () =>
       buildUsageHistoryViewModel({
         nowMs: midnight,
-        hosts: resolvedHosts,
+        hosts: uncached
+          ? resolvedHosts.map((host) =>
+              host.dailyUsage ? { ...host, dailyUsage: excludeCacheReads(host.dailyUsage) } : host,
+            )
+          : resolvedHosts,
         scope,
         rangeDays,
         selectedHostIds,
@@ -976,6 +1008,7 @@ export function UsageHistoryCard({
       }),
     [
       effectiveTab,
+      uncached,
       midnight,
       locale,
       rangeDays,
@@ -1043,6 +1076,15 @@ export function UsageHistoryCard({
     return options;
   }, [isZh, model.availableHostCount]);
 
+  const filter = useMemo(
+    () => ({
+      days: selectedDay ? [selectedDay] : model.chartDays.map((day) => day.date),
+      uncached,
+      harness: selectedHarness,
+      modelKey: selectedModelKey,
+    }),
+    [selectedDay, model.chartDays, uncached, selectedHarness, selectedModelKey],
+  );
   if (model.isEmpty) {
     return (
       <View style={[settingsStyles.card, styles.card]} testID={testID}>
@@ -1076,6 +1118,8 @@ export function UsageHistoryCard({
         />
       </View>
 
+      <TokenMode value={uncached} onChange={setUncached} />
+      <CacheWarning uncached={uncached} isZh={isZh} resolvedHosts={resolvedHosts} />
       {showHostChips ? (
         <UsageHistoryHostChips
           hosts={model.hosts}
@@ -1135,6 +1179,13 @@ export function UsageHistoryCard({
         onToggleModel={handleToggleModel}
         onToggleHarness={handleToggleHarness}
         onToggleHost={handleToggleHost}
+      />
+      <ActivityDetails
+        hosts={resolvedHosts.filter(
+          (host) => !selectedHostIds.length || selectedHostIds.includes(host.serverId),
+        )}
+        zh={isZh}
+        filter={filter}
       />
     </View>
   );

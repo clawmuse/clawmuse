@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +20,7 @@ import {
   optionalBundledPlugins,
   prebuildBuiltinPlugin,
   resolveBuiltinPluginsRoot,
+  retiredBundledPlugins,
 } from "./index.js";
 import { capabilitiesRpc } from "../../../../../../plugins/device-preview/shared/contracts.js";
 import { getStateRpc as evolutionGetStateRpc } from "../../../../../../plugins/product-evolution/shared/contracts.js";
@@ -47,14 +48,16 @@ test("orchestration builds outside the monorepo without workspace dependencies",
   expect(bundles.clientBundle).toContain("topology");
 });
 
-test("optional orchestration loads both bundles and validates DAGs before dispatch", async () => {
+test("standalone orchestration installs cleanly, loads both bundles, and validates DAGs before dispatch", async () => {
   const id = "multi-agent-orchestration";
-  expect(optionalBundledPlugins).toContain(id);
+  expect(builtinPlugins).not.toContain(id);
+  expect(optionalBundledPlugins).not.toContain(id);
+  expect(retiredBundledPlugins).toContain(id);
   const daemon = await createTestPaseoDaemon({
     agentClients: createTestAgentClients(),
     daemonVersion: "1.6.5",
     pluginsEnabled: true,
-    builtinPlugins: new BuiltinPluginLoader(resolveBuiltinPluginsRoot(), [], [id]),
+    builtinPlugins: new BuiltinPluginLoader(resolveBuiltinPluginsRoot(), [], [], [], [id]),
   });
   const client = new DaemonClient({
     url: "ws://127.0.0.1:" + daemon.port + "/ws",
@@ -63,8 +66,10 @@ test("optional orchestration loads both bundles and validates DAGs before dispat
   try {
     vi.stubEnv("PASEO_HOME", daemon.paseoHome);
     await client.connect();
-    expect(await client.listPlugins()).toMatchObject([{ id, enabled: false }]);
-    await client.enablePlugin(id);
+    expect(await client.listPlugins()).toEqual([]);
+    await client.installPluginSource({
+      source: path.join(resolveBuiltinPluginsRoot(), id),
+    });
     expect(await client.listPlugins()).toMatchObject([{ id, enabled: true, status: "running" }]);
     const initial = await client.invokePluginRpc(id, listRunsRpc.name, {
       workspaceId: "test-only",
@@ -116,6 +121,59 @@ test("optional orchestration loads both bundles and validates DAGs before dispat
   }
 }, 90_000);
 
+test("installing standalone clawmuse-multi-agent-orchestration removes a retired bundled copy so normal chats never hit orch_delegate_inline collisions", async () => {
+  const bundledId = "multi-agent-orchestration";
+  const standaloneId = "clawmuse-multi-agent-orchestration";
+  const standaloneDir = await mkdtemp(path.join(os.tmpdir(), "standalone-orch-install-"));
+  roots.push(standaloneDir);
+  await cp(path.join(resolveBuiltinPluginsRoot(), bundledId), standaloneDir, {
+    recursive: true,
+    filter: (source) => path.basename(source) !== "node_modules",
+  });
+  const manifestPath = path.join(standaloneDir, "paseo-plugin.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, id: standaloneId }));
+
+  const daemon = await createTestPaseoDaemon({
+    agentClients: createTestAgentClients(),
+    daemonVersion: "1.6.5",
+    pluginsEnabled: true,
+    builtinPlugins: new BuiltinPluginLoader(resolveBuiltinPluginsRoot(), [], [], [], [bundledId]),
+  });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "1.6.5",
+  });
+  try {
+    vi.stubEnv("PASEO_HOME", daemon.paseoHome);
+    await client.connect();
+    // Simulate a legacy host that previously enabled the retired bundled copy.
+    await client.installPluginSource({
+      source: path.join(resolveBuiltinPluginsRoot(), bundledId),
+    });
+    expect(await client.listPlugins()).toMatchObject([
+      { id: bundledId, enabled: true, status: "running" },
+    ]);
+
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "orch-chat-"));
+    roots.push(cwd);
+    const agent = await client.createAgent({ provider: "codex", cwd, modeId: "default" });
+    await client.sendMessage(agent.id, "Basic chat before installing standalone copy");
+
+    await client.installPluginSource({ source: standaloneDir });
+    expect(await client.listPlugins()).toMatchObject([
+      { id: standaloneId, enabled: true, status: "running" },
+    ]);
+
+    // Existing idle chat reloads its plugin session without hitting orch_delegate_inline collision.
+    await client.sendMessage(agent.id, "Basic chat after installing standalone copy");
+  } finally {
+    vi.unstubAllEnvs();
+    await client.close();
+    await daemon.close();
+  }
+}, 90_000);
+
 test("product evolution is optional, compiles cleanly, and serves state RPC without invoking models", async () => {
   expect(builtinPlugins).not.toContain("product-evolution");
   expect(optionalBundledPlugins).toContain("product-evolution");
@@ -153,21 +211,31 @@ test("product evolution is optional, compiles cleanly, and serves state RPC with
   }
 }, 30_000);
 
-test("device preview is optional and its RPC lifecycle works without a host SDK", async () => {
+test("device preview installs cleanly as a standalone plugin and its RPC lifecycle works without a host SDK", async () => {
   expect(builtinPlugins).not.toContain("device-preview");
-  expect(optionalBundledPlugins).toContain("device-preview");
+  expect(optionalBundledPlugins).not.toContain("device-preview");
+  expect(retiredBundledPlugins).toContain("device-preview");
   const daemon = await createTestPaseoDaemon({
     daemonVersion: "1.4.4",
     pluginsEnabled: true,
-    builtinPlugins: new BuiltinPluginLoader(resolveBuiltinPluginsRoot(), [], ["device-preview"]),
+    builtinPlugins: new BuiltinPluginLoader(
+      resolveBuiltinPluginsRoot(),
+      [],
+      [],
+      [],
+      ["device-preview"],
+    ),
   });
   const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws`, appVersion: "1.4.4" });
   try {
     await client.connect();
+    expect(await client.listPlugins()).toEqual([]);
+    await client.installPluginSource({
+      source: path.join(resolveBuiltinPluginsRoot(), "device-preview"),
+    });
     expect(await client.listPlugins()).toMatchObject([
-      { id: "device-preview", bundled: true, enabled: false, status: "disabled" },
+      { id: "device-preview", enabled: true, status: "running" },
     ]);
-    await client.enablePlugin("device-preview");
     const capabilities = await client.invokePluginRpc("device-preview", capabilitiesRpc.name, {});
     expect(capabilitiesRpc.output.safeParse(capabilities).success).toBe(true);
     await expect(

@@ -1192,7 +1192,7 @@ function formatCostCaption(
     : (strings.noCostData ?? "Cost unavailable");
 }
 
-function collectWindowDays(range: HistoryRange, nowMs: number): string[] {
+export function collectWindowDays(range: HistoryRange, nowMs: number): string[] {
   const length = range === "yesterday" ? 1 : range;
   const end = new Date(nowMs);
   if (range === "yesterday") end.setDate(end.getDate() - 1);

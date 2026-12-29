@@ -38,7 +38,7 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { ALL_HOSTS_OPTION_ID, HostPicker } from "@/components/hosts/host-picker";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
 import { SortableInlineList } from "@/components/sortable-inline-list";
-import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
+import { bySizing } from "@/components/ui/control-geometry";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -82,6 +82,7 @@ const ThemedSettings = withUnistyles(Settings);
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const CHIP_HEIGHT = 26;
+const TOUCH_CHIP_TARGET = 36;
 const CHIP_PADDING = SPACING[1.5];
 const CHIP_ICON_SIZE = 14;
 // Even sizes keep the 1px knockout ring centered on whole pixels.
@@ -818,8 +819,8 @@ function moreButtonStyle({ hovered = false }: PressableStateCallbackType & { hov
 
 const styles = StyleSheet.create((theme) => ({
   container: {
-    paddingTop: theme.spacing[1.5],
-    paddingBottom: theme.spacing[1],
+    paddingTop: theme.spacing[1],
+    paddingBottom: theme.spacing[0.5],
   },
   row: {
     flexDirection: "row",
@@ -840,7 +841,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
   },
   chipTarget: {
-    minHeight: bySizing({ touch: TOUCH_TARGET, pointer: CHIP_HEIGHT }),
+    minHeight: bySizing({ touch: TOUCH_CHIP_TARGET, pointer: CHIP_HEIGHT }),
     justifyContent: "center",
     borderRadius: theme.borderRadius.full,
   },
@@ -914,8 +915,8 @@ const styles = StyleSheet.create((theme) => ({
     paddingLeft: theme.spacing[0.5],
   },
   moreButton: {
-    width: bySizing({ touch: TOUCH_TARGET, pointer: theme.spacing[6] }),
-    height: bySizing({ touch: TOUCH_TARGET, pointer: CHIP_HEIGHT }),
+    width: bySizing({ touch: TOUCH_CHIP_TARGET, pointer: theme.spacing[6] }),
+    height: bySizing({ touch: TOUCH_CHIP_TARGET, pointer: CHIP_HEIGHT }),
     alignItems: "center",
     justifyContent: "center",
     borderRadius: theme.borderRadius.full,

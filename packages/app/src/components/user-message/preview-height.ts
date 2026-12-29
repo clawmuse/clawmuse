@@ -5,8 +5,8 @@ import { LRUCache } from "@/utils/lru-cache";
 
 /** A prompt whose body is taller than this draws cut to it, above a "Show more" control. */
 export const USER_MESSAGE_PREVIEW_HEIGHT = 240;
-// One small line of text for the collapsed control.
-export const USER_MESSAGE_COLLAPSED_HEIGHT = USER_MESSAGE_PREVIEW_HEIGHT + 18;
+// Footer strip below the fade for the collapsed "Show more" control (`paddingTop: 4` + 22dp row).
+export const USER_MESSAGE_COLLAPSED_HEIGHT = USER_MESSAGE_PREVIEW_HEIGHT + 26;
 
 // Use the default chat line height until the list measures the rendered message.
 export const USER_MESSAGE_LINE_HEIGHT = contentLineHeight(FONT_SIZE.content);

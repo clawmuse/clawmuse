@@ -1654,7 +1654,7 @@ export const ja: TranslationResources = {
       hostFilter: {
         label: "ホスト",
         all: "すべてのホスト",
-        allShort: "すべて",
+        allShort: "ホスト",
         selectOnly: "このホストのみ表示",
         addToFilter: "フィルターに追加",
         removeFromFilter: "フィルターから外す",
@@ -1675,6 +1675,14 @@ export const ja: TranslationResources = {
       projectFilter: {
         label: "プロジェクト",
         all: "すべてのプロジェクト",
+        allShort: "プロジェクト",
+        selectOnly: "このプロジェクトのみ表示",
+        addToFilter: "フィルターに追加",
+        removeFromFilter: "フィルターから外す",
+        shownCount: "表示中のプロジェクト: {{count}}",
+        clear: "クリア",
+        running: "実行中: {{count}}",
+        needsInput: "あなたの返答待ち",
       },
     },
     filterEmpty: {

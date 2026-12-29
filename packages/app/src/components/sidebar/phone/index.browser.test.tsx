@@ -934,22 +934,106 @@ describe("Cold-start compact sidebar loading states", () => {
     const list = get("sidebar-project-workspace-list-scroll");
     const logo = get("sidebar-phone-logo");
     const hosts = get("sidebar-host-strip");
+    const projectStrip = get("sidebar-project-strip");
     const projects = get("sidebar-project-list");
     const logoRect = logo.getBoundingClientRect();
     const hostsRect = hosts.getBoundingClientRect();
+    const projectStripRect = projectStrip.getBoundingClientRect();
     const projectsTop = projects.getBoundingClientRect().top;
     expect(logoRect.bottom).toBeLessThanOrEqual(hostsRect.top);
-    expect(hostsRect.bottom).toBeLessThanOrEqual(list.getBoundingClientRect().top);
+    expect(hostsRect.bottom).toBeLessThanOrEqual(projectStripRect.top);
+    expect(projectStripRect.bottom).toBeLessThanOrEqual(list.getBoundingClientRect().top);
 
     list.scrollTop = 160;
     await expect.poll(() => projects.getBoundingClientRect().top).toBeLessThan(projectsTop);
     expect(logo.getBoundingClientRect().top).toBe(logoRect.top);
     expect(hosts.getBoundingClientRect().top).toBe(hostsRect.top);
+    expect(projectStrip.getBoundingClientRect().top).toBe(projectStripRect.top);
 
     await page.getByTestId("sidebar-phone-logo").click();
     await expect.poll(() => list.scrollTop).toBe(0);
     expect(projects.getBoundingClientRect().top).toBe(projectsTop);
     expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
+  });
+
+  it("filters projects from the phone project strip below the host strip", async () => {
+    pointerControl.setPointerMode("touch");
+    const [hostA, hostB] = seedCachedComputers();
+    seedSessionWorkspaces(
+      hostA,
+      new Map([
+        [
+          "ws-alpha",
+          makeColdWorkspace({
+            id: "ws-alpha",
+            name: "Alpha task",
+            projectId: "proj-alpha",
+            projectDisplayName: "Alpha",
+            projectRootPath: "/repo/alpha",
+            workspaceDirectory: "/repo/alpha/work",
+          }),
+        ],
+        [
+          "ws-beta",
+          makeColdWorkspace({
+            id: "ws-beta",
+            name: "Beta task",
+            projectId: "proj-beta",
+            projectDisplayName: "Beta",
+            projectRootPath: "/repo/beta",
+            workspaceDirectory: "/repo/beta/work",
+          }),
+        ],
+      ]),
+    );
+    seedSessionWorkspaces(
+      hostB,
+      new Map([
+        [
+          "ws-gamma",
+          makeColdWorkspace({
+            id: "ws-gamma",
+            name: "Gamma task",
+            projectId: "proj-gamma",
+            projectDisplayName: "Gamma",
+            projectRootPath: "/repo/gamma",
+            workspaceDirectory: "/repo/gamma/work",
+          }),
+        ],
+      ]),
+    );
+    const container = await mountCompactSidebar();
+    const row = (serverId: string, wsId: string) =>
+      container.querySelector(`[data-testid="sidebar-workspace-row-${serverId}:${wsId}"]`);
+
+    await expect
+      .poll(() => container.querySelector('[data-testid="sidebar-project-strip"]'))
+      .not.toBeNull();
+    expect(row(hostA, "ws-alpha")).not.toBeNull();
+    expect(row(hostA, "ws-beta")).not.toBeNull();
+    expect(row(hostB, "ws-gamma")).not.toBeNull();
+
+    const betaChip = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-testid^="sidebar-project-strip-chip-"]'),
+    ).find((el) => el.textContent?.includes("Beta"));
+    expect(betaChip).toBeDefined();
+    const betaTestId = betaChip!.getAttribute("data-testid")!;
+
+    await page.getByTestId(betaTestId).click();
+    await expect.poll(() => row(hostA, "ws-beta")).not.toBeNull();
+    await expect.poll(() => row(hostA, "ws-alpha")).toBeNull();
+    await expect.poll(() => row(hostB, "ws-gamma")).toBeNull();
+
+    await page.getByTestId("sidebar-project-strip-all").click();
+    await expect.poll(() => row(hostA, "ws-alpha")).not.toBeNull();
+    await expect.poll(() => row(hostA, "ws-beta")).not.toBeNull();
+    await expect.poll(() => row(hostB, "ws-gamma")).not.toBeNull();
+
+    // Switching to a host with a single project hides the project strip.
+    await page.getByTestId(`sidebar-host-strip-chip-${hostB}`).click();
+    await expect
+      .poll(() => container.querySelector('[data-testid="sidebar-project-strip"]'))
+      .toBeNull();
   });
 
   it("switches directly between cached computers without waiting for a connection", async () => {

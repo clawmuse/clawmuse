@@ -1979,7 +1979,7 @@ export const en = {
       hostFilter: {
         label: "Host",
         all: "All hosts",
-        allShort: "All",
+        allShort: "Hosts",
         selectOnly: "Show only this host",
         addToFilter: "Add to filter",
         removeFromFilter: "Remove from filter",
@@ -2000,6 +2000,14 @@ export const en = {
       projectFilter: {
         label: "Project",
         all: "All projects",
+        allShort: "Projects",
+        selectOnly: "Show only this project",
+        addToFilter: "Add to filter",
+        removeFromFilter: "Remove from filter",
+        shownCount: "Projects shown: {{count}}",
+        clear: "Clear",
+        running: "Running: {{count}}",
+        needsInput: "Waiting for you",
       },
     },
     filterEmpty: {

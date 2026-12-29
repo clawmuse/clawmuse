@@ -6,13 +6,10 @@ import {
   formatDisplayPct,
   formatProviderUsageLabel,
 } from "./format";
-import { displayPercent, resolveUsageSnapshot, usedPercent } from "./model";
+import { displayPercent, MANUAL_READING_TTL_MS, resolveUsageSnapshot, usedPercent } from "./model";
 import type { UsageDisplayAs } from "./preferences";
 import { windowTone } from "./tone";
 import type { UsageReportEntry, UsageTone, UsageWindow } from "./types";
-
-// Match the daemon's ordinary cache lifetime. Manual readings can otherwise live indefinitely.
-const MANUAL_READING_TTL_MS = 5 * 60_000;
 
 /** One limit window as the composer's usage strip shows it: "5h 72% left · resets in 2h 13m". */
 export interface AgentUsageStripWindow {

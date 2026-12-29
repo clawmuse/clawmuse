@@ -938,6 +938,17 @@ export class AccessStore {
     return row ? toResolvedAccount(row) : null;
   }
 
+  listActiveCredentialIds(): string[] {
+    return this.database.read((sql) =>
+      sql
+        .all<{ id: string }>(
+          "SELECT d.id FROM device_credentials d JOIN accounts a ON a.id = d.account_id " +
+            "WHERE d.revoked_at IS NULL AND a.revoked_at IS NULL",
+        )
+        .map(({ id }) => id),
+    );
+  }
+
   isCredentialActive(credentialId: string): boolean {
     const row = this.database.read((sql) =>
       sql.get<{ revoked_at: string | null }>(

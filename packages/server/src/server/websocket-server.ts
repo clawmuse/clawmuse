@@ -2941,7 +2941,10 @@ export class VoiceAssistantWebSocketServer {
         if (finalizing) await finalizing;
         return;
       }
-      if (this.remoteAccess.enabled) {
+      if (
+        this.remoteAccess.enabled &&
+        (!message.device || !this.accessService || !this.remoteAccess.retainedCredentialIds.length)
+      ) {
         this.clearPendingConnection(ws);
         await this.rejectHello(ws, message, admissionRejection(message));
         return;
@@ -3244,11 +3247,7 @@ export class VoiceAssistantWebSocketServer {
   ): SessionAdmission | null {
     const admission = pending.admission;
     if (!admission || pluginRegistration) return admission;
-    if (
-      admission.principalId === "owner" &&
-      admission.authMethod !== "local_credential" &&
-      this.remoteAccess.enabled
-    ) {
+    if (this.requiresController(admission)) {
       return null;
     }
     if (
@@ -3266,6 +3265,14 @@ export class VoiceAssistantWebSocketServer {
       };
     }
     return admission;
+  }
+
+  private requiresController(login: SessionAdmission | SessionConnection): boolean {
+    if (!this.remoteAccess.enabled || login.authMethod === "local_credential") return false;
+    if (login.credentialId && login.provenDevice) {
+      return !this.remoteAccess.retainedCredentialIds.includes(login.credentialId);
+    }
+    return login.principalId === "owner";
   }
 
   private acceptsForHelloRejection(reason: string): string[] {
@@ -3346,6 +3353,9 @@ export class VoiceAssistantWebSocketServer {
       return pending.admission
         ? { kind: "admitted", admission: pending.admission }
         : this.resolveLegacySessionHello(message);
+    }
+    if (this.remoteAccess.enabled && !pending.admission) {
+      return accessService.resolveEnrolledDeviceHello(message, proof);
     }
     const plugins = this.pluginRuntime;
     return accessService.resolveHello<SessionAdmission>({
@@ -5488,9 +5498,7 @@ export class VoiceAssistantWebSocketServer {
           );
         }
       } else if (
-        connection.principalId === "owner" &&
-        connection.authMethod !== "local_credential" &&
-        this.remoteAccess.enabled &&
+        this.requiresController(connection) &&
         connection.lifecycle !== "ephemeral-plugin"
       ) {
         connection.session.setPermissions([]);
@@ -5537,7 +5545,11 @@ export class VoiceAssistantWebSocketServer {
     const pairingUrl = pairing.url;
     const offer = pairingUrl ? parseConnectionOfferFromUrl(pairingUrl) : null;
     if (!offer || !pairingUrl) throw new Error("Cannot create pairing link");
-    const invitation = await this.remoteAccess.createInvitation(actor, input);
+    const invitation = await this.remoteAccess.createInvitation(
+      actor,
+      input,
+      () => this.accessService?.listActiveCredentialIds() ?? [],
+    );
     const url = encodeOfferToFragmentUrl({
       offer: { ...offer, requiresAuthorization: true, pairing: invitation },
       appBaseUrl: pairingUrl.slice(0, pairingUrl.indexOf("#")),

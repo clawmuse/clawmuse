@@ -110,6 +110,38 @@ it("sorts quota cards by the next weekly reset before considering shorter window
 });
 
 describe("resolveUsageView", () => {
+  it("keeps a confirmed Antigravity stop until reset when a cached account outlives its ordinary quota", () => {
+    const start = Date.parse("2026-12-01T00:00:00Z");
+    const reset = start + 60 * 60_000;
+    const stop = {
+      id: "3p-weekly",
+      label: "Claude/GPT",
+      usedPct: 100,
+      resetsAt: new Date(reset).toISOString(),
+    };
+    const report: UsageReportEntry = {
+      ...entry({
+        sourceId: "antigravity",
+        windows: [stop, { id: "gemini-5h", label: "Gemini", usedPct: 12 }],
+      }),
+      refresh: "manual",
+      successfulAt: new Date(start).toISOString(),
+    };
+    const viewAt = (now: number) =>
+      resolveUsageView({
+        now,
+        hostLabel: "Laptop",
+        isConnected: true,
+        supportsUsage: true,
+        query: ready([report]),
+      });
+    expect(viewAt(start + 300_000)).toMatchObject({ reports: [{ report: { windows: [stop] } }] });
+    expect(viewAt(reset)).toMatchObject({
+      reports: [{ id: report.id, report: { status: "not_fetched" } }],
+    });
+    expect(viewAt(start)).toMatchObject({ reports: [report] });
+  });
+
   it("asks for a host update when the host lacks usage sources", () => {
     expect(
       resolveUsageView({

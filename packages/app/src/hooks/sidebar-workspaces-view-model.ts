@@ -233,6 +233,38 @@ export function deriveSidebarHostActivity(input: {
   return { running, needsInput };
 }
 
+/**
+ * What a project-strip chip says about one project: how many of its workspaces are running and
+ * whether any is blocked on the user. Reads the project's workspaces directly from session state
+ * so chips for projects outside the active project filter keep their status indicators live.
+ */
+export function deriveSidebarProjectActivity(input: {
+  project: SidebarProjectEntry;
+  sessionsByServerId: ReadonlyMap<string, ProjectStatusSession>;
+  pendingCreateAttempts?: Record<string, PendingCreateAttempt>;
+  showBackground?: boolean;
+}): SidebarHostActivity {
+  let running = 0;
+  let needsInput = false;
+  for (const placement of input.project.workspaces) {
+    if (!input.showBackground && placement.background) continue;
+    const session = input.sessionsByServerId.get(placement.serverId);
+    if (!session) continue;
+    const workspace = session.workspaces.get(placement.workspaceId);
+    if (!workspace || workspace.archivingAt) continue;
+    if (!input.showBackground && workspace.background) continue;
+    const { status } = deriveEffectiveWorkspaceStatus({
+      serverId: placement.serverId,
+      workspace,
+      pendingCreateAttempts: input.pendingCreateAttempts,
+      workspaceAgentActivity: session.workspaceAgentActivity,
+    });
+    if (status === "running") running += 1;
+    if (status === "needs_input") needsInput = true;
+  }
+  return { running, needsInput };
+}
+
 function isHostProjectList(
   input: SidebarPlacementStructure | readonly HostProjectListItem[],
 ): input is readonly HostProjectListItem[] {

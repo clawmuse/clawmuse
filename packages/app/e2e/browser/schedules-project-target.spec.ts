@@ -448,7 +448,9 @@ test.describe("Schedules project target", () => {
     });
 
     const scheduleId = await findScheduleIdByName(workspace, scheduleName);
-    await page.getByTestId(`schedule-row-${scheduleId}`).click();
+    await page.getByTestId(`schedule-row-${scheduleId}`).hover();
+    await page.getByTestId(`schedule-kebab-${scheduleId}`).click();
+    await page.getByTestId(`schedule-menu-edit-${scheduleId}`).click();
     const formSheet = page.getByTestId("schedule-form-sheet");
     await expect(formSheet).toBeVisible({ timeout: 10_000 });
     await expectStableHeight(formSheet);

@@ -576,7 +576,7 @@ describe("usage-widget-sync", () => {
       windows: [{ id: "3p-weekly", period: "weekly", label: "wk", remainingPercent: 75 }],
     });
 
-    // Merging across two hosts keeps both Gemini and Claude/GPT rows while deduplicating per pool.
+    // A missing login label is not evidence that two computers share a Google account.
     const { snapshot: linuxSnapshot } = buildHostUsageWidgetSnapshot({
       reports: [makeAntigravityReport("antigravity:linux", undefined, 32, nowMs - 5_000)],
       agents: [],
@@ -603,13 +603,51 @@ describe("usage-widget-sync", () => {
     const merged = store.states[AUTO_USAGE_WIDGET_DEVICE_ID];
     expect(merged?.kind).toBe("snapshot");
     if (merged?.kind === "snapshot") {
-      expect(merged.snapshot.sources.map((s) => `${s.name}:${s.sub}`)).toEqual([
-        "Antigravity:Gemini",
-        "Antigravity:Claude/GPT",
+      expect(merged.snapshot.sources.map((s) => [s.sub, s.hostNames])).toEqual([
+        ["Gemini", ["Mac"]],
+        ["Claude/GPT", ["Mac"]],
+        ["Gemini", ["Linux"]],
+        ["Claude/GPT", ["Linux"]],
       ]);
-      expect(merged.snapshot.sources[0]?.windows?.[1]?.remainingPercent).toBe(32);
-      expect(merged.snapshot.sources[0]?.hostNames).toEqual(["Mac", "Linux"]);
-      expect(merged.snapshot.sources[1]?.hostNames).toEqual(["Mac", "Linux"]);
+    }
+
+    // A shared account still merges per pool and keeps the newest reading.
+    for (const [deviceId, deviceName, remaining, age] of [
+      ["mac", "Mac", 35, 10_000],
+      ["linux", "Linux", 32, 5_000],
+    ] as const) {
+      const report = makeAntigravityReport(
+        `antigravity:${deviceId}`,
+        "shared@example.com",
+        remaining,
+        nowMs - age,
+      );
+      if (deviceId === "linux" && report.report.status === "available") {
+        report.report.windows = report.report.windows.filter((window) =>
+          window.id.startsWith("gemini-"),
+        );
+      }
+      const { snapshot } = buildHostUsageWidgetSnapshot({
+        reports: [report],
+        agents: [],
+        locale: "zh-CN",
+        nowMs,
+      });
+      store = mergeUsageWidgetState(store, {
+        deviceId,
+        deviceName,
+        nowMs,
+        state: { kind: "snapshot", receivedAtMs: nowMs, deviceName, snapshot },
+      });
+    }
+    const shared = store.states[AUTO_USAGE_WIDGET_DEVICE_ID];
+    expect(shared?.kind).toBe("snapshot");
+    if (shared?.kind === "snapshot") {
+      expect(shared.snapshot.sources.map((s) => [s.sub, s.hostNames])).toEqual([
+        ["Gemini", ["Mac", "Linux"]],
+        ["Claude/GPT", ["Mac"]],
+      ]);
+      expect(shared.snapshot.sources[0]?.windows?.[1]?.remainingPercent).toBe(32);
     }
   });
 

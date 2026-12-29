@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,6 +10,74 @@ import {
 } from "./local-daily-usage.js";
 
 describe("local-daily-usage", () => {
+  it("archives hourly usage once through log deletion, restarts and year rollover", async () => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), "usage-rollover-"));
+    try {
+      let now = new Date(2026, 11, 31, 13, 30).getTime();
+      const dir = path.join(
+        homeDir,
+        ".gemini",
+        "antigravity-cli",
+        "brain",
+        "private-session",
+        ".system_generated",
+        "logs",
+      );
+      await mkdir(dir, { recursive: true });
+      const file = path.join(dir, "transcript.jsonl");
+      await writeFile(
+        file,
+        JSON.stringify({
+          type: "PLANNER_RESPONSE",
+          created_at: new Date(now).toISOString(),
+          step_index: 1,
+          input_tokens: 40,
+          output_tokens: 10,
+          cache_read_tokens: 50,
+        }),
+      );
+      await utimes(file, new Date(now), new Date(now));
+      const options = {
+        homeDir,
+        now: () => now,
+        archive: {
+          file: path.join(homeDir, "archive.json"),
+          warn: (error: unknown) => {
+            throw error;
+          },
+          agents: async () => [
+            {
+              id: "agent",
+              cwd: path.join(homeDir, "test-project"),
+              persistence: {
+                provider: "antigravity",
+                sessionId: 'plugin:{"version":1,"data":{"conversationId":"private-session"}}',
+              },
+            },
+          ],
+        },
+      };
+      const collect = () => new LocalDailyUsageCollector(options).collect(true);
+      const first = await collect();
+      expect(first.insights?.activity[0]).toMatchObject({
+        hour: 13,
+        project: "test-project",
+        agentId: "agent",
+        parts: [40, 10, 50, 0],
+      });
+      expect(JSON.stringify(first)).not.toContain("private-session");
+      expect((await collect()).insights).toEqual(first.insights);
+      await rm(file);
+      expect((await collect()).daily).toEqual(first.daily);
+      now = new Date(2027, 1, 1, 14).getTime();
+      const next = await collect();
+      expect(next.insights?.activity).toEqual([]);
+      expect(next.insights?.months).toEqual([{ month: "2026-12", tokens: 100, uncached: 50 }]);
+      expect((await collect()).insights).toEqual(next.insights);
+    } finally {
+      await rm(homeDir, { recursive: true, force: true });
+    }
+  });
   it("formats Claude, GPT, and Antigravity model wire ids into compact widget labels with effort levels merged", () => {
     expect(formatUsageModelShort("claude-opus-4-8[1m]")).toBe("Opus 4.8");
     expect(formatUsageModelShort("claude-haiku-4-5-20251001")).toBe("Haiku 4.5");

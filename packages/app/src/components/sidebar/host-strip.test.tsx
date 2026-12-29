@@ -336,6 +336,7 @@ describe("SidebarHostStrip", () => {
     const allChip = container?.querySelector('[data-testid="sidebar-host-strip-all"]');
     expect(gd32Chip).not.toBeNull();
     expect(allChip).not.toBeNull();
+    expect(allChip?.textContent).toBe("Hosts");
 
     act(() => {
       fireEvent.click(gd32Chip!);

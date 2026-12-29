@@ -132,15 +132,16 @@ The author contract is in [runtime translations](../public-docs/reference/plugin
 
 ## Device preview
 
-The optional bundled `device-preview` plugin opens a native workspace or Explorer panel for
-simulators on the selected daemon host. Its [setup, runtime provenance and verification](../plugins/device-preview/README.md)
+ClawMuse publishes `clawmuse/device-preview` in its official plugin directory so the plugin installs
+and updates independently of app releases. Its [setup, runtime provenance and verification](../plugins/device-preview/README.md)
 own the platform requirements, input capabilities and device lease contract.
 
 ## Multi-agent orchestration
 
-The optional bundled [Multi-Agent Orchestration](../plugins/multi-agent-orchestration/README.md)
-plugin adds target mentions, inline task cards, and a workspace dependency view. Keep scheduling
-and run state in the plugin so upstream agent creation, timelines, and workspaces stay authoritative.
+ClawMuse publishes `clawmuse/multi-agent-orchestration` in its official plugin directory. The
+[Multi-Agent Orchestration](../plugins/multi-agent-orchestration/README.md) plugin adds target
+mentions, inline task cards, and a workspace dependency view. Keep scheduling and run state in the
+plugin so upstream agent creation, timelines, and workspaces stay authoritative.
 
 ## Product evolution
 
@@ -161,15 +162,18 @@ manifest, and a daemon that finds the file runs it without starting the compiler
 checkout has no such file, so it compiles at startup. An invalid bundle file fails that built-in
 instead of falling back to the source.
 
-User-facing official plugins belong in `optionalBundledPlugins`. They appear in the existing
-plugin list, default to disabled, and use its enable/disable/reload lifecycle plus the global
-plugin switch. Their paths resolve from the current installation rather than persisted paths,
+User-facing official plugins shipped with the app belong in `optionalBundledPlugins`. They appear in
+the existing plugin list, default to disabled, and use its enable/disable/reload lifecycle plus the
+global plugin switch. Their paths resolve from the current installation rather than persisted paths,
 so desktop upgrades can relocate them. These entries can be disabled but not removed.
+Official plugins distributed through the ClawMuse Registry (`usage-auto-resume`, `host-backup`,
+`device-preview`, and `multi-agent-orchestration`) are omitted from `optionalBundledPlugins` so each
+host has one copy. `retiredBundledPlugins` in `packages/server/src/server/plugins/builtin/index.ts`
+keeps legacy enabled `device-preview` and `multi-agent-orchestration` entries working across app
+upgrades while pruning disabled or superseded bundled entries and replacing them cleanly when the
+registry package is installed.
 A manifest can declare `setupScreen` to open an existing plugin settings screen after enabling;
 it does not supply default settings or enable the plugin.
-
-The optional `device-preview` workspace panel shows simulators on the connected daemon host.
-Its [supported hosts, controls, and verification](../plugins/device-preview/README.md) own that contract.
 
 The host-owned conversation plugins, `usage-display` (额度展示) and `prompt-prediction`
 (自动下一步提示), also appear as official plugins and default to enabled. Their existing native

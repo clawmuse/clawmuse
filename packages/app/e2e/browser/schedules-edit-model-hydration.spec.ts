@@ -93,7 +93,9 @@ test.describe("Schedules", () => {
     await expect(row).toBeVisible({ timeout: 30_000 });
     await expect(row).toContainText(workspace.projectDisplayName, { timeout: 30_000 });
 
-    await row.click();
+    await row.hover();
+    await page.getByTestId(`schedule-kebab-${scheduleId}`).click();
+    await page.getByTestId(`schedule-menu-edit-${scheduleId}`).click();
     const formSheet = page.getByTestId("schedule-form-sheet");
     const hostTrigger = page.getByTestId("schedule-host-trigger");
     const projectTrigger = page.getByTestId("schedule-project-trigger");
@@ -161,7 +163,9 @@ test.describe("Schedules", () => {
 
     const row = page.getByTestId(`schedule-row-${scheduleId}`);
     await expect(row).toBeVisible({ timeout: 30_000 });
-    await row.click();
+    await row.hover();
+    await page.getByTestId(`schedule-kebab-${scheduleId}`).click();
+    await page.getByTestId(`schedule-menu-edit-${scheduleId}`).click();
 
     const formSheet = page.getByTestId("schedule-form-sheet");
     await expect(formSheet).toBeVisible({ timeout: 10_000 });

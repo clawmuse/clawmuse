@@ -1943,7 +1943,7 @@ export const zhCN: TranslationResources = {
       hostFilter: {
         label: "主机",
         all: "所有主机",
-        allShort: "全部",
+        allShort: "主机",
         selectOnly: "只看此主机",
         addToFilter: "加入多选",
         removeFromFilter: "移出多选",
@@ -1964,6 +1964,14 @@ export const zhCN: TranslationResources = {
       projectFilter: {
         label: "项目",
         all: "所有项目",
+        allShort: "项目",
+        selectOnly: "只看此项目",
+        addToFilter: "加入多选",
+        removeFromFilter: "移出多选",
+        shownCount: "正在看 {{count}} 个项目",
+        clear: "清除",
+        running: "{{count}} 个在跑",
+        needsInput: "等你回复",
       },
     },
     filterEmpty: {

@@ -144,6 +144,43 @@ function Product({ language }: Localized) {
       <RealDeviceShowcase language={language} />
       <WebWorkspaceSection language={language} />
       <OwnershipSection language={language} />
+      {(language === "en" || language === "zh-CN") && (
+        <section
+          className="container guide-directory"
+          aria-label={language === "zh-CN" ? "深入探索 ClawMuse" : "Explore ClawMuse"}
+        >
+          {(
+            [
+              [
+                "/download",
+                language === "zh-CN" ? "下载全平台客户端" : "Download for all platforms",
+              ],
+              [
+                "/agents",
+                language === "zh-CN" ? "查看全部支持的 AI Agent" : "Browse supported AI agents",
+              ],
+              ["/plugins", language === "zh-CN" ? "官方插件生态" : "Official plugins"],
+              [
+                "/guides/phone-ai-coding",
+                language === "zh-CN" ? "手机远程操控 AI 编程指南" : "Phone AI coding guide",
+              ],
+              [
+                "/compare/claude-code-codex",
+                language === "zh-CN" ? "Claude Code 与 Codex 对比" : "Claude Code vs Codex",
+              ],
+              [
+                "/docs/linux",
+                language === "zh-CN" ? "Linux 服务器无桌面部署" : "Headless Linux server setup",
+              ],
+            ] as const
+          ).map(([page, label]) => (
+            <a key={page} href={href(page, language)}>
+              {label}
+              <ArrowRight size={16} />
+            </a>
+          ))}
+        </section>
+      )}
       <EndCTA language={language} />
     </>
   );
@@ -333,6 +370,17 @@ function Downloads({ language }: Localized) {
       <section className="container download-footer">
         <PageLink page="/docs" language={language}>
           {t("home.readTheGettingStartedGuide")}
+        </PageLink>
+        <PageLink page="/docs/linux" language={language}>
+          {t("docs.linuxGuide")}
+        </PageLink>
+        {(language === "en" || language === "zh-CN") && (
+          <PageLink page="/agents" language={language}>
+            {language === "zh-CN" ? "查看支持的 AI Agent" : "Supported AI agents"}
+          </PageLink>
+        )}
+        <PageLink page="/security" language={language}>
+          {t("home.understandSecurityAndDataBoundaries")}
         </PageLink>
         <a
           className="text-link"

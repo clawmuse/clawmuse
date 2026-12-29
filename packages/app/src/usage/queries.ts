@@ -28,6 +28,15 @@ import { useSessionStore, type SessionState } from "@/stores/session-store";
 import { useUsageSetting, useUsageSettings } from "./setting";
 import { usageCopy } from "./copy";
 import { nextStripReset } from "./strip";
+import { useRelativeTimeTick } from "./use-relative-time-tick";
+import {
+  dailyHistoryStorageKey,
+  includeSavedAccounts,
+  rememberHostUsage,
+  saveDailyHistory,
+  savedAccountsQuery,
+  type SavedAccount,
+} from "./saved-accounts";
 import {
   acknowledgeDeferredRefresh,
   applyPushedReport,
@@ -49,6 +58,12 @@ import type { UsageReportEntry, UsageView } from "./types";
 // The daemon caches each report for five minutes, so re-reading it is cheap.
 // An explicit refresh passes `forceRefresh` to bypass that cache.
 const REPORTS_STALE_TIME_MS = 60_000;
+// Keep the last host list between visits, including while a slow host streams its replacement.
+const HOST_REPORTS_TIMING = {
+  staleTimeMs: REPORTS_STALE_TIME_MS,
+  refetchOnMount: true,
+  gcTime: 30 * 60_000,
+} as const;
 const REPORTS_REFETCH_INTERVAL_MS = 5 * 60_000;
 // A failed report is asked for again this often; the daemon backs its own retries off from 30s.
 const FAILED_REPORTS_REFETCH_INTERVAL_MS = 60_000;
@@ -71,16 +86,17 @@ function usageDailyHistoryQueryKey(serverId: string) {
   return [...hostUsageQueryKey(serverId), "dailyHistory"] as const;
 }
 
-function dailyHistoryStorageKey(serverId: string) {
-  return `@paseo:usage-history:v1:${serverId}`;
+export function useSavedUsageAccounts(hosts: readonly UsageHost[]) {
+  return useLocalQueries<SavedAccount[]>(hosts.map((host) => savedAccountsQuery(host.serverId)));
 }
 
-function dailyHistoryQuery(serverId: string, isConnected: boolean) {
+function dailyHistoryQuery(serverId: string) {
   return {
     queryKey: usageDailyHistoryQueryKey(serverId),
     queryFn: () =>
       readValidatedJson(AsyncStorage, dailyHistoryStorageKey(serverId), UsageDailyHistorySchema),
-    enabled: !isConnected,
+    enabled: true,
+    gcTime: HOST_REPORTS_TIMING.gcTime,
     networkMode: "always" as const,
     dataShape: "value" as const,
     immutableWhen: (history: UsageDailyHistory | null) => history !== null,
@@ -90,7 +106,7 @@ function dailyHistoryQuery(serverId: string, isConnected: boolean) {
 
 export function useDailyHistories(hosts: readonly UsageHost[]) {
   return useLocalQueries<UsageDailyHistory | null>(
-    hosts.map((host) => dailyHistoryQuery(host.serverId, host.isConnected)),
+    hosts.map((host) => dailyHistoryQuery(host.serverId)),
   );
 }
 
@@ -154,11 +170,15 @@ async function streamReports(input: {
       // A streamed report is not a loaded list: `dataUpdatedAt` stays where the last finished list
       // set it, 0 before the first, so the sidebar knows the first list is still loading.
       const { dataUpdatedAt = 0 } = queryClient.getQueryState(queryKey) ?? {};
-      queryClient.setQueryData<UsageReportEntry[]>(
+      const currentReports = queryClient.setQueryData<UsageReportEntry[]>(
         queryKey,
         (current) => upsertReport(current, entry),
         { updatedAt: dataUpdatedAt },
       );
+      if (agentId === undefined) {
+        const accepted = currentReports?.find((item) => item.id === entry.id);
+        if (accepted) rememberHostUsage(queryClient, serverId, [accepted]);
+      }
     },
   );
   if (agentId === undefined && !signal?.aborted) {
@@ -167,16 +187,14 @@ async function streamReports(input: {
     void queryClient.cancelQueries({ queryKey: historyKey, exact: true }, { revert: false });
     queryClient.setQueryData<UsageDailyHistory | null>(historyKey, dailyUsage ?? null);
     if (dailyUsage) {
-      // Only persist daily aggregates. A failed collection can omit history entirely.
-      void AsyncStorage.setItem(dailyHistoryStorageKey(serverId), JSON.stringify(dailyUsage)).catch(
-        () => {
-          // Storage may be unavailable. The live history stays in the query cache.
-        },
-      );
+      // A failed collection can omit history entirely.
+      saveDailyHistory(serverId, JSON.stringify(dailyUsage));
     }
   }
   const normalized = forceRefresh ? reports.map(acknowledgeDeferredRefresh) : reports;
-  return settleReports(queryClient.getQueryData<UsageReportEntry[]>(queryKey), normalized);
+  const settled = settleReports(queryClient.getQueryData<UsageReportEntry[]>(queryKey), normalized);
+  if (agentId === undefined && !signal?.aborted) rememberHostUsage(queryClient, serverId, settled);
+  return settled;
 }
 
 async function listReports(
@@ -256,6 +274,7 @@ function useLiveUsageReports(serverId: string | null, enabled: boolean): void {
           queryClient.setQueryData<UsageReportEntry[]>(query.queryKey, next, {
             updatedAt: query.state.dataUpdatedAt,
           });
+          if (query.queryKey[2] === "reports") rememberHostUsage(queryClient, serverId, next);
         }
       },
     });
@@ -283,6 +302,12 @@ function supportsUsage(session: SessionState | undefined): boolean {
   return supportsUsageReports(session?.serverInfo?.features);
 }
 
+function hasManualReading(entry: UsageReportEntry) {
+  return (
+    entry.refresh === "manual" && (entry.report.status === "available" || !!entry.lastSuccessful)
+  );
+}
+
 async function refreshReports(queryClient: QueryClient, serverId: string): Promise<void> {
   await queryClient.fetchQuery({
     queryKey: usageReportsQueryKey(serverId),
@@ -292,12 +317,20 @@ async function refreshReports(queryClient: QueryClient, serverId: string): Promi
   });
 }
 
-function toQueryState(query: {
-  data: UsageReportEntry[] | undefined;
-  error: unknown;
-  isFetching: boolean;
-}): UsageQueryState {
-  return { data: query.data, error: query.error, isFetching: query.isFetching };
+function toQueryState(
+  query: {
+    data: UsageReportEntry[] | undefined;
+    error: unknown;
+    isFetching: boolean;
+  },
+  saved?: SavedAccount[],
+  showLive = true,
+): UsageQueryState {
+  return {
+    data: includeSavedAccounts(showLive ? query.data : undefined, saved),
+    error: query.error,
+    isFetching: query.isFetching,
+  };
 }
 
 /**
@@ -319,12 +352,12 @@ function useHostReportsQuery(
   const queryClient = useQueryClient();
   const host = serverId ?? "";
   return useHostQuery({
+    ...HOST_REPORTS_TIMING,
     ...timing,
     serverId,
     queryKey: usageReportsQueryKey(host),
     read: (client, { signal }) => listReports(client, queryClient, host, false, signal),
     dataShape: "value",
-    staleTimeMs: REPORTS_STALE_TIME_MS,
   });
 }
 
@@ -339,7 +372,10 @@ export function useHostUsage(serverId: string): {
   const isConnected = useHostRuntimeIsConnected(serverId);
   const isSupported = useSessionStore((state) => supportsUsage(state.sessions[serverId]));
   const query = useHostReportsQuery(serverId, { enabled: isSupported && setting.enabled });
-  const historyQuery = useLocalQuery(dailyHistoryQuery(serverId, isConnected));
+  const saved = useLocalQuery(savedAccountsQuery(serverId));
+  const state = toQueryState(query, saved.data, isSupported || !isConnected);
+  const now = useRelativeTimeTick({ enabled: !!state.data?.some(hasManualReading) });
+  const historyQuery = useLocalQuery(dailyHistoryQuery(serverId));
   useLiveUsageReports(serverId, isConnected && isSupported && setting.enabled);
   const mutation = useMutation({
     mutationKey: [...usageReportsQueryKey(serverId), "refresh"],
@@ -352,10 +388,11 @@ export function useHostUsage(serverId: string): {
   const view = resolveUsageView(
     {
       hostLabel,
+      now,
       enabled: setting.ready ? setting.enabled : undefined,
       isConnected,
       supportsUsage: isSupported,
-      query: toQueryState(query),
+      query: state,
       refreshState: variables === serverId ? resolveUsageRefresh(mutation) : "idle",
     },
     t,
@@ -379,11 +416,19 @@ export function useHostsUsage(hosts: UsageHost[]) {
       read: (client, { signal }) => listReports(client, queryClient, host.serverId, false, signal),
       enabled: host.supportsUsage && settings[index] === true,
       dataShape: "value",
-      staleTimeMs: REPORTS_STALE_TIME_MS,
+      ...HOST_REPORTS_TIMING,
     })),
   );
   // Subscribe to history independently: a history refresh can leave quota reports unchanged.
   const histories = useDailyHistories(hosts);
+  const saved = useSavedUsageAccounts(hosts);
+  const states = queries.map((query, index) => {
+    const host = hosts[index];
+    return toQueryState(query, saved[index].data, host.supportsUsage || !host.isConnected);
+  });
+  const now = useRelativeTimeTick({
+    enabled: states.some((state) => state.data?.some(hasManualReading)),
+  });
   const refreshHost = useCallback(
     (serverId: string) => {
       void refreshReports(queryClient, serverId).catch(() => undefined);
@@ -404,10 +449,11 @@ export function useHostsUsage(hosts: UsageHost[]) {
       view: resolveUsageView(
         {
           hostLabel: host.label,
+          now,
           enabled: settings[index],
           isConnected: host.isConnected,
           supportsUsage: host.supportsUsage,
-          query: toQueryState(query),
+          query: states[index],
           refreshState: resolveUsageRefresh({
             isPending: query.isFetching,
             isError: query.error !== null,
@@ -614,6 +660,7 @@ export function useReportRefresh(
       queryClient.setQueriesData<UsageReportEntry[]>({ queryKey }, (reports) =>
         reports ? replaceReport(reports, attempted.id, next) : reports,
       );
+      if (agentId === undefined && next) rememberHostUsage(queryClient, serverId, [next]);
     },
     onError: (_error, attempted) => {
       for (const query of queryClient.getQueryCache().findAll({ queryKey })) {

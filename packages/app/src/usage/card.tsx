@@ -33,11 +33,14 @@ import { isAntigravityGptWindow, resolveUsageReport, type UsageRefresh } from ".
 import { canPinBalance } from "./pinned";
 import { useReportRefresh } from "./queries";
 import { UsageSourceIcon } from "./source-icon";
-import type { UsageBalance, UsageReport, UsageReportEntry, UsageWindow } from "./types";
+import type { UsageBalance, UsageReportEntry, UsageWindow } from "./types";
 import { UsageWindowBar } from "./window-bar";
 import { useRelativeTimeTick } from "./use-relative-time-tick";
 
-function statusText(report: UsageReport, t: TFunction): string | null {
+function statusText(entry: UsageReportEntry, isConnected: boolean, t: TFunction): string | null {
+  if (!isConnected) return t("devices.status.offline");
+  if (entry.savedOnly) return t("providerUsage.status.unavailable");
+  const { report } = entry;
   if (report.status === "available" || report.status === "not_fetched") return null;
   return report.status === "error"
     ? t("providerUsage.status.readFailed")
@@ -82,9 +85,14 @@ export function UsageCard({
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { refresh, refreshState } = useReportRefresh(serverId, entry, agentId);
   // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
-  const showsFreshnessInline = revealsWithoutHover || !refreshable || entry.sourceId === "copilot";
+  const showsFreshnessInline =
+    revealsWithoutHover ||
+    !refreshable ||
+    entry.sourceId === "copilot" ||
+    entry.savedOnly === true ||
+    !isConnected;
   const usage = entry.report;
-  const status = statusText(usage, t);
+  const status = statusText(entry, isConnected, t);
   // A failure or acknowledged deferred refresh counts down to its retry time.
   const now = useRelativeTimeTick({
     enabled:
@@ -141,7 +149,7 @@ export function UsageCard({
             <Text style={styles.statusLabel}>{status}</Text>
           </View>
         ) : null}
-        {refreshable ? (
+        {refreshable && !entry.savedOnly ? (
           <UsageRefreshButton
             sourceName={sourceName}
             successfulAt={successfulAt}
@@ -200,8 +208,9 @@ function UsageCardBody({
       : windows;
   const rawFooter = entry.account.label ?? null;
   const footer = !display.showAccountEmail && rawFooter?.includes("@") ? null : rawFooter;
-  // A not-fetched report has no successful update to timestamp.
-  const showsFreshness = showsFreshnessInline && entry.report.status !== "not_fetched";
+  // Live error cards still report "No successful update", while saved accounts keep prior check times.
+  const showsFreshness =
+    showsFreshnessInline && (entry.report.status !== "not_fetched" || successfulAt !== null);
   return (
     <>
       {notice ? (

@@ -10,8 +10,31 @@ import {
   formatHistoryTokenUnit,
 } from "./history-card";
 import { useAgentUsageStrip, useHostsUsage, useReportRefresh } from "./queries";
+import { forgetHostUsage, recordQuota } from "./saved-accounts";
 import type { UsageReportEntry } from "./types";
 
+it("persists distinct observations and starts a new series after a quota reset", () => {
+  const at = Date.parse("2026-11-11T08:00:00Z");
+  const make = (offset: number, usedPct: number, reset = 5): UsageReportEntry => ({
+    sourceId: "codex",
+    id: "a",
+    account: {},
+    sourceLabel: "Codex",
+    fetchedAt: new Date(at + offset * 60_000).toISOString(),
+    report: {
+      status: "available",
+      windows: [
+        { id: "w", label: "5h", usedPct, resetsAt: new Date(at + reset * 3600_000).toISOString() },
+      ],
+    },
+  });
+  const entry = make(0, 10);
+  const first = { ...entry, quotaHistory: recordQuota(entry) };
+  expect(recordQuota(entry, first)).toHaveLength(1);
+  const second = { ...entry, quotaHistory: recordQuota(make(10, 15), first) };
+  expect(second.quotaHistory).toHaveLength(2);
+  expect(recordQuota(make(20, 2, 6), second).map((row) => row.used)).toEqual([2]);
+});
 const { listUsageReports, feed } = vi.hoisted(() => ({
   listUsageReports: vi.fn(),
   feed: { subscribe: vi.fn(), release: vi.fn(async () => {}) },
@@ -197,6 +220,68 @@ it("updates a standalone strip from a quota push and manual refresh without back
   }
 });
 
+it("reopens fresh host quotas without a request and shows cached rows during a later read", async () => {
+  vi.useFakeTimers();
+  const queries = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const host = { serverId: "host", label: "Host", isConnected: true, supportsUsage: true };
+  const entry: UsageReportEntry = {
+    id: "antigravity:work",
+    sourceId: "antigravity",
+    sourceLabel: "Antigravity",
+    account: { label: "work@example.com" },
+    fetchedAt: new Date().toISOString(),
+    report: {
+      status: "available",
+      windows: [{ id: "gemini-weekly", label: "Gemini", usedPct: 25 }],
+    },
+    refresh: "manual",
+  };
+  listUsageReports.mockReset().mockResolvedValue({ reports: [entry] });
+  function Panel() {
+    const { views, refresh } = useHostsUsage([host]);
+    const view = views[0]!.view;
+    const report = view.kind === "ready" ? view.reports[0] : undefined;
+    return (
+      <button type="button" onClick={refresh}>
+        {report?.account.label} {report?.report.status}
+      </button>
+    );
+  }
+  async function show(open: boolean) {
+    await act(async () =>
+      root.render(<QueryClientProvider client={queries}>{open && <Panel />}</QueryClientProvider>),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+  }
+  try {
+    await show(true);
+    await show(false);
+    await show(true);
+    expect(container.textContent).toBe("work@example.com available");
+    expect(listUsageReports).toHaveBeenCalledTimes(1);
+    await act(async () => container.querySelector("button")!.click());
+    expect(listUsageReports.mock.calls.map(([request]) => request.forceRefresh)).toEqual([
+      false,
+      true,
+    ]);
+    await show(false);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    listUsageReports.mockImplementationOnce(() => new Promise(() => {}));
+    await show(true);
+    expect(container.textContent).toBe("work@example.com not_fetched");
+    expect(listUsageReports).toHaveBeenCalledTimes(3);
+    expect(listUsageReports.mock.lastCall?.[0].forceRefresh).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    queries.clear();
+    vi.useRealTimers();
+  }
+});
+
 it("refreshes history with unchanged quota, clears unsupported history, and scopes hosts", async () => {
   vi.useFakeTimers();
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -307,6 +392,164 @@ it("restores each offline computer after restart and replaces its history on rec
     expect(container.textContent).toBe("125,-");
     await render(false);
     expect(container.textContent).toBe("125,-");
+  } finally {
+    await act(async () => root.unmount());
+    queries.clear();
+    vi.useRealTimers();
+  }
+});
+
+it("restores every host account without history, unions partial replies and forgets only a removed host", async () => {
+  vi.useFakeTimers();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const entry = (id: string): UsageReportEntry => ({
+    id,
+    sourceId: "codex",
+    sourceLabel: "Codex",
+    account: { label: id + "@example.com" },
+    fetchedAt: new Date().toISOString(),
+    report: { status: "available", windows: [{ id: "weekly", label: "Weekly", usedPct: 25 }] },
+  });
+  const first = entry("first");
+  const second: UsageReportEntry = {
+    ...entry("second"),
+    sourceId: "antigravity",
+    sourceLabel: "Antigravity",
+    refresh: "manual",
+    report: { status: "not_fetched" },
+  };
+  function Panel({ serverId, online }: { serverId: string; online: boolean }) {
+    const { views } = useHostsUsage([
+      { serverId, label: serverId, supportsUsage: online, isConnected: online },
+    ]);
+    const view = views[0]!.view;
+    return view.kind === "ready"
+      ? view.reports
+          .map((r) =>
+            [r.account.label, r.savedOnly, r.lastSuccessful?.report.windows[0]?.usedPct].join(":"),
+          )
+          .sort()
+          .join(",")
+      : view.kind;
+  }
+  async function restart(serverId: string, online: boolean) {
+    await act(async () => root.render(null));
+    queries.clear();
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Panel serverId={serverId} online={online} />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+  listUsageReports
+    .mockReset()
+    .mockImplementationOnce(async (_request, onReport) => {
+      onReport(first);
+      onReport(second);
+      throw new Error("Connection lost after streaming accounts");
+    })
+    .mockResolvedValueOnce({ reports: [entry("other")] })
+    .mockResolvedValueOnce({ reports: [{ ...first, account: {} }] })
+    .mockResolvedValueOnce({ reports: [] });
+  try {
+    await restart("one", true);
+    await restart("two", true);
+    await restart("one", false);
+    expect(container.textContent).toBe("first@example.com:true:25,second@example.com:true:");
+    await restart("one", true);
+    expect(container.textContent).toBe("first@example.com::,second@example.com:true:");
+    await restart("one", true);
+    expect(container.textContent).toBe("first@example.com:true:25,second@example.com:true:");
+    await act(async () => root.render(null));
+    await forgetHostUsage(queries, "one");
+    await restart("one", false);
+    expect(container.textContent).toBe("unavailable");
+    await restart("two", false);
+    expect(container.textContent).toBe("other@example.com:true:25");
+    expect(listUsageReports).toHaveBeenCalledTimes(4);
+  } finally {
+    await act(async () => root.unmount());
+    queries.clear();
+    vi.useRealTimers();
+  }
+});
+
+it("drops a saved account once a live report of the same source claims its provider instances", async () => {
+  vi.useFakeTimers();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const personal: UsageReportEntry = {
+    id: "claude:personal",
+    sourceId: "claude",
+    sourceLabel: "Claude",
+    account: { label: "personal@example.com" },
+    providerInstances: [{ id: "Claude", label: "Claude" }],
+    fetchedAt: new Date().toISOString(),
+    report: { status: "available", windows: [{ id: "weekly", label: "Weekly", usedPct: 20 }] },
+  };
+  const work: UsageReportEntry = {
+    id: "claude:work",
+    sourceId: "claude",
+    sourceLabel: "Claude",
+    account: { label: "work@example.com" },
+    providerInstances: [{ id: "Claude (Work)", label: "Claude (Work)" }],
+    fetchedAt: new Date().toISOString(),
+    report: { status: "available", windows: [{ id: "weekly", label: "Weekly", usedPct: 30 }] },
+  };
+  const merged: UsageReportEntry = {
+    ...personal,
+    providerInstances: [
+      { id: "Claude", label: "Claude" },
+      { id: "Claude (Work)", label: "Claude (Work)" },
+    ],
+  };
+  function Panel() {
+    const { views } = useHostsUsage([
+      { serverId: "merged-host", label: "merged-host", supportsUsage: true, isConnected: true },
+    ]);
+    const view = views[0]!.view;
+    return view.kind === "ready"
+      ? view.reports
+          .map((r) => r.id)
+          .sort()
+          .join(",")
+      : view.kind;
+  }
+  async function reload() {
+    await act(async () => root.render(null));
+    queries.clear();
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Panel />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+  listUsageReports
+    .mockReset()
+    .mockResolvedValueOnce({ reports: [personal, work] })
+    .mockResolvedValueOnce({ reports: [merged] })
+    .mockResolvedValueOnce({ reports: [merged] });
+  try {
+    await reload();
+    expect(container.textContent).toBe("claude:personal,claude:work");
+    await reload();
+    expect(container.textContent).toBe("claude:personal");
+    await reload();
+    expect(container.textContent).toBe("claude:personal");
+    await forgetHostUsage(queries, "merged-host");
   } finally {
     await act(async () => root.unmount());
     queries.clear();

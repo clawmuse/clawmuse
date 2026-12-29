@@ -38,7 +38,12 @@ import {
 } from "./runtime.js";
 export type { PluginRpcCaller };
 import type { PluginRuntimeSubscription } from "./runtime-subscription.js";
-import { BuiltinPluginLoader, type BuiltinPlugin } from "./builtin/index.js";
+import {
+  BuiltinPluginLoader,
+  bundledPluginCounterparts,
+  type BuiltinPlugin,
+  type BundledPluginCounterpart,
+} from "./builtin/index.js";
 import { startInPublishOrder } from "./publish-order.js";
 import type {
   PluginProviderInstallationMetadata,
@@ -478,10 +483,15 @@ export class PluginService {
       this.logger.fatal({ requiredPlugins: enabledRequired }, message);
       throw new Error(message);
     }
-    const enabledIds = Object.entries(this.sources(config.plugins))
+    const reconciled = await this.reconcileRetiredAndCounterparts({
+      reconcileDuplicates: config.pluginsEnabled === true,
+    });
+    for (const id of reconciled) this.notify(id);
+    const effectiveConfig = this.configStore.get();
+    const enabledIds = Object.entries(this.sources(effectiveConfig.plugins))
       .filter(([, source]) => source.enabled !== false)
       .map(([pluginId]) => pluginId);
-    await this.startBootPlugins(config.pluginsEnabled === true ? enabledIds : []);
+    await this.startBootPlugins(effectiveConfig.pluginsEnabled === true ? enabledIds : []);
     if (config.pluginsEnabled === true) {
       if (enabledRequired.length > 0) {
         const running = new Set(this.runtime.catalog().map((plugin) => plugin.id));
@@ -600,12 +610,25 @@ export class PluginService {
       assertPluginCompatibility({ ...manifest, version: this.daemonVersion, runtime: "daemon" });
       const pluginId = PluginIdSchema.parse(input.id ?? manifest.id);
       this.assertPluginIdNotReserved(pluginId);
-      if (this.configStore.get().plugins?.[pluginId]) {
-        throw new Error(
-          `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
-        );
+      const existing = this.configStore.get().plugins?.[pluginId];
+      if (existing) {
+        if (!this.isRetiredBundledSource(pluginId, existing)) {
+          throw new Error(
+            `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
+          );
+        }
+        if (existing.enabled !== false && existing.required === true) {
+          throw new Error(
+            `Cannot replace required plugin "${pluginId}". Clear its required flag or disable it first.`,
+          );
+        }
       }
-      await this.patchSource(pluginId, { source: "directory", path: directory, enabled: true });
+      const mutation = await this.patchSourceForInstall(pluginId, {
+        source: "directory",
+        path: directory,
+        enabled: true,
+      });
+      await this.stopReplacedAndCounterparts(pluginId, mutation);
       if (this.canPublish(pluginId)) await this.startConfigured(pluginId);
       this.notify(pluginId);
       const installed = await this.requireItem(pluginId);
@@ -643,15 +666,28 @@ export class PluginService {
         pluginPath: reference.pluginPath,
       });
       let pluginId: string;
+      const candidateRegistryId = candidate.record.registry?.id;
       try {
         await this.checkRequirements(candidate.directory);
         pluginId = PluginIdSchema.parse(input.id ?? candidate.defaultId);
         this.assertPluginIdNotReserved(pluginId);
-        if (this.configStore.get().plugins?.[pluginId]) {
-          throw new Error(
-            `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
-          );
+        const existing = this.configStore.get().plugins?.[pluginId];
+        if (existing) {
+          if (!this.isRetiredBundledSource(pluginId, existing)) {
+            throw new Error(
+              `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
+            );
+          }
+          if (existing.enabled !== false && existing.required === true) {
+            throw new Error(
+              `Cannot replace required plugin "${pluginId}". Clear its required flag or disable it first.`,
+            );
+          }
         }
+        this.assertCounterpartsNotRequired(
+          pluginId,
+          this.enabledCounterpartsFor(pluginId, this.sources(), candidateRegistryId),
+        );
         await runPluginBuild(candidate.directory, candidate.build, this.logger);
         candidate = await managedSources.place(pluginId, candidate);
         await this.validateCandidate(candidate);
@@ -660,19 +696,32 @@ export class PluginService {
         await managedSources.discard(candidate);
         throw error;
       }
-      await this.patchSource(pluginId, {
-        source: "directory",
-        path: candidate.directory,
-        enabled: true,
-      });
+      const mutation = await this.patchSourceForInstall(
+        pluginId,
+        {
+          source: "directory",
+          path: candidate.directory,
+          enabled: true,
+        },
+        candidateRegistryId,
+      );
       try {
+        await this.stopReplacedAndCounterparts(pluginId, mutation);
         if (this.canPublish(pluginId)) await this.startExplicit(pluginId, candidate.directory);
         managedSources.commit(pluginId, candidate.record);
       } catch (error) {
         await this.stopPlugin(pluginId);
-        await this.removeSource(pluginId);
+        if (mutation.replacedRetired) {
+          await this.patchSource(pluginId, mutation.replacedRetired);
+        } else {
+          await this.removeSource(pluginId);
+        }
         await managedSources.discard(candidate);
         this.errors.delete(pluginId);
+        if (mutation.replacedRetired?.enabled !== false && mutation.replacedRetired) {
+          if (this.canPublish(pluginId)) await this.startConfigured(pluginId);
+        }
+        await this.restoreInstallCounterparts(mutation);
         this.notify(pluginId);
         throw error;
       }
@@ -842,13 +891,14 @@ export class PluginService {
   async enablePlugin(pluginId: string): Promise<PluginListItem> {
     if (this.isConversationPlugin(pluginId)) return this.setConversationPlugin(pluginId, true);
     let required = false;
-    await this.patchSource(pluginId, (source) => {
+    const disabledCounterparts = await this.patchSourceDisablingCounterparts(pluginId, (source) => {
       required = source.required === true;
       return { ...source, enabled: true };
     });
     this.errors.delete(pluginId);
     const run = () =>
       this.enqueue(async () => {
+        await this.stopDisabledCounterparts(pluginId, disabledCounterparts);
         // Cancellation persistence uses the store queue, so it never waits behind a blocked start.
         await this.waitForPendingOperations(pluginId);
         const current = this.requireSource(pluginId);
@@ -1024,6 +1074,7 @@ export class PluginService {
     }
     void this.enqueue(async () => {
       this.globalStartsBlocked = false;
+      await this.reconcileRetiredAndCounterparts({ reconcileDuplicates: true });
       const sources = this.sources();
       await this.announceTogether(Object.keys(sources), (announceProviders) =>
         startInPublishOrder({
@@ -1563,6 +1614,15 @@ export class PluginService {
         enabled: configured[id]?.enabled === true,
       };
     }
+    for (const [id, directory] of this.builtinPlugins.retired ?? []) {
+      const existing = sources[id];
+      if (existing && this.isRetiredBundledSource(id, existing)) {
+        sources[id] = {
+          ...existing,
+          path: directory,
+        };
+      }
+    }
     return sources;
   }
 
@@ -1612,6 +1672,410 @@ export class PluginService {
         },
       };
     });
+  }
+
+  private isRetiredBundledSource(pluginId: string, source: PluginSource): boolean {
+    const retiredDir = this.builtinPlugins.retired?.get(pluginId);
+    if (!retiredDir) return false;
+    if (this.managedSources?.hasRecord(pluginId)) return false;
+    if (path.resolve(source.path) === path.resolve(retiredDir)) return true;
+    const segments = source.path.split(/[\\/]+/).filter(Boolean);
+    return segments.at(-1) === pluginId && segments.at(-2) === "builtin-plugins";
+  }
+
+  private findCounterpartGroup(
+    pluginId: string,
+    registryId?: string,
+  ): BundledPluginCounterpart | undefined {
+    const resolvedRegistryId = registryId ?? this.managedSources?.registryId(pluginId);
+    return bundledPluginCounterparts.find(
+      (group) =>
+        pluginId === group.bundledId ||
+        pluginId === group.standaloneId ||
+        resolvedRegistryId === group.registryId,
+    );
+  }
+
+  private enabledCounterpartsFor(
+    pluginId: string,
+    sources: Record<string, PluginSource>,
+    registryId?: string,
+  ): string[] {
+    const group = this.findCounterpartGroup(pluginId, registryId);
+    if (!group) return [];
+    return Object.entries(sources)
+      .filter(([candidateId, source]) => {
+        if (candidateId === pluginId || source.enabled === false) return false;
+        return this.findCounterpartGroup(candidateId) === group;
+      })
+      .map(([candidateId]) => candidateId)
+      .sort((left, right) => left.localeCompare(right));
+  }
+
+  private retiredCounterpartsFor(
+    pluginId: string,
+    configured: Record<string, PluginSource>,
+    registryId?: string,
+  ): string[] {
+    const group = this.findCounterpartGroup(pluginId, registryId);
+    if (!group) return [];
+    return Object.entries(configured)
+      .filter(([candidateId, source]) => {
+        if (candidateId === pluginId || source.required === true) return false;
+        return (
+          this.isRetiredBundledSource(candidateId, source) &&
+          this.findCounterpartGroup(candidateId) === group
+        );
+      })
+      .map(([candidateId]) => candidateId)
+      .sort((left, right) => left.localeCompare(right));
+  }
+
+  private assertCounterpartsNotRequired(
+    pluginId: string,
+    counterparts: readonly string[],
+    configured: Record<string, PluginSource> = this.configStore.get().plugins ?? {},
+  ): void {
+    const required = counterparts.filter(
+      (otherId) => configured[otherId]?.enabled !== false && configured[otherId]?.required === true,
+    );
+    if (required.length === 0) return;
+    throw new Error(
+      `Cannot enable "${pluginId}" while required counterpart plugin${required.length === 1 ? "" : "s"} ${required.join(", ")} ${required.length === 1 ? "is" : "are"} enabled. Clear the required flag or disable it first.`,
+    );
+  }
+
+  private needsRetiredOrCounterpartReconcile(
+    reconcileDuplicates: boolean,
+    configured: Record<string, PluginSource> = this.configStore.get().plugins ?? {},
+  ): boolean {
+    const allSources = this.sources(configured);
+    const enabledByGroup = new Map<BundledPluginCounterpart, number>();
+    for (const [id, source] of Object.entries(allSources)) {
+      if (source.enabled === false) {
+        const persisted = configured[id];
+        if (
+          persisted &&
+          persisted.required !== true &&
+          this.isRetiredBundledSource(id, persisted)
+        ) {
+          return true;
+        }
+        continue;
+      }
+      const group = this.findCounterpartGroup(id);
+      if (!group) continue;
+      const nextCount = (enabledByGroup.get(group) ?? 0) + 1;
+      if (nextCount > 1 && reconcileDuplicates) return true;
+      enabledByGroup.set(group, nextCount);
+    }
+    for (const [id, source] of Object.entries(configured)) {
+      if (source.required === true || !this.isRetiredBundledSource(id, source)) continue;
+      const group = this.findCounterpartGroup(id);
+      if (group && (enabledByGroup.get(group) ?? 0) > 1) return true;
+    }
+    return false;
+  }
+
+  private collectEnabledCounterpartGroups(
+    allSources: Record<string, PluginSource>,
+  ): Map<BundledPluginCounterpart, string[]> {
+    const groups = new Map<BundledPluginCounterpart, string[]>();
+    for (const [id, source] of Object.entries(allSources)) {
+      if (source.enabled === false) continue;
+      const group = this.findCounterpartGroup(id);
+      if (!group) continue;
+      const members = groups.get(group) ?? [];
+      members.push(id);
+      groups.set(group, members);
+    }
+    return groups;
+  }
+
+  private pruneRetiredBundledEntries(
+    configured: Record<string, PluginSource>,
+    nextPlugins: Record<string, PluginSource>,
+    enabledGroups: Map<BundledPluginCounterpart, string[]>,
+    winners: Map<string, string>,
+  ): string[] {
+    const pruned: string[] = [];
+    for (const [id, source] of Object.entries(configured)) {
+      if (source.required === true || !this.isRetiredBundledSource(id, source)) continue;
+      const group = this.findCounterpartGroup(id);
+      const enabledOthers = group
+        ? (enabledGroups.get(group) ?? []).filter((candidate) => candidate !== id)
+        : [];
+      if (source.enabled !== false && enabledOthers.length === 0) continue;
+      delete nextPlugins[id];
+      pruned.push(id);
+      if (enabledOthers[0]) winners.set(id, enabledOthers[0]);
+      if (group) enabledGroups.set(group, enabledOthers);
+    }
+    return pruned;
+  }
+
+  private disableDuplicateCounterpartEntries(
+    configured: Record<string, PluginSource>,
+    allSources: Record<string, PluginSource>,
+    nextPlugins: Record<string, PluginSource>,
+    enabledGroups: Map<BundledPluginCounterpart, string[]>,
+    winners: Map<string, string>,
+  ): string[] {
+    const disabled: string[] = [];
+    const isRequired = (id: string) => configured[id]?.required === true;
+    for (const [group, members] of enabledGroups) {
+      if (members.length <= 1) continue;
+      const sorted = [...members].sort((left, right) => left.localeCompare(right));
+      const winner =
+        sorted.find(isRequired) ??
+        sorted.find((id) => id === group.standaloneId) ??
+        sorted.find((id) => id !== group.bundledId) ??
+        sorted[0]!;
+      for (const id of sorted) {
+        if (id === winner || isRequired(id)) continue;
+        const source = allSources[id];
+        if (!source) continue;
+        const { required: _ignored, ...rest } = source;
+        nextPlugins[id] = { ...rest, enabled: false };
+        disabled.push(id);
+        winners.set(id, winner);
+      }
+    }
+    return disabled;
+  }
+
+  /**
+   * Prunes retired bundled entries that are disabled or superseded by an enabled standalone copy,
+   * and disables any remaining non-required duplicate counterparts when `reconcileDuplicates` is
+   * set. Keeps an active legacy bundled entry running if no standalone copy has replaced it yet.
+   */
+  private async reconcileRetiredAndCounterparts(options: {
+    reconcileDuplicates: boolean;
+  }): Promise<string[]> {
+    if (!this.needsRetiredOrCounterpartReconcile(options.reconcileDuplicates)) return [];
+    let pruned: string[] = [];
+    let disabled: string[] = [];
+    let winners = new Map<string, string>();
+    await this.configStore.patch((current) => {
+      const configured = current.plugins ?? {};
+      const allSources = this.sources(configured);
+      const nextPlugins: Record<string, PluginSource> = { ...configured };
+      const nextWinners = new Map<string, string>();
+      const enabledGroups = this.collectEnabledCounterpartGroups(allSources);
+      const nextPruned = this.pruneRetiredBundledEntries(
+        configured,
+        nextPlugins,
+        enabledGroups,
+        nextWinners,
+      );
+      const nextDisabled = options.reconcileDuplicates
+        ? this.disableDuplicateCounterpartEntries(
+            configured,
+            allSources,
+            nextPlugins,
+            enabledGroups,
+            nextWinners,
+          )
+        : [];
+      pruned = nextPruned;
+      disabled = nextDisabled;
+      winners = nextWinners;
+      return nextPruned.length > 0 || nextDisabled.length > 0 ? { plugins: nextPlugins } : {};
+    });
+    for (const id of pruned) {
+      this.errors.delete(id);
+      this.logger.info(
+        { retiredPluginId: id, activePluginId: winners.get(id) },
+        "Removed retired bundled plugin entry",
+      );
+    }
+    for (const id of disabled) {
+      this.errors.delete(id);
+      this.logger.warn(
+        { disabledPluginId: id, activePluginId: winners.get(id) },
+        "Disabled duplicate counterpart plugin so bundled and standalone copies do not collide",
+      );
+    }
+    return [...pruned, ...disabled];
+  }
+
+  private async patchSourceForInstall(
+    pluginId: string,
+    nextSource: PluginSource,
+    registryId?: string,
+  ): Promise<{
+    replacedRetired: PluginSource | null;
+    removedRetired: Array<{ id: string; previous: PluginSource }>;
+    disabled: string[];
+  }> {
+    let replacedRetired: PluginSource | null = null;
+    let removedRetired: Array<{ id: string; previous: PluginSource }> = [];
+    let disabled: string[] = [];
+    await this.configStore.patch((current) => {
+      const configured = current.plugins ?? {};
+      const existingSameId = configured[pluginId];
+      if (existingSameId) {
+        if (!this.isRetiredBundledSource(pluginId, existingSameId)) {
+          throw new Error(
+            `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
+          );
+        }
+        if (existingSameId.enabled !== false && existingSameId.required === true) {
+          throw new Error(
+            `Cannot replace required plugin "${pluginId}". Clear its required flag or disable it first.`,
+          );
+        }
+      }
+      const allSources = this.sources(configured);
+      const enabledCounterparts = this.enabledCounterpartsFor(pluginId, allSources, registryId);
+      this.assertCounterpartsNotRequired(pluginId, enabledCounterparts, configured);
+      const retiredCounterpartIds = new Set(
+        this.retiredCounterpartsFor(pluginId, configured, registryId),
+      );
+
+      const nextPlugins: Record<string, PluginSource> = {
+        ...configured,
+        [pluginId]: nextSource,
+      };
+      const nextRemovedRetired: Array<{ id: string; previous: PluginSource }> = [];
+      for (const otherId of retiredCounterpartIds) {
+        const previous = configured[otherId];
+        if (!previous) continue;
+        delete nextPlugins[otherId];
+        nextRemovedRetired.push({ id: otherId, previous });
+      }
+      const nextDisabled: string[] = [];
+      for (const otherId of enabledCounterparts) {
+        if (retiredCounterpartIds.has(otherId)) continue;
+        const otherSource = allSources[otherId];
+        if (!otherSource) continue;
+        const { required: _ignored, ...rest } = otherSource;
+        nextPlugins[otherId] = { ...rest, enabled: false };
+        nextDisabled.push(otherId);
+      }
+      replacedRetired = existingSameId ?? null;
+      removedRetired = nextRemovedRetired;
+      disabled = nextDisabled;
+      return { plugins: nextPlugins };
+    });
+    return { replacedRetired, removedRetired, disabled };
+  }
+
+  private async stopReplacedAndCounterparts(
+    activePluginId: string,
+    mutation: {
+      replacedRetired: PluginSource | null;
+      removedRetired: ReadonlyArray<{ id: string; previous: PluginSource }>;
+      disabled: readonly string[];
+    },
+  ): Promise<void> {
+    if (mutation.replacedRetired) {
+      await this.stopPlugin(activePluginId);
+    }
+    const removedIds = mutation.removedRetired
+      .map(({ id }) => id)
+      .filter((otherId) => !this.sources()[otherId]);
+    if (removedIds.length > 0) {
+      await Promise.all(removedIds.map((otherId) => this.stopPlugin(otherId)));
+      for (const otherId of removedIds) {
+        this.errors.delete(otherId);
+        this.logger.info(
+          { retiredPluginId: otherId, activePluginId },
+          "Removed retired bundled counterpart plugin after installing standalone package",
+        );
+        this.notify(otherId);
+      }
+    }
+    await this.stopDisabledCounterparts(activePluginId, mutation.disabled);
+  }
+
+  private async restoreInstallCounterparts(mutation: {
+    removedRetired: ReadonlyArray<{ id: string; previous: PluginSource }>;
+    disabled: readonly string[];
+  }): Promise<void> {
+    for (const { id, previous } of mutation.removedRetired) {
+      try {
+        await this.patchSource(id, previous);
+        if (previous.enabled !== false && this.canPublish(id)) await this.startConfigured(id);
+      } catch (restoreError) {
+        this.logger.warn(
+          { err: restoreError, pluginId: id },
+          "Failed to restore retired bundled counterpart after failed install",
+        );
+      } finally {
+        this.notify(id);
+      }
+    }
+    await this.restoreDisabledCounterparts(mutation.disabled);
+  }
+
+  private async patchSourceDisablingCounterparts(
+    pluginId: string,
+    update: PluginSource | ((source: PluginSource) => PluginSource),
+    registryId?: string,
+  ): Promise<string[]> {
+    let disabledCounterparts: string[] = [];
+    await this.configStore.patch((current) => {
+      const configured = current.plugins ?? {};
+      const allSources = this.sources(configured);
+      const source = allSources[pluginId];
+      if (typeof update === "function" && !source) {
+        throw new Error(`Plugin is not configured: ${pluginId}`);
+      }
+      const nextSource = typeof update === "function" ? update(source!) : update;
+      const counterparts =
+        nextSource.enabled !== false
+          ? this.enabledCounterpartsFor(pluginId, allSources, registryId)
+          : [];
+      this.assertCounterpartsNotRequired(pluginId, counterparts, configured);
+      const nextPlugins: Record<string, PluginSource> = {
+        ...configured,
+        [pluginId]: nextSource,
+      };
+      for (const otherId of counterparts) {
+        const otherSource = allSources[otherId];
+        if (!otherSource) continue;
+        const { required: _ignored, ...rest } = otherSource;
+        nextPlugins[otherId] = { ...rest, enabled: false };
+      }
+      disabledCounterparts = counterparts;
+      return { plugins: nextPlugins };
+    });
+    return disabledCounterparts;
+  }
+
+  private async stopDisabledCounterparts(
+    activePluginId: string,
+    counterparts: readonly string[],
+  ): Promise<void> {
+    if (counterparts.length === 0) return;
+    const toStop = counterparts.filter((otherId) => this.sources()[otherId]?.enabled === false);
+    if (toStop.length === 0) return;
+    await Promise.all(toStop.map((otherId) => this.stopPlugin(otherId)));
+    for (const otherId of toStop) {
+      this.errors.delete(otherId);
+      this.logger.info(
+        { disabledPluginId: otherId, activePluginId },
+        "Disabled counterpart plugin to prevent duplicate hook or tool collisions",
+      );
+      this.notify(otherId);
+    }
+  }
+
+  private async restoreDisabledCounterparts(counterparts: readonly string[]): Promise<void> {
+    for (const otherId of counterparts) {
+      try {
+        await this.patchSource(otherId, (source) => ({ ...source, enabled: true }));
+        if (this.canPublish(otherId)) await this.startConfigured(otherId);
+      } catch (restoreError) {
+        this.logger.warn(
+          { err: restoreError, pluginId: otherId },
+          "Failed to restore counterpart plugin after failed install",
+        );
+      } finally {
+        this.notify(otherId);
+      }
+    }
   }
 
   private async removeSource(pluginId: string): Promise<void> {

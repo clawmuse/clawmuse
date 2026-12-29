@@ -10,6 +10,7 @@ import type { UsageDisplay } from "./display";
 import { UsageHistoryCard } from "./history-card";
 import type { UsageView } from "./types";
 import { UsageSection } from "./usage-section";
+import { UsageWidgetOverview } from "./widget-overview";
 
 // Day 8 of the window (2026-10-20) is the spike under test: 180M tokens, a reported cost, and a
 // model mix (67% sol / 33% opus) that differs from the 30-day aggregate (39% / 61%) so the day
@@ -393,6 +394,56 @@ it("splits quota cards and token usage into separate tabs", async () => {
   expect(view.getByTestId("usage-history-range-30").getAttribute("aria-selected")).toBe("true");
 });
 
+it("drills from project to session and switches cost, heatmap and quota forecast views", async () => {
+  const history = buildHistory();
+  const day = history.days.at(-1)!;
+  history.insights = {
+    collectedAt: Date.now(),
+    months: [{ month: day.slice(0, 7), tokens: 100, uncached: 25 }],
+    activity: [
+      {
+        day,
+        hour: 9,
+        harness: "codex",
+        name: "GPT-5.4",
+        session: "abcdef01",
+        project: "sample-repo",
+        tokens: 100,
+        calls: 1,
+        parts: [15, 10, 75, 0],
+      },
+    ],
+  };
+  const client = new QueryClient();
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <UsageSection
+          serverId="local"
+          title="Usage"
+          view={emptyQuotaView}
+          dailyUsage={history}
+          display={stubDisplay}
+          onRefresh={noopRefresh}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  const view = within(container);
+  const click = async (id: string) => act(async () => view.getByTestId(id).click());
+  await click("usage-view-tab-usage");
+  expect(view.getByTestId("usage-heatmap")).toBeTruthy();
+  expect(view.getByTestId("usage-hourly").textContent).toContain("API estimate");
+  await click("usage-view-tab-sessions");
+  await click("usage-net");
+  expect(view.getByTestId("usage-ranking").textContent).toContain("25 Token");
+  await click("ranking-projects");
+  await act(async () => view.getByText("1. sample-repo").click());
+  expect(view.getByTestId("usage-ranking").textContent).toContain("#abcdef01");
+  await click("usage-view-tab-forecast");
+  expect(view.getByTestId("usage-forecast")).toBeTruthy();
+});
+
 const emptyQuotaView: UsageView = {
   kind: "ready",
   reports: [],
@@ -700,6 +751,123 @@ it("toggles account email visibility from the overview button while preserving s
     "dev@example.com",
   );
   expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
+});
+
+it("keeps Antigravity accounts in the all-host overview when a manual reading expires or only GPT remains", async () => {
+  container.style.width = "340px";
+  const queryClient = new QueryClient();
+  const account = (id: string, email: string, windowId?: string): UsageView => ({
+    ...emptyQuotaView,
+    reports: [
+      {
+        id: `antigravity:${id}`,
+        sourceId: "antigravity",
+        sourceLabel: "Antigravity",
+        account: { label: email },
+        refresh: "manual",
+        fetchedAt: new Date(Date.now()).toISOString(),
+        report: windowId
+          ? { status: "available", windows: [{ id: windowId, label: windowId, usedPct: 100 }] }
+          : { status: "not_fetched" },
+      },
+    ],
+  });
+  const views = [
+    { host: { serverId: "a", label: "Mac" }, view: account("a", "shared@example.com") },
+    {
+      host: { serverId: "b", label: "Win" },
+      view: account("b", "shared@example.com", "gemini-weekly"),
+    },
+    { host: { serverId: "c", label: "Linux" }, view: account("c", "expired@example.com") },
+    {
+      host: { serverId: "d", label: "Work" },
+      view: account("d", "limited@example.com", "3p-weekly"),
+    },
+  ];
+  const render = (display: UsageDisplay) =>
+    act(() =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <UsageWidgetOverview allHosts views={views} display={display} />
+        </QueryClientProvider>,
+      ),
+    );
+  render(stubDisplay);
+  const overview = within(container).getByTestId("usage-widget-overview");
+  expect(within(overview).getAllByText("shared@example.com")).toHaveLength(1);
+  expect(within(overview).getByText("expired@example.com")).toBeTruthy();
+  expect(within(overview).getByText("limited@example.com")).toBeTruthy();
+  expect(within(overview).getAllByTestId("usage-overview-refresh-account")).toHaveLength(2);
+  expect(overview.scrollWidth).toBeLessThanOrEqual(overview.clientWidth);
+  render({ ...stubDisplay, showAntigravityGpt: true, showAccountEmail: false });
+  expect(overview.textContent).not.toContain("@");
+  expect(within(overview).getAllByTestId("usage-overview-refresh-account")).toHaveLength(1);
+  await act(async () => within(overview).getByTestId("usage-overview-filter-chatgpt").click());
+  expect(within(overview).queryByTestId("usage-overview-refresh-account")).toBeNull();
+});
+
+it("lists offline and unavailable accounts across providers without inventing quotas", async () => {
+  await i18n.changeLanguage("zh-CN");
+  const client = new QueryClient();
+  const base = {
+    fetchedAt: new Date(Date.now()).toISOString(),
+    report: { status: "not_fetched" as const },
+    savedOnly: true as const,
+  };
+  const view: UsageView = {
+    ...emptyQuotaView,
+    reports: [
+      {
+        ...base,
+        id: "claude:a",
+        sourceId: "claude",
+        sourceLabel: "Claude",
+        account: { label: "claude@example.com" },
+        lastSuccessful: {
+          fetchedAt: base.fetchedAt,
+          report: {
+            status: "available",
+            windows: [{ id: "weekly", label: "Weekly", usedPct: 25 }],
+          },
+        },
+      },
+      {
+        ...base,
+        id: "codex:b",
+        sourceId: "codex",
+        sourceLabel: "Codex",
+        account: { label: "codex@example.com" },
+      },
+      {
+        ...base,
+        id: "antigravity:c",
+        sourceId: "antigravity",
+        sourceLabel: "Antigravity",
+        account: { label: "agy@example.com" },
+        report: { status: "unavailable", problem: { kind: "rejected", status: 401 } },
+      },
+    ],
+  };
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <UsageWidgetOverview
+          allHosts
+          views={[{ host: { serverId: "desk", label: "Desk", isConnected: false }, view }]}
+          display={stubDisplay}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  const overview = within(container).getByTestId("usage-widget-overview");
+  for (const name of ["claude", "codex", "agy"])
+    expect(overview.textContent).toContain(name + "@example.com");
+  expect(overview.textContent).toContain("离线");
+  expect(within(overview).getAllByTestId("usage-overview-bar")).toHaveLength(1);
+  expect(within(overview).queryByTestId("usage-overview-refresh-account")).toBeNull();
+  await act(async () => within(overview).getByTestId("usage-overview-filter-chatgpt").click());
+  expect(overview.textContent).toContain("codex@example.com");
+  expect(overview.textContent).not.toContain("claude@example.com");
 });
 
 it("hides Antigravity Claude/GPT quota by default and toggles visibility from the overview button", async () => {

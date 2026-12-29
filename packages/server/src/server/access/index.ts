@@ -685,6 +685,36 @@ export class AccessService {
     return policy.mode === "protected" || (policy.relayRequiresAuth && transport === "relay");
   }
 
+  listActiveCredentialIds(): string[] {
+    return this.store.listActiveCredentialIds();
+  }
+
+  /** Recheck the stored grant without falling back to password enrollment or open access. */
+  async resolveEnrolledDeviceHello(
+    hello: WSHelloMessage,
+    proof?: AccessDeviceProof,
+  ): Promise<AccessHelloAnswer> {
+    const refusal = {
+      kind: "rejected",
+      reason: "device_authorization_required",
+      authMethod: "device_key",
+    } as const;
+    if (
+      !hello.device ||
+      hello.invite !== undefined ||
+      (hello.auth && hello.auth.kind !== "password")
+    ) {
+      return refusal;
+    }
+    if (!proof) return this.challengeDevice(hello, hello.device, this.getPasswordVersion());
+    if (hello.auth && this.hasHostPassword()) {
+      const rejected = await this.refuseWrongPassword(hello.auth);
+      if (rejected) return rejected;
+    }
+    const signIn = this.findSignIn(proof.device);
+    return signIn ? this.refuseIfPasswordChanged(signIn, hello, proof.passwordVersion) : refusal;
+  }
+
   /** The sign-in stored for a device key, admitted or refused because it was removed. */
   private findSignIn(provenDevice: ProvenDeviceIdentity): AccessHelloResolution | null {
     const signIn = this.store.resolveCredentialByPublicKey(provenDevice.publicKeyB64);

@@ -134,6 +134,14 @@ export class ManagedPluginSources {
     };
   }
 
+  hasRecord(pluginId: string): boolean {
+    return Object.hasOwn(this.records, pluginId);
+  }
+
+  registryId(pluginId: string): string | undefined {
+    return this.records[pluginId]?.registry?.id;
+  }
+
   async describe(pluginId: string, configuredPath: string): Promise<PluginInstallation> {
     if (!this.records[pluginId])
       return { identity: { kind: "directory", path: path.resolve(configuredPath) } };

@@ -1662,7 +1662,7 @@ export const ru: TranslationResources = {
       hostFilter: {
         label: "Хост",
         all: "Все хосты",
-        allShort: "Все",
+        allShort: "Хосты",
         selectOnly: "Показать только этот хост",
         addToFilter: "Добавить в фильтр",
         removeFromFilter: "Убрать из фильтра",
@@ -1683,6 +1683,14 @@ export const ru: TranslationResources = {
       projectFilter: {
         label: "Проект",
         all: "Все проекты",
+        allShort: "Проекты",
+        selectOnly: "Показать только этот проект",
+        addToFilter: "Добавить в фильтр",
+        removeFromFilter: "Убрать из фильтра",
+        shownCount: "Показано проектов: {{count}}",
+        clear: "Сбросить",
+        running: "Выполняется: {{count}}",
+        needsInput: "Ждёт вашего ответа",
       },
     },
     filterEmpty: {

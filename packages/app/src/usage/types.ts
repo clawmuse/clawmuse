@@ -4,6 +4,9 @@ import type {
 } from "@getpaseo/protocol/messages";
 
 export interface UsageReportEntry extends WireUsageReportEntry {
+  quotaHistory?: { at: number; reset: string; id: string; used: number }[];
+  /** Only the device's saved roster knows this account at the moment. */
+  savedOnly?: true;
   /** A refresh failed while this reading was cached. */
   forecastStale?: true;
   /** The user explicitly refreshed this report while its automatic refresh was deferred. */

@@ -1,6 +1,15 @@
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { MoreVertical, Pause, Pencil, Play, RotateCw, Trash2 } from "@/components/icons/app-icons";
+import {
+  ChevronDown,
+  ChevronRight,
+  MoreVertical,
+  Pause,
+  Pencil,
+  Play,
+  RotateCw,
+  Trash2,
+} from "@/components/icons/app-icons";
 import { useCallback, useState, type ReactElement } from "react";
 import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -27,10 +36,13 @@ import {
   scheduleProductName,
 } from "@/utils/schedule-format";
 import { useTimeAgo } from "@/hooks/use-time-ago";
+import { resolveScheduleHistoryCopy } from "@/schedules/schedule-run-history";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 
 // Themed lucide wrappers — module-scope so only the icon re-renders on theme
 // change (never call useUnistyles in render). See docs/unistyles.md.
+const ThemedChevronDown = withUnistyles(ChevronDown);
+const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedPencil = withUnistyles(Pencil);
 const ThemedPause = withUnistyles(Pause);
 const ThemedPlay = withUnistyles(Play);
@@ -44,6 +56,8 @@ const destructiveColorMapping = (theme: Theme) => ({ color: theme.colors.destruc
 
 const MENU_ICON_SIZE = 14;
 const PROVIDER_ICON_SIZE = 16;
+const EXPANDED_ACCESSIBILITY_STATE = { expanded: true } as const;
+const COLLAPSED_ACCESSIBILITY_STATE = { expanded: false } as const;
 
 // Pending flags for each action so the parent table can wire a mutation hook
 // and the row reflects in-flight state without owning the mutation itself.
@@ -77,6 +91,10 @@ interface ScheduleRowProps extends ScheduleRowActions {
   singleHost?: boolean;
   pending?: ScheduleRowPending;
   isFirst: boolean;
+  /** Whether the inline execution history panel beneath this row is expanded. */
+  expanded?: boolean;
+  /** Toggles the execution history panel when the row is pressed. */
+  onToggleExpand?: () => void;
 }
 
 function stateBadge(
@@ -178,8 +196,9 @@ function ProviderGlyph({
 
 /**
  * One schedule, rendered as a settings-style card row: provider glyph + title,
- * a muted secondary line (model · cadence · next run), a StatusBadge, and the
- * kebab menu that owns every row action. Tapping the row opens the editor.
+ * a muted secondary line (model · cadence · next run), a StatusBadge, expand
+ * chevron, and the kebab menu that owns every row action. Tapping the row
+ * toggles its inline execution history panel.
  *
  * Hover lives on the outer plain View (docs/hover.md): the inner Pressable owns
  * press, the nested kebab Pressable never fights it, and the row background
@@ -195,13 +214,15 @@ export function ScheduleRow({
   singleHost,
   pending,
   isFirst,
+  expanded = false,
+  onToggleExpand,
   onEdit,
   onPause,
   onResume,
   onRunNow,
   onDelete,
 }: ScheduleRowProps): ReactElement {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
@@ -209,8 +230,28 @@ export function ScheduleRow({
 
   const title = resolveScheduleTitle(schedule, t);
   const productName = scheduleProductName(schedule, t);
+  const historyCopy = resolveScheduleHistoryCopy(i18n.resolvedLanguage ?? i18n.language);
   const badge = stateBadge(state, t);
   const canRun = schedule.target.type === "new-agent" && (state === "active" || state === "paused");
+  const handleRowPress = onToggleExpand ?? onEdit;
+  let rowAccessibilityLabel: string;
+  if (onToggleExpand) {
+    rowAccessibilityLabel = expanded
+      ? historyCopy.collapseLabel(title)
+      : historyCopy.expandLabel(title);
+  } else {
+    rowAccessibilityLabel = t("schedules.actions.editLabel", {
+      product: productName.toLowerCase(),
+      title,
+    });
+  }
+  let rowAccessibilityState:
+    | typeof EXPANDED_ACCESSIBILITY_STATE
+    | typeof COLLAPSED_ACCESSIBILITY_STATE
+    | undefined;
+  if (onToggleExpand) {
+    rowAccessibilityState = expanded ? EXPANDED_ACCESSIBILITY_STATE : COLLAPSED_ACCESSIBILITY_STATE;
+  }
 
   const rowStyle = useCallback(
     ({ pressed }: PressableStateCallbackType) => [
@@ -230,12 +271,10 @@ export function ScheduleRow({
     >
       <Pressable
         style={rowStyle}
-        onPress={onEdit}
+        onPress={handleRowPress}
         accessibilityRole="button"
-        accessibilityLabel={t("schedules.actions.editLabel", {
-          product: productName.toLowerCase(),
-          title,
-        })}
+        accessibilityState={rowAccessibilityState}
+        accessibilityLabel={rowAccessibilityLabel}
         testID={`schedule-row-${schedule.id}`}
       >
         <View style={styles.main}>
@@ -260,6 +299,15 @@ export function ScheduleRow({
 
         <View style={styles.trailing}>
           <StatusBadge label={badge.label} variant={badge.variant} />
+          {onToggleExpand ? (
+            <View style={styles.expandChevron} pointerEvents="none">
+              {expanded ? (
+                <ThemedChevronDown size={MENU_ICON_SIZE} uniProps={mutedColorMapping} />
+              ) : (
+                <ThemedChevronRight size={MENU_ICON_SIZE} uniProps={mutedColorMapping} />
+              )}
+            </View>
+          ) : null}
           <ScheduleKebabMenu
             schedule={schedule}
             canRun={canRun}
@@ -479,6 +527,12 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  expandChevron: {
+    width: 16,
+    height: 16,
+    alignItems: "center",
+    justifyContent: "center",
   },
   kebabTrigger: {
     padding: theme.spacing[1],

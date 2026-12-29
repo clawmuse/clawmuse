@@ -334,6 +334,33 @@ export interface UsageQueryState {
   isFetching: boolean;
 }
 
+// The host list outlives the daemon's five-minute manual readings. Only confirmed stops
+// stay useful until reset. Never put the projected result back into the query cache.
+export const MANUAL_READING_TTL_MS = 5 * 60_000;
+
+function currentHostReport(entry: UsageReportEntry, now: number): UsageReportEntry {
+  if (entry.sourceId !== "antigravity" || entry.refresh !== "manual") return entry;
+  const snapshot = resolveUsageSnapshot(entry);
+  if (!snapshot) return entry;
+  const fresh = now - Date.parse(snapshot.successfulAt) < MANUAL_READING_TTL_MS;
+  const windows = snapshot.report.windows.filter((window) => {
+    const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    if (reset <= now) return false;
+    return fresh || (usedPercent(window) === 100 && reset > now);
+  });
+  if (windows.length === snapshot.report.windows.length) return entry;
+  const report = { ...snapshot.report, windows };
+  if (snapshot.retained) {
+    return {
+      ...entry,
+      lastSuccessful: windows.length ? { fetchedAt: snapshot.successfulAt, report } : undefined,
+    };
+  }
+  return windows.length
+    ? { ...entry, report }
+    : { ...entry, successfulAt: undefined, report: { status: "not_fetched" } };
+}
+
 export function resolveUsageView(
   input: {
     enabled?: boolean;
@@ -342,11 +369,12 @@ export function resolveUsageView(
     supportsUsage: boolean;
     query: UsageQueryState | undefined;
     refreshState?: UsageRefresh;
+    now?: number;
   },
   t: TFunction = i18n.t,
 ): UsageView {
   const { hostLabel, isConnected, supportsUsage, query, refreshState } = input;
-  if (isConnected && !supportsUsage) {
+  if (isConnected && !supportsUsage && !query?.data?.some((entry) => entry.savedOnly)) {
     return {
       kind: "unavailable",
       message: t("providerUsage.hostUpgradeRequired", { host: hostLabel }),
@@ -356,9 +384,10 @@ export function resolveUsageView(
     return { kind: "off", message: t("providerUsage.off", { host: hostLabel }) };
   }
   if (query?.data) {
+    const now = input.now ?? Date.now();
     return {
       kind: "ready",
-      reports: query.data,
+      reports: query.data.map((entry) => currentHostReport(entry, now)),
       isRefreshing: query.isFetching || refreshState === "pending",
       refreshFailed: refreshState === "failed",
     };
@@ -568,6 +597,7 @@ function usageNotice(
   t: TFunction,
   now: number,
 ): string | null {
+  if (entry.savedOnly) return null;
   if (entry.report.status === "not_fetched") {
     return t("providerUsage.notFetched", { source: entry.sourceLabel });
   }

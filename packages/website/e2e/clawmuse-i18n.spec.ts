@@ -284,20 +284,17 @@ test("phone scaling and voice waveform work under the production content securit
   await demo.getByRole("button", { name: "暂停转写", exact: true }).click();
   await expect(demo.locator(".demo-waveform i").first()).toHaveCSS("height", "7px");
   await expect(demo.locator(".demo-waveform i").nth(5)).toHaveCSS("height", "28px");
+  await expect(page.locator('script[src="/ga-init.js"]')).toHaveCount(1);
   await expect
     .poll(() =>
-      page
-        .locator('script[src="https://www.googletagmanager.com/gtag/js?id=G-DLXRL4ECV5"]')
-        .count(),
+      page.evaluate(
+        () => (window as unknown as { __clawmuseGaActive?: boolean }).__clawmuseGaActive,
+      ),
     )
-    .toBe(1);
-  expect(
-    await page.evaluate(
-      () =>
-        Array.isArray((window as unknown as { dataLayer?: unknown[] }).dataLayer) &&
-        (window as unknown as { dataLayer: unknown[] }).dataLayer.length >= 2,
-    ),
-  ).toBe(true);
+    .toBe(false);
+  await expect(
+    page.locator('script[src="https://www.googletagmanager.com/gtag/js?id=G-DLXRL4ECV5"]'),
+  ).toHaveCount(0);
   expect(violations).toEqual([]);
 });
 

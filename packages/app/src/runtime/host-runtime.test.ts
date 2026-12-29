@@ -30,6 +30,7 @@ import { defaultHostAppearance } from "@/hosts/appearance";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { queryClient } from "@/data/query-client";
+import { savedAccountsQuery } from "@/usage/saved-accounts";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
 import { upsertDesktopDaemonConnection } from "./daemon-start-service";
 import {
@@ -4103,8 +4104,14 @@ describe("HostRuntimeStore", () => {
     });
     await store.boot();
 
+    const rosterKey = savedAccountsQuery(host.serverId).queryKey;
+    const reportsKey = ["usage", host.serverId, "reports"];
+    queryClient.setQueryData(rosterKey, []);
+    queryClient.setQueryData(reportsKey, []);
     await store.removeConnection(host.serverId, host.connections[0]!.id);
 
+    expect(queryClient.getQueryState(rosterKey)).toBeUndefined();
+    expect(queryClient.getQueryState(reportsKey)).toBeUndefined();
     expect(revokedServerIds).toEqual([host.serverId]);
     expect(store.getHosts()).toEqual([]);
   });

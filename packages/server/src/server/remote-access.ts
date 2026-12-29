@@ -56,6 +56,7 @@ const SavedSchema = z.object({
   controlledOnly: z.boolean(),
   invitations: z.array(InvitationSchema),
   controllers: z.array(ControllerSchema),
+  retainedCredentialIds: z.array(z.string()).optional(),
   account: AccountBindingSchema.optional(),
 });
 type Saved = z.infer<typeof SavedSchema>;
@@ -202,6 +203,10 @@ export class RemoteAccess {
       this.saved.controllers.some((row) => row.id === id && this.active(row))
     );
   }
+  get retainedCredentialIds(): readonly string[] {
+    if (!this.saved.receiving || this.controlledOnly) return [];
+    return this.saved.retainedCredentialIds ?? [];
+  }
   localPermissions(): readonly DaemonPermission[] {
     return this.controlledOnly
       ? OWNER_PERMISSIONS.filter(
@@ -311,7 +316,11 @@ export class RemoteAccess {
       });
     });
   }
-  createInvitation(actor: AccessActor, input: { bootstrap?: boolean; manager?: boolean }) {
+  createInvitation(
+    actor: AccessActor,
+    input: { bootstrap?: boolean; manager?: boolean },
+    listActiveCredentialIds?: () => string[],
+  ) {
     return this.mutate((next) => {
       const bootstrap = input.bootstrap === true;
       if (bootstrap && !this.isFullLocalSession(actor))
@@ -337,6 +346,9 @@ export class RemoteAccess {
         throw new Error("Too many active pairing links; wait for them to expire");
       const token = randomBytes(32).toString("base64url");
       const expiresAt = this.now() + INVITATION_MS;
+      // Snapshot only on the first ordinary link. Later links must not reopen a managed host.
+      if (bootstrap) delete next.retainedCredentialIds;
+      else if (!next.enabled) next.retainedCredentialIds = listActiveCredentialIds?.();
       next.enabled = true;
       if (bootstrap) next.controlledOnly = true;
       const permissions = this.delegationPermissions(actor, bootstrap, manager);
@@ -452,6 +464,7 @@ export class RemoteAccess {
         )
           throw new Error("Pair an independent manager before enabling controlled-only mode");
         delete next.account;
+        delete next.retainedCredentialIds;
         for (const row of next.controllers) {
           if (row.accountId) {
             row.status = "revoked";

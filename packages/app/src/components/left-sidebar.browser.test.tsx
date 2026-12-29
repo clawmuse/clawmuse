@@ -101,6 +101,7 @@ async function mountSidebar(input: {
   intent: ShellIntent;
   pointer?: PointerCapabilitiesSource;
   safeArea?: EdgeInsets;
+  extraWorkspaces?: WorkspaceDescriptor[];
 }) {
   const { width, height } = input.viewport;
   await page.viewport(width, height);
@@ -114,7 +115,13 @@ async function mountSidebar(input: {
 
   const restoreHosts = getHostRuntimeStore().seedLoadedHostsForTests([HOST]);
   useSessionStore.getState().initializeSession(SERVER_ID, null, 1);
-  seedSessionWorkspaces(SERVER_ID, new Map([[WORKSPACE_ID, WORKSPACE]]));
+  seedSessionWorkspaces(
+    SERVER_ID,
+    new Map([
+      [WORKSPACE_ID, WORKSPACE],
+      ...(input.extraWorkspaces ?? []).map((ws) => [ws.id, ws] as const),
+    ]),
+  );
   useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
   const fixture = (
     <LeadingShellFixture
@@ -447,5 +454,33 @@ describe("LeftSidebar wide touch capsules", () => {
     expect(container.querySelector('[data-testid="sidebar-footer-trailing-capsule"]')).toBeNull();
     await page.getByTestId("sidebar-display-preferences-menu").click();
     await expect.element(page.getByTestId("sidebar-display-grouping")).toBeVisible();
+  });
+
+  it("keeps the project filter strip off wide desktop sidebars", async () => {
+    const container = await mountSidebar({
+      viewport: { width: 1280, height: 800 },
+      intent: { ...INTENT, leadingPreferredWidth: 320 },
+      pointer: POINTER,
+      extraWorkspaces: [
+        {
+          ...WORKSPACE,
+          id: "ws-other-project",
+          projectId: "other-project",
+          projectDisplayName: "Other",
+          projectRootPath: "/repo/other",
+          workspaceDirectory: "/repo/other",
+          name: "Other workspace",
+        },
+      ],
+    });
+
+    await expect
+      .poll(() =>
+        container.querySelector(
+          `[data-testid="sidebar-workspace-row-${SERVER_ID}:ws-other-project"]`,
+        ),
+      )
+      .not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-project-strip"]')).toBeNull();
   });
 });

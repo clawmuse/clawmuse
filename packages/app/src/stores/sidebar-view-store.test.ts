@@ -232,6 +232,29 @@ describe("sidebar view store", () => {
     expect(useSidebarViewStore.getState().projectFilters).toEqual([]);
   });
 
+  it("keeps the current selection stable when tapping the active project or all projects again", () => {
+    const store = useSidebarViewStore.getState();
+    store.clearProjectFilters();
+    expect(useSidebarViewStore.getState()).toBe(store);
+    store.selectOnlyProject("project-a");
+    const selected = useSidebarViewStore.getState();
+    store.selectOnlyProject("project-a");
+    expect(useSidebarViewStore.getState()).toBe(selected);
+    store.toggleProjectFilter("project-b");
+    store.selectOnlyProject("project-a");
+    expect(useSidebarViewStore.getState().projectFilters).toEqual(["project-a"]);
+  });
+
+  it("replaces a multi-project filter with one project", () => {
+    const store = useSidebarViewStore.getState();
+    store.toggleProjectFilter("project-a");
+    store.toggleProjectFilter("project-b");
+
+    store.selectOnlyProject("project-c");
+
+    expect(useSidebarViewStore.getState().projectFilters).toEqual(["project-c"]);
+  });
+
   it("keeps the other facets when the project filter is cleared", () => {
     useSidebarViewStore.setState({
       groupMode: "status",

@@ -40,7 +40,7 @@ export const seoCopy: Record<Language, Record<SeoPage, SeoEntry>> = {
     "/download": {
       title: "Download ClawMuse for Windows, macOS, Linux, iOS and Android",
       description:
-        "Download ClawMuse for Windows, macOS, Linux, iOS and Android. Install it on your computer, then connect your phone to use your AI coding agents anywhere.",
+        "Free open-source download for Windows, macOS, Linux, iOS and Android. Install ClawMuse on your computer to control Claude Code, Codex and 45+ AI agents from phone or web.",
     },
     "/docs": {
       title: "Reach AI agents on your computer from phone or web — ClawMuse",
@@ -48,9 +48,9 @@ export const seoCopy: Record<Language, Record<SeoPage, SeoEntry>> = {
         "Install ClawMuse, sign in and connect your phone to Claude Code, Codex or another agent on your computer, then start your first task.",
     },
     "/docs/linux": {
-      title: "Run AI coding agents on a Linux server — ClawMuse",
+      title: "Run Claude Code & Codex on a Linux server from phone — ClawMuse",
       description:
-        "Set up ClawMuse on a headless Linux server: install it, run the background service, add your agents and connect from your phone or a browser.",
+        "Set up ClawMuse on a headless Linux server: install the DEB/RPM package, run the background daemon, add Claude Code or Codex, and control tasks from phone or browser.",
     },
     "/security": {
       title: "ClawMuse security: encrypted connections, where your code stays",
@@ -90,9 +90,9 @@ export const seoCopy: Record<Language, Record<SeoPage, SeoEntry>> = {
         "按任务选用 Claude Code、Codex 等 AI 编程工具，在手机上发指令、看文件改动，换台设备接着做。打开网页演示就能体验。",
     },
     "/download": {
-      title: "下载 ClawMuse：Windows、macOS、Linux、iOS、Android",
+      title: "下载 ClawMuse：Windows、macOS、Linux、iOS、Android 开源客户端",
       description:
-        "下载适用于 Windows、macOS、Linux、iOS 和 Android 的 ClawMuse。在电脑上安装，再连接手机，随时使用你的 AI 编程工具。",
+        "免费开源下载 Windows、macOS、Linux、iOS 与 Android 版 ClawMuse。在电脑安装后连接手机或网页，随时远程使用 Claude Code、Codex 等 45+ 款 AI 编程 Agent。",
     },
     "/docs": {
       title: "怎么用手机和网页连接电脑上的 AI Agent — ClawMuse",
@@ -100,9 +100,9 @@ export const seoCopy: Record<Language, Record<SeoPage, SeoEntry>> = {
         "安装 ClawMuse，登录账号，把手机连到电脑上的 Claude Code、Codex 等工具，开始第一个任务。",
     },
     "/docs/linux": {
-      title: "在 Linux 服务器上运行 AI Agent，手机远程使用 — ClawMuse",
+      title: "在 Linux 服务器运行 Claude Code / Codex 并用手机远程操控 — ClawMuse",
       description:
-        "在无桌面的 Linux 服务器上安装 ClawMuse：运行后台服务、添加 Agent，再从手机或浏览器连接。",
+        "在无桌面的 Linux 服务器上安装 ClawMuse 后台服务，接入 Claude Code、Codex 等本地 Agent，通过手机或浏览器随时远程下达任务与查看改动。",
     },
     "/security": {
       title: "ClawMuse 安全吗：连接加密、代码留在哪里",

@@ -1,4 +1,5 @@
 import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
+import { analyzeActivity, estimateCost, excludeCacheReads } from "./insights";
 import { describe, expect, it } from "vitest";
 import {
   buildUsageHistoryViewModel,
@@ -16,6 +17,83 @@ function makeHostHistory(
 }
 
 describe("history-model", () => {
+  it("counts cache once and ranks sessions within their hosts without assigning unknown prices", () => {
+    const day = "2026-12-14";
+    const history: UsageDailyHistory = {
+      days: [day],
+      models: [{ name: "GPT-5.4", harness: "codex" }],
+      daily: [
+        {
+          tokens: [0, 100, 0, 0],
+          modelTokens: [100, 0],
+          cacheReadTokens: 80,
+          modelCacheReadTokens: [80, 0],
+          money: [],
+          paid: 0,
+        },
+      ],
+      insights: {
+        collectedAt: 0,
+        months: [{ month: "2026-12", tokens: 100, uncached: 20 }],
+        activity: [
+          {
+            session: "one",
+            day,
+            hour: 8,
+            name: "GPT-5.4",
+            harness: "codex",
+            project: "repo",
+            agentId: "agent",
+            tokens: 100,
+            calls: 2,
+            parts: [10, 10, 80, 0],
+          },
+          {
+            session: "two",
+            day,
+            hour: 9,
+            name: "future",
+            harness: "pi",
+            tokens: 5,
+            calls: 1,
+            parts: [5, 0, 0, 0],
+          },
+          {
+            session: "two",
+            day,
+            hour: 10,
+            name: "GPT-5.4",
+            harness: "pi",
+            tokens: 5,
+            calls: 1,
+            parts: [5, 0, 0, 0],
+            reported: 0.5,
+          },
+        ],
+      },
+    };
+    const hosts = ["A", "B"].map((serverId) => ({
+      serverId,
+      label: serverId,
+      dailyUsage: history,
+    }));
+    const result = analyzeActivity(hosts, { days: [day], uncached: true });
+    expect(result.sessions).toHaveLength(4);
+    expect(result.sessions[0]).toMatchObject({ agentId: "agent", calls: 2, tokens: 20 });
+    expect(result.total).toBe(60);
+    expect(result.heat[0]?.[8]).toBe(40);
+    expect(result.months).toEqual([["2026-12", 40]]);
+    expect(result.unpriced).toEqual(["future"]);
+    expect(result.reported).toBe(1);
+    expect(result.estimated).toBeCloseTo(390 / 1e6, 8);
+    expect(result.saved).toBeCloseTo(360 / 1e6, 8);
+    expect(estimateCost({ ...history.insights!.activity[0]!, name: "GPT-5.4-new" })).toBeNull();
+    expect(excludeCacheReads(history).daily[0]?.tokens).toEqual([0, 20, 0, 0]);
+    expect(analyzeActivity(hosts, { days: [day], uncached: false, harness: "codex" }).total).toBe(
+      200,
+    );
+    expect(analyzeActivity(hosts, { days: [], uncached: false }).total).toBe(0);
+  });
   it("counts an offline host once, only on recorded days in the current calendar window", () => {
     const saved = {
       serverId: "mac",

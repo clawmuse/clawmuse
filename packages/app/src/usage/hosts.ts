@@ -13,7 +13,7 @@ import {
   type UsageHostChoice,
 } from "./model";
 import { setUsageHost } from "./preferences";
-import { useDailyHistories, useUsageHosts } from "./queries";
+import { useDailyHistories, useSavedUsageAccounts, useUsageHosts } from "./queries";
 
 function selectActiveWorkspaceServerId(location: RouteLocation): string | null {
   return location.activeWorkspace?.serverId ?? null;
@@ -55,8 +55,13 @@ export function useUsageHostSelection(): {
   const { updateSettings } = useAppSettings();
   const choice = useUsageHostChoice();
   const histories = useDailyHistories(choice.hosts);
+  const accounts = useSavedUsageAccounts(choice.hosts);
   const hosts = choice.hosts.filter(
-    (host, index) => host.isConnected || host.supportsUsage || histories[index].data?.days.length,
+    (host, index) =>
+      host.isConnected ||
+      host.supportsUsage ||
+      accounts[index].data?.length ||
+      histories[index].data?.days.length,
   );
   const select = useCallback(
     (serverId: string) => {

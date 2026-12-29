@@ -1,3 +1,5 @@
+import { collectActivity, type UsageArchiveOptions } from "./activity-archive.js";
+import { fileURLToPath } from "node:url";
 import { createReadStream } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import os from "node:os";
@@ -31,6 +33,8 @@ export interface ParsedUsageSample {
   costUsd?: number;
   breakdown?: UsageTokenBreakdown;
   dedupKey?: string;
+  sessionId?: string;
+  cwd?: string;
 }
 
 interface ParsedJsonlFileResult {
@@ -98,6 +102,7 @@ export type ProviderEnvMap = Readonly<Record<string, string | undefined>>;
 
 export interface LocalDailyUsageCollectorOptions {
   homeDir?: string;
+  archive?: UsageArchiveOptions;
   now?: () => number;
   cacheTtlMs?: number;
   /** Process environment for resolving custom provider directories (defaults to `process.env` when `homeDir` is omitted). */
@@ -292,6 +297,8 @@ function parseClaudeLine(line: string, seenMessages: Map<string, ParsedUsageSamp
   if (!isObjectRecord(parsed)) return;
   const extracted = extractClaudeUsageSample(parsed);
   if (!extracted) return;
+  extracted.sample.sessionId = nonEmptyTrimmedString(parsed.sessionId) ?? undefined;
+  extracted.sample.cwd = nonEmptyTrimmedString(parsed.cwd) ?? undefined;
 
   const mapKey = extracted.explicitMsgId ?? `${extracted.sample.timestampMs}:${seenMessages.size}`;
   if (shouldReplaceDedupedSample(seenMessages.get(mapKey), extracted.sample)) {
@@ -329,6 +336,7 @@ interface CodexTokenCounters {
 }
 
 interface CodexParserState {
+  cwd?: string;
   sessionId?: string;
   forkedFromId: string | null;
   sessionCreatedMs: number;
@@ -400,6 +408,7 @@ function applyCodexMetaOrContext(
     if (state.sessionId) return true;
     const sid = nonEmptyTrimmedString(payload.id);
     if (sid) state.sessionId = sid;
+    state.cwd = nonEmptyTrimmedString(payload.cwd) ?? undefined;
     const forked = nonEmptyTrimmedString(payload.forked_from_id);
     if (forked) state.forkedFromId = forked;
     const metaTs = parseTimestampMs(payload.timestamp ?? parsed.timestamp);
@@ -484,6 +493,7 @@ function consumeCodexTokenEvent(
     timestampMs,
     harness: "codex",
     model: state.currentModel,
+    cwd: state.cwd,
     tokens: change.delta,
     ...(change.breakdown ? { breakdown: change.breakdown } : {}),
   });
@@ -748,6 +758,47 @@ async function readSubagentLinksForConversation(
   return links;
 }
 
+// Antigravity CLI stores the workspace in its summary index, outside the
+// transcript. Read only the workspace column; the index is optional on IDE hosts.
+async function antigravityProjects(brain: string) {
+  const projects = new Map<string, string>();
+  const filename = path.join(brain, "..", "conversation_summaries.db");
+  try {
+    if (!(await stat(filename)).isFile()) return projects;
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(filename, { readOnly: true });
+    try {
+      const rows = db
+        .prepare("SELECT conversation_id, workspace_uris FROM conversation_summaries")
+        .all();
+      for (const row of rows) {
+        if (typeof row.conversation_id !== "string" || typeof row.workspace_uris !== "string")
+          continue;
+        const cwd = firstWorkspace(row.workspace_uris);
+        if (cwd) projects.set(row.conversation_id, cwd);
+      }
+    } finally {
+      db.close();
+    }
+  } catch {
+    /* A locked or missing index must not discard transcript usage. */
+  }
+  return projects;
+}
+function firstWorkspace(raw: string) {
+  try {
+    const uris: unknown = JSON.parse(raw);
+    if (!Array.isArray(uris)) return;
+    const uri = uris.find(
+      (value: unknown) => typeof value === "string" && value.startsWith("file:"),
+    );
+    if (typeof uri === "string") return fileURLToPath(uri);
+  } catch {
+    /* malformed metadata */
+  }
+  return undefined;
+}
+
 async function collectBrainSubagentLinks(
   brainDir: string,
   conversationIds: readonly string[],
@@ -828,8 +879,10 @@ function extractPiBreakdown(
 async function parsePiFileContent(lines: AsyncIterable<string>): Promise<ParsedJsonlFileResult> {
   const samples: ParsedUsageSample[] = [];
   let currentModel = "pi";
+  let sessionId: string | undefined;
+  let cwd: string | undefined;
   for await (const line of lines) {
-    if (!line.includes('"usage"') && !line.includes('"model"')) continue;
+    if (!/"(?:usage|model|session)"/.test(line)) continue;
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
@@ -837,6 +890,10 @@ async function parsePiFileContent(lines: AsyncIterable<string>): Promise<ParsedJ
       continue;
     }
     if (!isObjectRecord(parsed)) continue;
+    if (parsed.type === "session") {
+      sessionId = nonEmptyTrimmedString(parsed.id) ?? undefined;
+      cwd = nonEmptyTrimmedString(parsed.cwd) ?? undefined;
+    }
     const topModel = nonEmptyTrimmedString(parsed.model);
     if (topModel) currentModel = topModel;
     const message = isObjectRecord(parsed.message) ? parsed.message : parsed;
@@ -860,6 +917,8 @@ async function parsePiFileContent(lines: AsyncIterable<string>): Promise<ParsedJ
     samples.push({
       timestampMs,
       harness: "pi",
+      sessionId,
+      cwd,
       model: currentModel,
       tokens,
       costUsd: reportedPiCost(usage),
@@ -1123,6 +1182,7 @@ function deduplicateClaudeSamples(samples: readonly ParsedUsageSample[]): Parsed
 }
 
 export class LocalDailyUsageCollector {
+  private readonly archive?: UsageArchiveOptions;
   private readonly homeDir: string;
   private readonly now: () => number;
   private readonly cacheTtlMs: number;
@@ -1139,6 +1199,7 @@ export class LocalDailyUsageCollector {
   } | null = null;
 
   constructor(options: LocalDailyUsageCollectorOptions = {}) {
+    this.archive = options.archive;
     this.homeDir = options.homeDir ?? os.homedir();
     this.now = options.now ?? Date.now;
     this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
@@ -1308,6 +1369,7 @@ export class LocalDailyUsageCollector {
       : new Map<string, AntigravitySubagentLink>();
 
     const samples: ParsedUsageSample[] = [];
+    const projects = await antigravityProjects(brainDir);
     for (const [convId, transcript] of parsedByConv) {
       const recentSamples = transcript.samples.filter((sample) => sample.timestampMs >= cutoffMs);
       if (recentSamples.length === 0) continue;
@@ -1328,6 +1390,8 @@ export class LocalDailyUsageCollector {
         samples.push({
           timestampMs: sample.timestampMs,
           harness: "antigravity",
+          sessionId: convId,
+          cwd: projects.get(convId),
           model: sample.explicitModel ?? fallbackModel,
           tokens: sample.tokens,
           breakdown: sample.breakdown,
@@ -1356,6 +1420,9 @@ export class LocalDailyUsageCollector {
         samples: parsed.samples.filter((sample) => sample.timestampMs >= cutoffMs),
         ...(parsed.sessionId ? { sessionId: parsed.sessionId } : {}),
       };
+      for (const sample of result.samples) {
+        sample.sessionId ??= parsed.sessionId ?? path.basename(file.filePath, ".jsonl");
+      }
       this.fileCache.set(file.filePath, { mtimeMs: file.mtimeMs, size: file.size, result });
       return result;
     } catch (error) {
@@ -1478,7 +1545,16 @@ export class LocalDailyUsageCollector {
       ...piSamples,
       ...antigravityGroups.flat(),
     ];
-    const history = buildUsageDailyHistoryFromSamples(allSamples, nowMs);
+    const activity = await collectActivity(
+      allSamples,
+      buildRecentDayKeys(nowMs),
+      nowMs,
+      formatLocalDayKey,
+      this.archive,
+    );
+    const history = buildUsageDailyHistoryFromSamples(activity.samples, nowMs);
+    history.insights = activity.insights;
+    for (const row of history.insights.activity) row.name = formatUsageModelShort(row.name);
     this.lastResult = { atMs: nowMs, dayKey: todayKey, dirsKey, history };
     return history;
   }

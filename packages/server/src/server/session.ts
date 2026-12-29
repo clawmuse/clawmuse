@@ -62,7 +62,7 @@ import type {
   UsageMonitoringSource,
   ProviderUsage,
 } from "@getpaseo/protocol/messages";
-import { relative } from "node:path";
+import { relative, join as joinPath } from "node:path";
 import { isAbsolute } from "node:path";
 import { CreationService, type CreatedAgent } from "./creation/index.js";
 import type {
@@ -999,7 +999,21 @@ function collectConfiguredProviderEnvs(
   return envs.length > 0 ? envs : undefined;
 }
 
-const sharedLocalDailyUsageCollector = new LocalDailyUsageCollector();
+function usageCollectorFor(usageStorage: AgentStorage, home: string, usageLogger: pino.Logger) {
+  const sharedLocalDailyUsageCollector =
+    usageCollectors.get(usageStorage) ??
+    new LocalDailyUsageCollector({
+      archive: {
+        file: joinPath(home, "usage-archive-v1.json"),
+        agents: () => usageStorage.listAll(),
+        warn: (error) =>
+          usageLogger.warn({ error }, "Could not load usage links or persist usage archive"),
+      },
+    });
+  usageCollectors.set(usageStorage, sharedLocalDailyUsageCollector);
+  return sharedLocalDailyUsageCollector;
+}
+const usageCollectors = new WeakMap<AgentStorage, LocalDailyUsageCollector>();
 
 function resolveAgentSubscriptionSnapshotIds(
   synced: { snapshotAgentIds: Iterable<string> } | null,
@@ -1639,6 +1653,11 @@ export class Session {
       emit: (msg) => this.emit(msg),
       isSourceLocalClient: options.isSourceLocalClient,
     });
+    const sharedLocalDailyUsageCollector = usageCollectorFor(
+      this.agentStorage,
+      this.paseoHome,
+      this.sessionLogger,
+    );
     this.usageSession = new UsageSession({
       collectDailyUsage: (forceRefresh) =>
         sharedLocalDailyUsageCollector.collect(

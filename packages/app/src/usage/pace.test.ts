@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { accountForecasts } from "./forecast";
 import { usagePace } from "./pace";
 import type { UsageWindow } from "./types";
 
@@ -13,6 +14,49 @@ const window: UsageWindow = {
 };
 
 describe("usage pace", () => {
+  it("uses recent readings within one reset and never recommends cached, offline or depleted accounts", () => {
+    const now = Date.parse(reading("12:00"));
+    const row = (id: string, usedPct: number) => ({
+      id,
+      account: { label: id + "@test" },
+      sourceId: "codex",
+      sourceLabel: "Codex",
+      fetchedAt: reading("12:00"),
+      quotaHistory: [{ at: now - 1800000, reset: window.resetsAt!, id: window.id, used: 0 }],
+      report: { status: "available" as const, windows: [{ ...window, usedPct }] },
+    });
+    const live = {
+      host: { serverId: "a", isConnected: true, supportsUsage: true, label: "Host" },
+      view: {
+        kind: "ready" as const,
+        refreshFailed: false,
+        isRefreshing: false,
+        reports: [
+          row("safe", 3),
+          row("fast", 20),
+          row("stop", 100),
+          { ...row("old", 1), savedOnly: true as const },
+        ],
+      },
+    };
+    const results = accountForecasts(
+      [
+        live,
+        {
+          host: { ...live.host, isConnected: false, serverId: "b" },
+          view: { ...live.view, reports: [row("offline", 1), row("safe", 1)] },
+        },
+      ],
+      now,
+    );
+    expect(results).toHaveLength(5);
+    expect(results.filter((r) => r.recommended).map((r) => r.entry.id)).toEqual(["safe"]);
+    expect(results.find((r) => r.entry.id === "fast")?.windows[0]?.pace).toEqual({
+      kind: "runsOut",
+      at: reading("14:00"),
+    });
+    expect(accountForecasts([live], now + 3600000).every((r) => !r.recommended)).toBe(true);
+  });
   it("projects the limit from the sample time and keeps it fixed between readings", () => {
     const sampledAt = reading("12:00");
     const estimate = { kind: "runsOut", at: `${day}13:04:36.923Z` };

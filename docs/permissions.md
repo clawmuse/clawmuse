@@ -94,7 +94,10 @@ session can revoke controllers; a remote manager cannot revoke the last active m
 controlled-only mode is enabled, whereas local revocation keeps controlled-only mode enabled. The
 local host can also pause receiving connections without changing grants. Revocation, expiration, and
 pausing close affected sessions.
-Existing shared-password and credential-free sessions cannot enter managed hosts.
+The first ordinary pairing link preserves previously enrolled device keys, including devices
+that are offline. Reconnecting devices must prove their key and retain an active grant.
+Pausing reception blocks them, and switching to controlled-only mode clears this exception.
+Shared passwords alone and credential-free sessions cannot enter managed hosts.
 
 This is a product authorization boundary. Agents, terminals, plugins, and OS administrators run with
 the daemon user's filesystem and network authority; this mode does not sandbox that user.

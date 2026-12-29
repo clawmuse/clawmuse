@@ -1652,7 +1652,7 @@ export const ar: TranslationResources = {
       hostFilter: {
         label: "المضيف",
         all: "كل المضيفين",
-        allShort: "الكل",
+        allShort: "المضيفون",
         selectOnly: "عرض هذا المضيف فقط",
         addToFilter: "إضافة إلى التصفية",
         removeFromFilter: "إزالة من التصفية",
@@ -1673,6 +1673,14 @@ export const ar: TranslationResources = {
       projectFilter: {
         label: "المشروع",
         all: "كل المشاريع",
+        allShort: "المشاريع",
+        selectOnly: "عرض هذا المشروع فقط",
+        addToFilter: "إضافة إلى التصفية",
+        removeFromFilter: "إزالة من التصفية",
+        shownCount: "المشاريع المعروضة: {{count}}",
+        clear: "مسح",
+        running: "قيد التشغيل: {{count}}",
+        needsInput: "بانتظارك",
       },
     },
     filterEmpty: {

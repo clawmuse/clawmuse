@@ -15,6 +15,7 @@ import { MenuHeader } from "@/components/headers/menu-header";
 import { HostFilter } from "@/components/hosts/host-filter";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker";
 import { ScheduleFormSheet } from "@/components/schedules/schedule-form-sheet";
+import type { ScheduleRunOpenSessionTarget } from "@/components/schedules/schedule-run-history-panel";
 import { SchedulesTable, type ScheduleRowView } from "@/components/schedules/schedules-table";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -44,6 +45,7 @@ import {
   buildProjectNameByCwd,
   buildScheduleProjectTargets,
 } from "@/schedules/schedule-project-targets";
+import { navigateToAgent } from "@/utils/navigate-to-agent";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 
 type FormState =
@@ -111,6 +113,15 @@ function SchedulesScreenContent(): ReactElement {
     setForm({ mode: "edit", serverId: schedule.serverId, schedule });
   }, []);
   const closeForm = useCallback(() => setForm({ mode: "closed" }), []);
+  const handleOpenSession = useCallback((target: ScheduleRunOpenSessionTarget) => {
+    navigateToAgent({
+      serverId: target.serverId,
+      agentId: target.agentId,
+      workspaceId: target.workspaceId,
+      pin: true,
+      asTab: true,
+    });
+  }, []);
 
   const agentsByKey = useMemo(() => {
     const map = new Map<string, ScheduleTargetAgent>();
@@ -203,6 +214,7 @@ function SchedulesScreenContent(): ReactElement {
         onRetry={handleRetry}
         onCreate={openCreate}
         onEdit={openEdit}
+        onOpenSession={handleOpenSession}
       />
       <ScheduleFormSheet
         serverId={form.mode === "edit" ? form.serverId : undefined}
@@ -231,6 +243,7 @@ function SchedulesScreenBody({
   onRetry,
   onCreate,
   onEdit,
+  onOpenSession,
 }: {
   rows: ScheduleRowView[];
   loadState: AggregateLoadState<AggregatedSchedule>;
@@ -247,6 +260,7 @@ function SchedulesScreenBody({
   onRetry: () => void;
   onCreate: () => void;
   onEdit: (schedule: AggregatedSchedule) => void;
+  onOpenSession: (target: ScheduleRunOpenSessionTarget) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
@@ -324,7 +338,9 @@ function SchedulesScreenBody({
 
   let schedulesContent: ReactElement;
   if (rows.length > 0) {
-    schedulesContent = <SchedulesTable rows={rows} onEditSchedule={onEdit} />;
+    schedulesContent = (
+      <SchedulesTable rows={rows} onEditSchedule={onEdit} onOpenSession={onOpenSession} />
+    );
   } else if (statusFilter === "ended") {
     schedulesContent = <SchedulesEndedEmptyState />;
   } else {

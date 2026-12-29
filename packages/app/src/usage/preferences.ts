@@ -240,14 +240,14 @@ export function arrangeUsageCards(
   return { ...preferences, cardOrder: rest };
 }
 
-/** Whether a report card is shown, honoring an explicit user override before the host's default hint. */
+/** An inactive provider hint can hide an unconfigured source, but not a known account. */
 export function isUsageCardOn(
   preferences: UsagePreferences,
-  entry: Pick<UsageReportEntry, "id" | "defaultEnabled">,
+  entry: Pick<UsageReportEntry, "id" | "defaultEnabled" | "account">,
 ): boolean {
   const explicit = preferences.cardVisibility[entry.id];
   if (explicit !== undefined) return explicit;
-  return entry.defaultEnabled !== false;
+  return entry.defaultEnabled !== false || Boolean(entry.account.label?.trim());
 }
 
 export function setUsageCardOn(

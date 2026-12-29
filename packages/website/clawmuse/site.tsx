@@ -36,6 +36,7 @@ import { fileVersion, installerMirrorUrl, primaryPlatformInstaller, release } fr
 import {
   accountUrl,
   appUrl,
+  descriptionFor,
   href,
   pageLanguages,
   routeInfo,
@@ -44,6 +45,7 @@ import {
   titleFor,
   type Page,
 } from "./content";
+import { trackLinkInteraction, trackVirtualPageView } from "./analytics";
 import { FAQ, PageLink, SectionHeading, type Localized } from "./ui";
 import { InnerPage } from "./pages";
 
@@ -95,27 +97,60 @@ export function Site({
   }, []);
   const { language, page, found } = route;
   const { t } = useSiteTranslation(language);
+  const initialRouteTrackedRef = useRef(false);
   useEffect(() => {
     document.documentElement.lang = language;
     document.documentElement.dir = locales[language].dir;
-    if (found) document.title = documentTitleFor(page, language);
-  }, [found, language, page]);
-  const handleSiteClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
-    const url = resolveInternalLink(event);
-    if (!url) return;
-    const targetRoute = routeInfo(url.pathname);
-    if (!targetRoute.found) return;
-    event.preventDefault();
-    window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
-    setRoute(targetRoute);
-    if (url.hash) {
-      requestAnimationFrame(() => {
-        document.getElementById(url.hash.slice(1))?.scrollIntoView();
-      });
-    } else {
-      window.scrollTo({ top: 0, behavior: "instant" });
+    const nextTitle = found ? documentTitleFor(page, language) : "404 — ClawMuse";
+    document.title = nextTitle;
+    if (found) {
+      const description = descriptionFor(language, page);
+      document
+        .querySelector<HTMLMetaElement>('meta[name="description"]')
+        ?.setAttribute("content", description);
+      document
+        .querySelector<HTMLLinkElement>('link[rel="canonical"]')
+        ?.setAttribute("href", `https://clawmuse.com${href(page, language)}`);
     }
-  }, []);
+    if (!initialRouteTrackedRef.current) {
+      initialRouteTrackedRef.current = true;
+      return;
+    }
+    trackVirtualPageView({
+      path: `${window.location.pathname}${window.location.search}`,
+      title: nextTitle,
+      language,
+      location: window.location.href,
+    });
+  }, [found, language, page]);
+  const handleSiteClick = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      const anchor = (event.target as HTMLElement | null)?.closest?.("a");
+      const rawHref = anchor?.getAttribute("href");
+      if (anchor && rawHref && event.nativeEvent.isTrusted) {
+        trackLinkInteraction({
+          href: rawHref,
+          hasDownloadAttribute: anchor.hasAttribute("download"),
+          language,
+        });
+      }
+      const url = resolveInternalLink(event);
+      if (!url) return;
+      const targetRoute = routeInfo(url.pathname);
+      if (!targetRoute.found) return;
+      event.preventDefault();
+      window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      setRoute(targetRoute);
+      if (url.hash) {
+        requestAnimationFrame(() => {
+          document.getElementById(url.hash.slice(1))?.scrollIntoView();
+        });
+      } else {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+    },
+    [language],
+  );
   let body = <Home language={language} />;
   if (!found) body = <NotFound language={language} />;
   else if (page !== "/") body = <InnerPage page={page} language={language} />;

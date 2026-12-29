@@ -348,10 +348,12 @@ function mergeWidgetSources(
       const normalizedName = source.name.trim().toLowerCase();
       const candidate: MergedSourceRecord = { deviceId: entry.id, source, updatedAtMs };
       if (source.kind === "subscription") {
+        // A provider name or the hash of a default home directory can be identical
+        // on unrelated hosts when a login probe fails.
+        const anonymous = !normalizedName.includes("@");
+        const account = anonymous ? [entry.id, source.id] : normalizedName;
         const groupKey = extractSourceGroupKey(source.id);
-        const key = groupKey
-          ? `${source.logo ?? ""}:${normalizedName}:${groupKey}`
-          : `${source.logo ?? ""}:${normalizedName}`;
+        const key = JSON.stringify([source.logo ?? source.providerLabel, account, groupKey]);
         upsertMergedSource(subscriptions, key, candidate);
       } else {
         const key = `${source.logo ?? ""}:${normalizedName}:${(source.unit ?? "").trim().toLowerCase()}`;
@@ -1037,7 +1039,7 @@ export function reconcileUsageWidgetComputers(
   };
 }
 
-function mapSourceLogo(providerId: string): MobileUsageWidgetSource["logo"] {
+export function mapSourceLogo(providerId: string): MobileUsageWidgetSource["logo"] {
   const normalized = providerId.toLowerCase();
   if (normalized.includes("claude")) return "claude";
   if (normalized.includes("codex") || normalized.includes("openai")) return "codex";
@@ -1298,7 +1300,7 @@ function resolveQuotaReading(entry: UsageReportEntry): {
   const hasFetchError =
     entry.report.status === "error" ||
     entry.loginErrors?.some(({ report }) => report.status === "error");
-  if (hasFetchError && entry.lastSuccessful) {
+  if ((hasFetchError || entry.savedOnly) && entry.lastSuccessful) {
     return { ...entry.lastSuccessful, stale: true };
   }
   return null;
@@ -1465,7 +1467,8 @@ function buildSubscriptionSourcesFromReport(
       }
     }
     const namedGroups = [...grouped.entries()].filter(([group]) => group.length > 0);
-    if (namedGroups.length > 1 && namedGroups.length === grouped.size) {
+    // Keep the pool identity even when a host only has a single live limit left.
+    if (namedGroups.length > 0 && namedGroups.length === grouped.size) {
       const rows: MobileUsageWidgetSource[] = [];
       for (const [groupLabel, groupWindows] of namedGroups) {
         const sub = content.planLabel ? `${groupLabel} · ${content.planLabel}` : groupLabel;

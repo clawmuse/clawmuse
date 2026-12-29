@@ -27,7 +27,7 @@ export interface UsageDisplay {
   arrange: (reports: readonly UsageReportEntry[]) => UsageReportEntry[];
   /** Saves the order of the shown cards after the user drops one. */
   arrangeCards: (drop: UsageCardDrop) => void;
-  isCardOn: (entry: Pick<UsageReportEntry, "id" | "defaultEnabled">) => boolean;
+  isCardOn: (entry: Pick<UsageReportEntry, "id" | "defaultEnabled" | "account">) => boolean;
   setCardOn: (reportId: string, on: boolean) => void;
   showAccountEmail: boolean;
   setShowAccountEmail: (show: boolean) => void;

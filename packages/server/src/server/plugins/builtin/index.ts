@@ -39,10 +39,39 @@ export const builtinPlugins = [
 export const optionalBundledPlugins = [
   "conversation-translation",
   "capacity-retry",
-  "device-preview",
-  "multi-agent-orchestration",
   "product-evolution",
 ] as const;
+
+/**
+ * Official plugins formerly shipped in `optionalBundledPlugins` that now distribute exclusively
+ * through the ClawMuse plugin registry. Existing hosts with an active legacy bundled entry keep
+ * their relocated path until replaced by the registry package; new hosts never see a bundled copy
+ * and their IDs are no longer reserved.
+ */
+export const retiredBundledPlugins = ["device-preview", "multi-agent-orchestration"] as const;
+
+/**
+ * Counterpart mapping between retired bundled plugin IDs and their ClawMuse Registry standalone
+ * packages, used to prune duplicate legacy entries and keep only one copy active per host.
+ */
+export interface BundledPluginCounterpart {
+  readonly bundledId: (typeof retiredBundledPlugins)[number];
+  readonly standaloneId: string;
+  readonly registryId: string;
+}
+
+export const bundledPluginCounterparts: readonly BundledPluginCounterpart[] = [
+  {
+    bundledId: "multi-agent-orchestration",
+    standaloneId: "clawmuse-multi-agent-orchestration",
+    registryId: "clawmuse/multi-agent-orchestration",
+  },
+  {
+    bundledId: "device-preview",
+    standaloneId: "clawmuse-device-preview",
+    registryId: "clawmuse/device-preview",
+  },
+];
 
 export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.url): string {
   const moduleDir = path.dirname(fileURLToPath(moduleUrl));
@@ -67,6 +96,7 @@ export interface BuiltinPlugin {
 export class BuiltinPluginLoader {
   readonly ids: ReadonlySet<string>;
   readonly optional: ReadonlyMap<string, string>;
+  readonly retired: ReadonlyMap<string, string>;
   readonly conversation: ReadonlySet<ConversationPluginId>;
   readonly conversationDirectory = path.dirname(fileURLToPath(import.meta.url));
 
@@ -77,9 +107,11 @@ export class BuiltinPluginLoader {
     conversation: readonly ConversationPluginId[] = list === builtinPlugins
       ? conversationPluginIds
       : [],
+    retired: readonly string[] = list === builtinPlugins ? retiredBundledPlugins : [],
   ) {
     this.ids = new Set([...list, ...optional, ...conversation]);
     this.optional = new Map(optional.map((id) => [id, path.join(root, id)]));
+    this.retired = new Map(retired.map((id) => [id, path.join(root, id)]));
     this.conversation = new Set(conversation);
   }
 

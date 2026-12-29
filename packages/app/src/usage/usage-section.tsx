@@ -5,11 +5,12 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { settingsStyles } from "@/styles/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import type { UsageDisplay } from "./display";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
+import { useUsageTabs, type UsageTab, ForecastPanel, SessionRanking } from "./activity-panels";
 import { UsageHistoryCard, type HostDailyHistoryEntry } from "./history-card";
 import { useUsageSetting } from "./setting";
 import { UsageControls } from "./controls";
@@ -18,8 +19,6 @@ import { UsageWidgetOverview } from "./widget-overview";
 import { UsageList } from "./list";
 import { matchesUsageProviderFilter, type UsageProviderFilter } from "./model";
 import type { UsageView } from "./types";
-
-type UsageSectionTab = "quota" | "usage";
 
 export function UsageSection({
   serverId,
@@ -40,7 +39,7 @@ export function UsageSection({
 }) {
   const { t } = useTranslation();
   const [monitoring, setMonitoring] = useState(false);
-  const [activeTab, setActiveTab] = useState<UsageSectionTab>("quota");
+  const [activeTab, setActiveTab] = useState<UsageTab>("quota");
   const [providerFilter, setProviderFilter] = useState<UsageProviderFilter>("all");
   const manageMonitoring = useCallback(() => setMonitoring(true), []);
   const closeMonitoring = useCallback(() => setMonitoring(false), []);
@@ -59,13 +58,7 @@ export function UsageSection({
     [dailyUsage, hostProfile?.appearance.color, hostProfile?.label, serverId, isConnected],
   );
   const showTabs = view.kind !== "off" && (view.kind !== "unavailable" || dailyUsage !== undefined);
-  const tabOptions = useMemo<SegmentedControlOption<UsageSectionTab>[]>(
-    () => [
-      { value: "quota", label: t("providerUsage.tabs.quota"), testID: "usage-view-tab-quota" },
-      { value: "usage", label: t("providerUsage.tabs.usage"), testID: "usage-view-tab-usage" },
-    ],
-    [t],
-  );
+  const tabOptions = useUsageTabs();
   const trailing = useMemo(
     () => (
       <UsageControls
@@ -89,6 +82,25 @@ export function UsageSection({
         providerFilter={providerFilter}
       />
     );
+  } else if (activeTab === "forecast") {
+    tabBody = (
+      <ForecastPanel
+        views={[
+          {
+            host: {
+              serverId,
+              label: hostProfile?.label ?? serverId,
+              isConnected,
+              supportsUsage: true,
+            },
+            view,
+          },
+        ]}
+        display={display}
+      />
+    );
+  } else if (activeTab === "sessions") {
+    tabBody = <SessionRanking hosts={hostHistories} />;
   } else if (view.kind === "loading" && dailyUsage === undefined) {
     tabBody = <UsageMessage text={t("providerUsage.loading")} />;
   } else if (view.kind === "error" && dailyUsage === undefined) {
@@ -118,7 +130,9 @@ export function UsageSection({
         <View style={styles.sectionBody}>
           {showTabs && (
             <UsageWidgetOverview
-              views={[{ host: { serverId, label: hostProfile?.label ?? serverId }, view }]}
+              views={[
+                { host: { serverId, label: hostProfile?.label ?? serverId, isConnected }, view },
+              ]}
               display={display}
               allHosts={false}
               providerFilter={providerFilter}
@@ -127,6 +141,7 @@ export function UsageSection({
           )}
           {showTabs ? (
             <SegmentedControl
+              size="sm"
               options={tabOptions}
               value={activeTab}
               onValueChange={setActiveTab}

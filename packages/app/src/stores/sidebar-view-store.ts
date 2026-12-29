@@ -101,6 +101,8 @@ interface SidebarViewStoreState {
   clearHostFilters: () => void;
   focusHost: (serverId: string) => void;
   toggleProjectFilter: (viewKey: string) => void;
+  /** Pins the sidebar to exactly this project, replacing whatever was pinned. */
+  selectOnlyProject: (viewKey: string) => void;
   clearProjectFilters: () => void;
   toggleLabelFilter: (name: string) => void;
   clearLabelFilter: () => void;
@@ -264,7 +266,14 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
         set({ hostFilters: [serverId], projectFilters: [], labelFilter: emptyLabelFilter() }),
       toggleProjectFilter: (viewKey) =>
         set((state) => ({ projectFilters: toggleFilterEntry(state.projectFilters, viewKey) })),
-      clearProjectFilters: () => set({ projectFilters: [] }),
+      selectOnlyProject: (viewKey) => {
+        const { projectFilters } = get();
+        if (projectFilters.length === 1 && projectFilters[0] === viewKey) return;
+        set({ projectFilters: [viewKey] });
+      },
+      clearProjectFilters: () => {
+        if (get().projectFilters.length > 0) set({ projectFilters: [] });
+      },
       toggleLabelFilter: (name) =>
         set((state) => {
           const key = workspaceLabelKey(name);

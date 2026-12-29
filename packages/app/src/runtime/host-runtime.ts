@@ -144,6 +144,7 @@ import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { invalidateCheckoutGitQueriesForServer } from "@/git/query-keys";
 import { queryClient } from "@/data/query-client";
+import { forgetHostUsage } from "@/usage/saved-accounts";
 import {
   invalidateServerDataQueriesAfterReconnect,
   mountServerDataPushRouter,
@@ -3940,6 +3941,7 @@ export class HostRuntimeStore {
       filterRoutedConnections(remaining, this.unreadableHosts, (originId) => originId !== serverId),
     );
     await this.persistHosts();
+    await forgetHostUsage(queryClient, serverId);
     await commitClawMuseStatusHostUnbind(serverId);
     // Last: if saving the registry fails, the host that comes back still has its key.
     await this.deviceKeys.deleteKeypair(serverId);

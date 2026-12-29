@@ -128,6 +128,13 @@ describe("usage cards turned off", () => {
     expect(isUsageCardOn(on, codex)).toBe(true);
   });
 
+  it("keeps known accounts visible through provider outages unless explicitly hidden", () => {
+    const account = report("codex", "Codex", "work@example.com", false);
+    expect(isUsageCardOn(DEFAULT_USAGE_PREFERENCES, account)).toBe(true);
+    const hidden = setUsageCardOn(DEFAULT_USAGE_PREFERENCES, account.id, false);
+    expect(isUsageCardOn(hidden, account)).toBe(false);
+  });
+
   it("hides sources hinted off by default until the user explicitly turns them on", () => {
     const uninstalledCopilot = report("copilot", "GitHub Copilot", undefined, false);
     expect(isUsageCardOn(DEFAULT_USAGE_PREFERENCES, uninstalledCopilot)).toBe(false);

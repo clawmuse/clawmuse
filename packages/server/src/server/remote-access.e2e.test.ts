@@ -1,9 +1,10 @@
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, assert, expect, test } from "vitest";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { createMemoryDeviceKeyStore } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
 import { RemoteAccess } from "./remote-access.js";
@@ -133,10 +134,78 @@ test("local approval admits an independent controller, revocation closes it, and
   await expect(revokedManager.connect()).rejects.toThrow();
 });
 
+test("pairing links keep enrolled devices connected and allow reconnect only with a live credential", async () => {
+  const instance = await createTestPaseoDaemon({
+    relayEnabled: true,
+    relayEndpoint: "127.0.0.1:1",
+    relayUseTls: false,
+  });
+  cleanup.push(() => instance.close());
+  const local = createHostClient(instance.ownerEndpoint!, {
+    clientId: "local",
+    reconnect: { enabled: false },
+  });
+  cleanup.push(() => local.close());
+  await local.connect();
+  const keys = createMemoryDeviceKeyStore();
+  const phone = (deviceKeyStore = keys, invite?: string) => {
+    const client = createHostClient(`127.0.0.1:${instance.port}`, {
+      clientId: "phone",
+      deviceKeyStore,
+      invite,
+      reconnect: { enabled: false },
+    });
+    cleanup.push(() => client.close());
+    return client;
+  };
+  const original = phone();
+  await original.connect();
+  const { enrolledCredentialId } = await original.setAccessPolicy({ relayRequiresAuth: true });
+  assert(enrolledCredentialId);
+  const guestKeys = createMemoryDeviceKeyStore();
+  const { token } = await local.createAccessInvitation({
+    targetKind: "new_account",
+    targetLabel: "Read only",
+    targetPermissions: ["daemon.read"],
+  });
+  const guest = phone(guestKeys, token);
+  await guest.connect();
+  await guest.close();
+
+  await local.createRemoteAccessInvitation();
+  await original.ping({ timeoutMs: 2000 });
+  await original.close();
+  await local.createRemoteAccessInvitation();
+  expect(new RemoteAccess(instance.paseoHome).retainedCredentialIds).toContain(
+    enrolledCredentialId,
+  );
+  await expect(phone(createMemoryDeviceKeyStore()).connect()).rejects.toThrow();
+  await local.setRemoteAccessReceiving(false);
+  await expect(phone().connect()).rejects.toThrow();
+  await local.setRemoteAccessReceiving(true);
+  const returningGuest = phone(guestKeys);
+  await returningGuest.connect();
+  expect(returningGuest.getLastServerInfoMessage()?.permissions).toEqual(["daemon.read"]);
+  const reconnected = phone();
+  await reconnected.connect();
+  expect(reconnected.getLastServerInfoMessage()?.currentCredentialId).toBe(enrolledCredentialId);
+  await local.revokeAccessCredential(enrolledCredentialId);
+  await expect.poll(() => reconnected.isConnected, { timeout: 10_000 }).toBe(false);
+  await expect(phone().connect()).rejects.toThrow();
+  await local.createRemoteAccessInvitation({ bootstrap: true });
+  await expect.poll(() => returningGuest.isConnected, { timeout: 10_000 }).toBe(false);
+  await expect(phone(guestKeys).connect()).rejects.toThrow();
+});
+
 test("a local account binding admits same-account clients without approval and revokes them independently", async () => {
   const root = await mkdtemp(join(tmpdir(), "paseo-account-access-e2e-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const instance = await createTestPaseoDaemon({ paseoHomeRoot: root });
+  const instance = await createTestPaseoDaemon({
+    paseoHomeRoot: root,
+    relayEnabled: true,
+    relayEndpoint: "127.0.0.1:1",
+    relayUseTls: false,
+  });
   cleanup.push(() => instance.close());
   const endpoint = `127.0.0.1:${instance.port}`;
   const local = createHostClient(instance.ownerEndpoint!, {
@@ -170,8 +239,19 @@ test("a local account binding admits same-account clients without approval and r
   const state = (await local.getRemoteAccessState()).state;
   expect(state.controllers).toHaveLength(1);
   expect(state.controllers[0]!.status).toBe("authorized");
+  await local.createRemoteAccessInvitation();
+  await controller.ping({ timeoutMs: 2000 });
+  await controller.close();
+  const returning = createHostClient(endpoint, {
+    clientId: "phone",
+    controllerCredential: { token },
+    reconnect: { enabled: false },
+  });
+  cleanup.push(() => returning.close());
+  await returning.connect();
+  expect((await returning.getRemoteAccessState()).state.canManage).toBe(true);
   await local.revokeRemoteController(state.controllers[0]!.id);
-  await expect.poll(() => controller.isConnected, { timeout: 10_000 }).toBe(false);
+  await expect.poll(() => returning.isConnected, { timeout: 10_000 }).toBe(false);
   const replay = createHostClient(endpoint, {
     clientId: "replay",
     controllerCredential: { token, accountAuthorization },

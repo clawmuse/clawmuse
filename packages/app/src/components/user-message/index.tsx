@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import { HostAccountAvatar } from "@/accounts";
+import { ChevronDown, ChevronUp } from "@/components/icons/app-icons";
 import { Button } from "@/components/ui/button";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
 import { EdgeFade } from "@/components/ui/edge-fade";
@@ -27,6 +28,9 @@ import {
 
 // Show more and show less sit under the text they open and close.
 const TRIGGER_BELOW_CONTENT = { triggerEdge: "bottom" } as const;
+// Extend the toggle hit target into the fade's opaque cushion and the bubble's padding without
+// shifting the visual rhythm of the bubble.
+const TOGGLE_HIT_SLOP = { top: 12, bottom: 16, left: 16, right: 16 } as const;
 // Native View still clips with "scroll", but Yoga measures its children without
 // the height cap. "hidden" caps the measured body too, hiding the expand control.
 const previewStyle: ViewStyle = {
@@ -141,19 +145,36 @@ export function MessagePreview({
         {children}
       </View>
       {overflowing ? (
-        <View style={!expanded && styles.collapsedControl} testID="user-message-preview-control">
+        <View
+          style={expanded ? styles.expandedControl : styles.collapsedControl}
+          testID="user-message-preview-control"
+        >
           {!expanded ? (
-            <EdgeFade edge="bottom" solidFraction={0} backdrop="surface3" style={styles.fade} />
+            <EdgeFade
+              edge="bottom"
+              solidFraction={0.25}
+              backdrop="surfaceUserMessage"
+              style={styles.fade}
+              testID="user-message-preview-fade"
+            />
           ) : null}
-          <Button
-            variant="ghost"
-            size="sm"
-            style={[styles.toggle, expanded && styles.expandedToggle]}
-            accessibilityState={accessibilityState}
-            onPress={toggle}
+          <View
+            style={!expanded && styles.collapsedFooter}
+            testID={!expanded ? "user-message-preview-footer" : undefined}
           >
-            {t(expanded ? "turnSummary.showLess" : "turnSummary.showMore")}
-          </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={expanded ? ChevronUp : ChevronDown}
+              hitSlop={TOGGLE_HIT_SLOP}
+              style={styles.toggle}
+              textStyle={styles.toggleText}
+              accessibilityState={accessibilityState}
+              onPress={toggle}
+            >
+              {t(expanded ? "turnSummary.showLess" : "turnSummary.showMore")}
+            </Button>
+          </View>
         </View>
       ) : null}
     </View>
@@ -245,15 +266,35 @@ const styles = StyleSheet.create((theme) => ({
   },
   sender: { paddingRight: 0, borderRightWidth: 0, maxWidth: "100%" },
   senderText: { flexShrink: 1 },
-  toggle: { alignSelf: "flex-start", paddingHorizontal: 0, minHeight: 0, borderWidth: 0 },
-  expandedToggle: { marginTop: theme.spacing[2] },
+  toggle: {
+    alignSelf: "stretch",
+    minHeight: 22,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    borderWidth: 0,
+    gap: theme.spacing[1],
+  },
+  toggleText: {
+    fontWeight: theme.fontWeight.medium,
+  },
+  expandedControl: {
+    marginTop: theme.spacing[3],
+  },
   // Let the body alone size the row. Measuring overflow only changes what paints at its foot.
+  // Keep EdgeFade inside this container rather than overhanging above it: Android clips overhangs.
   collapsedControl: {
     position: "absolute",
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: theme.colors.surface3,
+    pointerEvents: "box-none",
   },
-  fade: { position: "absolute", bottom: "100%", left: 0, right: 0, height: theme.spacing[12] },
+  collapsedFooter: {
+    backgroundColor: theme.colors.surfaceUserMessage,
+    paddingTop: theme.spacing[1],
+  },
+  fade: {
+    width: "100%",
+    height: theme.spacing[16],
+  },
 }));

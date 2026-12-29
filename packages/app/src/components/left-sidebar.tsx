@@ -2,6 +2,7 @@ import { ClawMuseAccountButton } from "@/clawmuse/account-button";
 import { useOptionalClawMuseAccountModel } from "@/clawmuse/account-provider";
 import { AiAgentArchiveButton } from "@/components/ai-agent-archive";
 import { SidebarHostStrip } from "@/components/sidebar/host-strip";
+import { SidebarProjectStrip } from "@/components/sidebar/project-strip";
 import { useAssistantPanel } from "@/voice/assistant-panel-store";
 import { CompactSidebarTopChrome } from "./desktop/compact-sidebar-top-chrome";
 import { router } from "expo-router";
@@ -463,6 +464,12 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
             onBeforeNavigate={prepareNewWorkspace}
             panelGestureRef={isCompactLayout ? closeGestureRef : undefined}
           />
+          {isCompactLayout && showsDefaultView ? (
+            <SidebarProjectStrip
+              onBeforeNavigate={prepareNewWorkspace}
+              panelGestureRef={closeGestureRef}
+            />
+          ) : null}
 
           <SidebarListTopScrimProvider height={desktopTopScrimHeight}>
             <SidebarWorkspaceBody
@@ -513,6 +520,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       labels,
       openImportSession,
       prepareNewWorkspace,
+      showsDefaultView,
     ],
   );
 

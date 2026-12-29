@@ -554,7 +554,7 @@ test.describe("usage modal and settings", () => {
             },
             {
               id: "cursor:default",
-              account: { label: "dev@example.com" },
+              account: {},
               fetchedAt,
               sourceId: "cursor",
               sourceLabel: "Cursor",
@@ -1303,12 +1303,17 @@ test.describe("login usage, clocks, and backoff", () => {
       const forecastText = await forecast.innerText();
       const forecastTime =
         forecastText.match(/\(([^)]+)\)$/)?.[1] ?? forecastText.replace(/^[^0-9]+/, "");
-      const escapedForecastTime = forecastTime.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const forecastTimeWithoutWeekday = forecastTime.replace(/^[A-Z][a-z]{2} /, "");
+      const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const allowedForecastTimes =
+        forecastTimeWithoutWeekday === forecastTime
+          ? escapeRegExp(forecastTime)
+          : `(?:${escapeRegExp(forecastTime)}|${escapeRegExp(forecastTimeWithoutWeekday)})`;
       await advanceUsageClock(page, 120_000);
       await expect(card.getByTestId("usage-freshness")).toHaveText(/^Updated [12]m ago$/);
       await expect(card.getByText(/resets (28|29)m/).first()).toBeVisible();
       await expect(forecast).toHaveText(
-        new RegExp(`^runs out (?:28|29)m \\(${escapedForecastTime}\\)$`),
+        new RegExp(`^runs out (?:28|29)m \\(${allowedForecastTimes}\\)$`),
       );
       await expect(card.getByTestId("provider-usage-balance-credits-reset")).toHaveText(
         /^resets (28|29)m\s·\s/,
