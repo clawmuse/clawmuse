@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.5-beta.11 - 2026-12-30
+
+### Improved
+
+- Retain Antigravity quota readings permanently across checks (dimming readings older than five minutes with their last update timestamp instead of reverting to a manual check button or placeholder dashes), auto-refresh on opening Usage panels, silently refresh after active Antigravity turns with a 10-minute cooldown, and disable background CLI auto-updates during usage probes
+- Add visual host settings for the Goals executor with live configuration reload and direct platform download CTAs on the website
+
 ## 1.6.5-beta.10 - 2026-12-30
 
 ### Fixed

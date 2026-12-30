@@ -5,6 +5,7 @@ import { mobileUpdates } from "./mobile-updates";
 import { notificationSettings } from "./notification-settings";
 import { speechSettings } from "./speech-settings";
 import { connectionResilience } from "./connection-resilience";
+import { goalsSettings } from "./goals-settings";
 import { openProjectOnboarding } from "./open-project-onboarding";
 import type { TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
@@ -449,6 +450,7 @@ export const zhCN: TranslationResources = {
   notificationSettings: notificationSettings["zh-CN"],
   speechSettings: speechSettings["zh-CN"],
   connectionResilience: connectionResilience["zh-CN"],
+  goalsSettings: goalsSettings["zh-CN"],
   clawmuseAccount: {
     verificationSent: "注册成功，请查收验证邮件。验证邮箱后，返回这里登录。",
     invalidCredentials: "邮箱或密码错误，请重试或找回密码。",

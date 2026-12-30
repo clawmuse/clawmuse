@@ -448,3 +448,53 @@ it("orders windows shortest-first (5h, weekly, monthly, untimed) and preserves t
     undefined,
   ]);
 });
+
+it("disables agy background auto-updates during usage checks unless explicitly overridden", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "paseo-antigravity-auto-update-"));
+  directories.push(directory);
+  const cli = path.join(directory, "cli.cjs");
+  await writeFile(
+    cli,
+    `
+    const args = process.argv.slice(2);
+    if (args[0] === 'login') {
+      console.log('Signed in as auto@gmail.com');
+      process.exit(0);
+    }
+    console.log(JSON.stringify({
+      status: 'SUCCESS',
+      command: {
+        name: 'usage',
+        data: {
+          groups: [{
+            name: String(process.env.AGY_CLI_DISABLE_AUTO_UPDATE),
+            buckets: [{ id: 'gemini-weekly', name: 'Weekly', window: 'weekly', remaining_fraction: 0.5 }],
+          }],
+        },
+      },
+    }));
+  `,
+  );
+  const source = new Usage().registration();
+  const [defaultAccount] = await source.discover({
+    kind: "global",
+    launch: { command: process.execPath, args: [cli, "acp"], env: { HOME: directory } },
+  });
+  expect(await source.fetch(defaultAccount!.input)).toMatchObject({
+    status: "available",
+    windows: [{ label: "true · Weekly" }],
+  });
+
+  const [overriddenAccount] = await source.discover({
+    kind: "global",
+    launch: {
+      command: process.execPath,
+      args: [cli, "acp"],
+      env: { HOME: `${directory}-override`, AGY_CLI_DISABLE_AUTO_UPDATE: "false" },
+    },
+  });
+  expect(await source.fetch(overriddenAccount!.input)).toMatchObject({
+    status: "available",
+    windows: [{ label: "false · Weekly" }],
+  });
+});

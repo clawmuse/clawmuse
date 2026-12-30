@@ -806,6 +806,71 @@ it("keeps Antigravity accounts in the all-host overview when a manual reading ex
   expect(within(overview).queryByTestId("usage-overview-refresh-account")).toBeNull();
 });
 
+it("keeps stale Antigravity readings dimmed with their update timestamp instead of reverting to a button", async () => {
+  await i18n.changeLanguage("zh-CN");
+  const nowMs = Date.parse("2026-12-30T06:20:00Z");
+  vi.spyOn(Date, "now").mockReturnValue(nowMs);
+  const queryClient = new QueryClient();
+  const staleFetchedAt = new Date(nowMs - 12 * 60_000).toISOString();
+  const views = [
+    {
+      host: { serverId: "mac", label: "Mac" },
+      view: {
+        ...emptyQuotaView,
+        reports: [
+          {
+            id: "antigravity:mac",
+            sourceId: "antigravity",
+            sourceLabel: "Antigravity",
+            account: { label: "etqyucn@gmail.com" },
+            refresh: "manual" as const,
+            fetchedAt: staleFetchedAt,
+            successfulAt: staleFetchedAt,
+            report: {
+              status: "available" as const,
+              windows: [
+                {
+                  id: "gemini-5h",
+                  label: "Gemini · 5h",
+                  shortLabel: "Gemini 5h",
+                  durationSeconds: 18_000,
+                  remainingPct: 80,
+                  resetsAt: new Date(nowMs + 2 * 3_600_000).toISOString(),
+                },
+                {
+                  id: "gemini-weekly",
+                  label: "Gemini · Weekly",
+                  shortLabel: "Gemini wk",
+                  durationSeconds: 604_800,
+                  remainingPct: 65,
+                  resetsAt: new Date(nowMs + 4 * 86_400_000).toISOString(),
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ];
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <UsageWidgetOverview
+          allHosts
+          views={views}
+          display={stubDisplay}
+          providerFilter="antigravity"
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  const overview = within(container).getByTestId("usage-widget-overview");
+  expect(within(overview).queryByTestId("usage-overview-refresh-account")).toBeNull();
+  expect(within(overview).getAllByTestId("usage-overview-bar")).toHaveLength(2);
+  expect(overview.textContent).toContain("etqyucn@gmail.com");
+  expect(overview.textContent).toContain("Gemini · Mac · 更新于 12分钟前");
+});
+
 it("lists offline and unavailable accounts across providers without inventing quotas", async () => {
   await i18n.changeLanguage("zh-CN");
   const client = new QueryClient();

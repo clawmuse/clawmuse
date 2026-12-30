@@ -5,6 +5,7 @@ import { mobileUpdates } from "./mobile-updates";
 import { notificationSettings } from "./notification-settings";
 import { speechSettings } from "./speech-settings";
 import { connectionResilience } from "./connection-resilience";
+import { goalsSettings } from "./goals-settings";
 import { openProjectOnboarding } from "./open-project-onboarding";
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
@@ -124,6 +125,7 @@ export const ptBR: TranslationResources = {
   notificationSettings: notificationSettings["pt-BR"],
   speechSettings: speechSettings["pt-BR"],
   connectionResilience: connectionResilience["pt-BR"],
+  goalsSettings: goalsSettings["pt-BR"],
   clawmuseAccount: {
     verificationSent:
       "Conta criada. Verifique seu e-mail pela mensagem recebida e volte aqui para entrar.",

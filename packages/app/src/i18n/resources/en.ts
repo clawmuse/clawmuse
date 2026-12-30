@@ -7,6 +7,7 @@ import { mobileUpdates } from "./mobile-updates";
 import { notificationSettings } from "./notification-settings";
 import { speechSettings } from "./speech-settings";
 import { connectionResilience } from "./connection-resilience";
+import { goalsSettings } from "./goals-settings";
 import { openProjectOnboarding } from "./open-project-onboarding";
 export const en = {
   aiArchive: {
@@ -453,6 +454,7 @@ export const en = {
   notificationSettings: notificationSettings["en"],
   speechSettings: speechSettings["en"],
   connectionResilience: connectionResilience["en"],
+  goalsSettings: goalsSettings["en"],
   clawmuseAccount: {
     verificationSent:
       "Account created. Check your inbox and verify your email, then return here to sign in.",

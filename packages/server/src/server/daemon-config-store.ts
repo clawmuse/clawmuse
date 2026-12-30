@@ -15,6 +15,10 @@ import {
 import { ProviderOverrideSchema, ProviderOverridesSchema } from "./agent/provider-launch-config.js";
 import { applySpeechSettings, readSpeechSettings } from "./speech/settings.js";
 import {
+  applyMutableGoalsConfigPatch,
+  toMutableGoalsConfig,
+} from "./clawmuse-status/goals-config.js";
+import {
   convertLegacyClaudeUltracode,
   convertLegacyOptions,
   foldProfileFeatureValues,
@@ -39,6 +43,7 @@ type ProviderOverride = import("./agent/provider-launch-config.js").ProviderOver
 
 interface SupportedMutableConfigPatch {
   speech?: MutableDaemonConfigPatch["speech"];
+  goals?: MutableDaemonConfigPatch["goals"];
   relay?: {
     enabled?: boolean;
     requireProtectedSecurity?: boolean;
@@ -368,12 +373,14 @@ const RELOADABLE_PATHS = [
   "agents.skills.selection",
   "pluginsEnabled",
   "usageMonitoring",
-  // Owned by ClawMuseStatusService, which watches the file itself. Listed so a
+  // Owned by ClawMuseStatusService / LocalGoalService, which read config live. Listed so a
   // config reload does not report it as needing a daemon restart.
   "clawmuseStatus",
+  "clawmuseStatus.goals",
 ] as const;
 
 const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
+  ["clawmuseStatus.goals", "goals"],
   ["daemon.relay.enabled", "relay.enabled"],
   ["daemon.relay.endpoint", "relay.endpoint"],
   ["daemon.relay.publicEndpoint", "relay.publicEndpoint"],
@@ -657,6 +664,7 @@ function pickToolsPatch(
 function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMutableConfigPatch {
   return {
     speech: patch.speech,
+    ...(patch.goals !== undefined ? { goals: patch.goals } : {}),
     ...pickRelayPatch(patch.relay),
     ...pickToolsPatch(patch.tools),
     usage: patch.usage,
@@ -790,6 +798,7 @@ export class DaemonConfigStore {
     });
     this.speechEnv = options.speechEnv ?? process.env;
     this.current.speech = readSpeechSettings(this.startupPersisted, this.speechEnv);
+    this.current.goals = toMutableGoalsConfig(this.startupPersisted.clawmuseStatus?.goals);
   }
 
   public get(): MutableDaemonConfig {
@@ -836,13 +845,22 @@ export class DaemonConfigStore {
     removedProviders: readonly string[];
   }): MutableDaemonConfig {
     const { patch, removedProviders } = input;
-    const { features: speechPatch, providers: providersPatch, ...configPatch } = patch;
+    const {
+      features: speechPatch,
+      providers: providersPatch,
+      goals: goalsPatch,
+      ...configPatch
+    } = patch;
     const merged = deepMerge(this.current, configPatch);
     if (providersPatch !== undefined) {
       merged.providers = mergePatchedProviderOverrides(this.current.providers, providersPatch);
     }
     merged.providers = withNormalizedProvidersShownModels(merged.providers);
     syncToolsConfigOnMerged(merged, this.current, configPatch);
+    if (goalsPatch !== undefined) {
+      const updatedWithGoals = applyMutableGoalsConfigPatch(this.lastKnownPersisted, goalsPatch);
+      merged.goals = toMutableGoalsConfig(updatedWithGoals.clawmuseStatus?.goals);
+    }
     if (configPatch.speech || speechPatch !== undefined) {
       const custom = configPatch.speech
         ? applySpeechSettings(this.lastKnownPersisted, configPatch.speech)
@@ -1023,6 +1041,7 @@ export class DaemonConfigStore {
         source: "stored",
       }),
       speech: readSpeechSettings(persisted, this.speechEnv),
+      goals: toMutableGoalsConfig(persisted.clawmuseStatus?.goals),
       plugins: this.current.plugins,
       ...this.readSpeech(persisted),
     });
@@ -1313,9 +1332,14 @@ function mergeMutablePatchIntoPersistedConfig(params: {
   const withSpeech = patch.features
     ? mergeSpeechSettingsPatch(persisted, patch.features)
     : persisted;
+  const withSpeechSettings = patch.speech
+    ? applySpeechSettings(withSpeech, patch.speech)
+    : withSpeech;
+  const withGoals = patch.goals
+    ? applyMutableGoalsConfigPatch(withSpeechSettings, patch.goals)
+    : withSpeechSettings;
   return {
-    ...withSpeech,
-    ...(patch.speech ? applySpeechSettings(withSpeech, patch.speech) : {}),
+    ...withGoals,
     ...(patch.pluginsEnabled !== undefined ? { pluginsEnabled: patch.pluginsEnabled } : {}),
     ...(patch.usageMonitoring !== undefined
       ? { usageMonitoring: { ...persisted.usageMonitoring, ...patch.usageMonitoring } }

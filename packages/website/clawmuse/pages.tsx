@@ -61,6 +61,7 @@ import {
   DownloadButton,
   EndCTA,
   FeatureGrid,
+  PlatformDownloadLinks,
   RealDeviceShowcase,
   WebWorkspaceSection,
 } from "./site";
@@ -123,6 +124,7 @@ function Product({ language }: Localized) {
           {t("product.tryInteractiveDemo")}
           <ArrowRight size={17} />
         </a>
+        <PlatformDownloadLinks language={language} testId="product-top-platform-downloads" />
       </div>
       <section
         id="product-demo"
@@ -611,6 +613,10 @@ function Docs({ language }: Localized) {
       >
         {t("docs.forUsersWithAClawmuseBetaInstallerPrepareThe")}
       </PageIntro>
+      <div className="container product-intro-actions">
+        <DownloadButton language={language} label={t("home.getStarted")} />
+        <PlatformDownloadLinks language={language} testId="docs-top-platform-downloads" />
+      </div>
       <section className="container guide-directory" aria-label={t("docs.guidesGettingStarted")}>
         {(
           [
@@ -703,6 +709,7 @@ function Docs({ language }: Localized) {
           </section>
         </article>
       </div>
+      <EndCTA language={language} />
     </>
   );
 }
@@ -1131,6 +1138,10 @@ function Support({ language }: Localized) {
       >
         {t("support.startWithYourAccountTheDeviceSOnlineStatus")}
       </PageIntro>
+      <div className="container product-intro-actions">
+        <DownloadButton language={language} label={t("home.getStarted")} />
+        <PlatformDownloadLinks language={language} testId="support-top-platform-downloads" />
+      </div>
       <section className="container help-shortcuts">
         <a href={href("/docs", language)}>
           <Monitor />
@@ -1173,6 +1184,7 @@ function Support({ language }: Localized) {
         </div>
         <CodeBlock language={language} caption={t("support.issueTemplate")} code={report} />
       </section>
+      <EndCTA language={language} />
     </>
   );
 }

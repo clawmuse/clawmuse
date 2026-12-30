@@ -3,9 +3,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { readValidatedJson } from "@/storage/validated-storage";
 import { useTranslation } from "react-i18next";
 import { supportsUsageReports, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { UsageReportChangedStatusPayloadSchema } from "@getpaseo/protocol/messages";
 import {
+  useIsMutating,
   useMutation,
   useQueryClient,
   type QueryClient,
@@ -40,6 +41,7 @@ import {
 import {
   acknowledgeDeferredRefresh,
   applyPushedReport,
+  MANUAL_READING_TTL_MS,
   markUsageRefreshFailure,
   nextUsagePollDelayMs,
   replaceReport,
@@ -636,6 +638,174 @@ export function useUsageHosts(): UsageHost[] {
   );
 }
 
+function reportRefreshMutationKey(
+  serverId: string,
+  reportId: string,
+  agentId?: string,
+  usageScopeKey?: string,
+) {
+  const baseKey =
+    agentId === undefined
+      ? usageReportsQueryKey(serverId)
+      : agentUsageQueryKey(serverId, agentId, usageScopeKey);
+  return [...baseKey, "refresh", reportId] as const;
+}
+
+function applyRefreshedReport(
+  queryClient: QueryClient,
+  serverId: string,
+  reportId: string,
+  report: UsageReportEntry | null,
+  agentId?: string,
+) {
+  const next = report ? acknowledgeDeferredRefresh(report) : null;
+  for (const query of queryClient
+    .getQueryCache()
+    .findAll({ queryKey: hostUsageQueryKey(serverId) })) {
+    if (!Array.isArray(query.state.data)) continue;
+    if (next === null && agentId !== undefined && query.queryKey[2] === "reports") continue;
+    queryClient.setQueryData<UsageReportEntry[]>(
+      query.queryKey,
+      (reports) => (reports ? replaceReport(reports, reportId, next) : reports),
+      { updatedAt: query.state.dataUpdatedAt },
+    );
+  }
+  if (next) rememberHostUsage(queryClient, serverId, [next]);
+}
+
+function failRefreshedReport(
+  queryClient: QueryClient,
+  serverId: string,
+  attempted: UsageReportEntry,
+  agentId?: string,
+  usageScopeKey?: string,
+) {
+  const scopePrefix =
+    agentId === undefined
+      ? usageReportsQueryKey(serverId)
+      : agentUsageQueryKey(serverId, agentId, usageScopeKey);
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: scopePrefix })) {
+    recordUsageRefreshFailure(queryClient, query.queryKey, [attempted]);
+  }
+}
+
+async function executeReportRefresh(
+  queryClient: QueryClient,
+  serverId: string,
+  attempted: UsageReportEntry,
+  agentId?: string,
+  usageScopeKey?: string,
+): Promise<UsageReportEntry | null> {
+  const mutationKey = reportRefreshMutationKey(serverId, attempted.id, agentId, usageScopeKey);
+  const mutation = queryClient.getMutationCache().build(queryClient, {
+    mutationKey,
+    mutationFn: (target: UsageReportEntry) => getReport(serverId, target.id, true, agentId),
+  });
+  try {
+    const report = await mutation.execute(attempted);
+    applyRefreshedReport(queryClient, serverId, attempted.id, report, agentId);
+    return report;
+  } catch (error) {
+    failRefreshedReport(queryClient, serverId, attempted, agentId, usageScopeKey);
+    throw error;
+  }
+}
+
+/** Whether an Antigravity report needs an on-demand refresh when the user opens a usage panel. */
+export function needsOnOpenUsageRefresh(entry: UsageReportEntry, now: number): boolean {
+  if (entry.sourceId !== "antigravity" || entry.refresh !== "manual" || entry.savedOnly) {
+    return false;
+  }
+  if (entry.report.status === "unavailable") return false;
+  if (entry.report.status === "available") {
+    const at = Date.parse(entry.successfulAt ?? entry.fetchedAt);
+    return !Number.isFinite(at) || now - at >= MANUAL_READING_TTL_MS;
+  }
+  if (entry.report.status === "error") {
+    const at = Date.parse(entry.fetchedAt);
+    return !Number.isFinite(at) || now - at >= MANUAL_READING_TTL_MS;
+  }
+  return true;
+}
+
+/**
+ * Automatically refreshes unfetched or stale (>= 5m) Antigravity reports once per panel-open
+ * session, without polling in the background while closed.
+ */
+export function useAutoRefreshManualUsageOnOpen(input: {
+  enabled: boolean;
+  views: readonly {
+    host: { serverId: string; isConnected?: boolean; supportsUsage?: boolean };
+    view: UsageView;
+  }[];
+}): void {
+  const { enabled, views } = input;
+  const queryClient = useQueryClient();
+  const attemptedRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!enabled) {
+      attemptedRef.current.clear();
+      return;
+    }
+    const now = Date.now();
+    for (const { host, view } of views) {
+      if (host.isConnected === false || host.supportsUsage === false || view.kind !== "ready") {
+        continue;
+      }
+      for (const entry of view.reports) {
+        const attemptKey = `${host.serverId}\0${entry.id}`;
+        if (attemptedRef.current.has(attemptKey)) continue;
+        if (!needsOnOpenUsageRefresh(entry, now)) continue;
+        const mutationKey = reportRefreshMutationKey(host.serverId, entry.id);
+        if (queryClient.isMutating({ mutationKey, exact: true }) > 0) {
+          attemptedRef.current.add(attemptKey);
+          continue;
+        }
+        attemptedRef.current.add(attemptKey);
+        void executeReportRefresh(queryClient, host.serverId, entry).catch(() => undefined);
+      }
+    }
+  }, [enabled, queryClient, views]);
+}
+
+/** Same on-open refresh for an agent's context-window usage details sheet/popover. */
+export function useAutoRefreshAgentManualUsageOnOpen(input: {
+  enabled: boolean;
+  serverId: string;
+  agentId: string;
+  view: AgentUsageView;
+}): void {
+  const { enabled, serverId, agentId, view } = input;
+  const queryClient = useQueryClient();
+  const isConnected = useHostRuntimeIsConnected(serverId);
+  const usageScopeKey = useAgentUsageScopeKey(serverId, agentId);
+  const attemptedRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!enabled) {
+      attemptedRef.current.clear();
+      return;
+    }
+    if (!isConnected || view.kind !== "ready") return;
+    const now = Date.now();
+    for (const entry of view.reports) {
+      const attemptKey = `${serverId}\0${agentId}\0${usageScopeKey ?? ""}\0${entry.id}`;
+      if (attemptedRef.current.has(attemptKey)) continue;
+      if (!needsOnOpenUsageRefresh(entry, now)) continue;
+      const mutationKey = reportRefreshMutationKey(serverId, entry.id, agentId, usageScopeKey);
+      if (queryClient.isMutating({ mutationKey, exact: true }) > 0) {
+        attemptedRef.current.add(attemptKey);
+        continue;
+      }
+      attemptedRef.current.add(attemptKey);
+      void executeReportRefresh(queryClient, serverId, entry, agentId, usageScopeKey).catch(
+        () => undefined,
+      );
+    }
+  }, [agentId, enabled, isConnected, queryClient, serverId, usageScopeKey, view]);
+}
+
 /**
  * Refreshes a host report, or the agent's session reports. The result replaces the card
  * in the requesting view. Host and agent views can use different logins of the same account.
@@ -647,28 +817,22 @@ export function useReportRefresh(
 ): { refresh: () => void; refreshState: UsageRefresh } {
   const queryClient = useQueryClient();
   const usageScopeKey = useAgentUsageScopeKey(serverId, agentId);
-  const queryKey =
-    agentId === undefined
-      ? usageReportsQueryKey(serverId)
-      : agentUsageQueryKey(serverId, agentId, usageScopeKey);
+  const mutationKey = reportRefreshMutationKey(serverId, entry.id, agentId, usageScopeKey);
+  const isMutating = useIsMutating({ mutationKey, exact: true }) > 0;
   const mutation = useMutation({
-    mutationKey: [...queryKey, "refresh", entry.id],
+    mutationKey,
     mutationFn: (attempted: UsageReportEntry) => getReport(serverId, attempted.id, true, agentId),
     onSuccess: (report, attempted) => {
-      const next = report ? acknowledgeDeferredRefresh(report) : null;
-      // The strip shares the agent's query prefix, including its login scope.
-      queryClient.setQueriesData<UsageReportEntry[]>({ queryKey }, (reports) =>
-        reports ? replaceReport(reports, attempted.id, next) : reports,
-      );
-      if (agentId === undefined && next) rememberHostUsage(queryClient, serverId, [next]);
+      applyRefreshedReport(queryClient, serverId, attempted.id, report, agentId);
     },
     onError: (_error, attempted) => {
-      for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
-        recordUsageRefreshFailure(queryClient, query.queryKey, [attempted]);
-      }
+      failRefreshedReport(queryClient, serverId, attempted, agentId, usageScopeKey);
     },
   });
   const { mutate } = mutation;
   const refresh = useCallback(() => mutate(entry), [mutate, entry]);
-  return { refresh, refreshState: resolveUsageRefresh(mutation) };
+  return {
+    refresh,
+    refreshState: isMutating ? "pending" : resolveUsageRefresh(mutation),
+  };
 }

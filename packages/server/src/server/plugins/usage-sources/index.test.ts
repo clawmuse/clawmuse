@@ -2367,7 +2367,12 @@ test("live quota notices correct stale manual snapshots by account and reset wit
     },
   });
   const [stale] = await registry.listReports({ agentId: "work" });
-  expect(stale?.report).toMatchObject({ windows: [{ id: "3p-weekly" }] });
+  expect(stale?.report).toMatchObject({
+    windows: [
+      { id: "gemini-weekly", usedPct: 65 },
+      { id: "3p-weekly", usedPct: 100 },
+    ],
+  });
   await registry.observeUsage("work", limit("2026-12-23T03:38:06Z"));
   expect(pushed).toHaveLength(1);
   expect(pushed[0]).toMatchObject({
@@ -2394,6 +2399,68 @@ test("live quota notices correct stale manual snapshots by account and reset wit
   now = Date.parse("2026-12-23T07:15:07Z");
   expect((await registry.listReports({ agentId: "other" }))[0]?.report.status).toBe("not_fetched");
   expect(manual.fetches()).toBe(1);
+});
+
+test("refreshAfterTurn silently refreshes Antigravity with a 10-minute cooldown only while clients listen", async () => {
+  let now = Date.parse("2026-12-30T06:00:00Z");
+  const registry = new UsageSourceRegistry(() => now, 300_000, undefined, {
+    hasAgent: (id) => id === "agy" || id === "claude",
+    usageSession: (id) => {
+      if (id === "agy") {
+        return { provider: "antigravity", env: { ACCOUNT: "work" }, sessionKey: "s-agy" };
+      }
+      if (id === "claude") {
+        return { provider: "claude", env: {}, sessionKey: "s-claude" };
+      }
+      return null;
+    },
+  });
+  let usedPct = 15;
+  const manual = manualSource(async () => ({
+    status: "available",
+    windows: [{ id: "gemini-weekly", label: "Gemini wk", summary: true, usedPct }],
+  }));
+  registry.register({
+    ...manual.registered,
+    id: "antigravity",
+    discover: async (scope) => [
+      { key: scope.kind === "session" ? (scope.env.ACCOUNT ?? "work") : "work", input: {} },
+    ],
+  });
+
+  // Headless / no UI listener: turns do not spawn background usage probes.
+  await registry.refreshAfterTurn("agy");
+  expect(manual.fetches()).toBe(0);
+
+  const pushed: UsageReportEntry[] = [];
+  const unsubscribe = registry.subscribe((entry) => pushed.push(entry));
+  await registry.refreshAfterTurn("claude");
+  expect(manual.fetches()).toBe(0);
+
+  // First completed Antigravity turn with an active listener fetches and pushes.
+  await registry.refreshAfterTurn("agy");
+  expect(manual.fetches()).toBe(1);
+  expect(pushed).toHaveLength(1);
+  expect(pushed[0]).toMatchObject({
+    id: "antigravity:work",
+    report: { status: "available", windows: [{ id: "gemini-weekly", usedPct: 15 }] },
+  });
+
+  // Turns within 10 minutes reuse the cached reading without fetching.
+  usedPct = 22;
+  now += 9 * 60_000;
+  await registry.refreshAfterTurn("agy");
+  expect(manual.fetches()).toBe(1);
+
+  // Once 10 minutes have elapsed, the next completed turn refreshes and announces again.
+  now += 60_000;
+  await registry.refreshAfterTurn("agy");
+  expect(manual.fetches()).toBe(2);
+  expect(pushed.at(-1)).toMatchObject({
+    id: "antigravity:work",
+    report: { status: "available", windows: [{ id: "gemini-weekly", usedPct: 22 }] },
+  });
+  unsubscribe();
 });
 
 test("a five-hour stop wins over an older check in flight and leaves the week unchanged", async () => {

@@ -1,4 +1,9 @@
-import { loadPersistedConfig, savePersistedConfig } from "../persisted-config.js";
+import type { MutableGoalsConfig, MutableGoalsConfigPatch } from "@getpaseo/protocol/messages";
+import {
+  loadPersistedConfig,
+  savePersistedConfig,
+  type PersistedConfig,
+} from "../persisted-config.js";
 
 export type ClawMuseGoalsIsolation = "local" | "worktree";
 
@@ -64,8 +69,11 @@ export function formatClawMuseGoalsProviderTarget(target: ClawMuseGoalsProviderT
   return target.model ? `${target.provider}/${target.model}` : target.provider;
 }
 
-export function readClawMuseGoalsSettings(paseoHome: string): ClawMuseGoalsSettings {
-  const persisted = loadPersistedConfig(paseoHome).clawmuseStatus?.goals;
+type PersistedGoalsConfig = NonNullable<NonNullable<PersistedConfig["clawmuseStatus"]>["goals"]>;
+
+function resolveGoalsSettingsFromRecord(
+  persisted: PersistedGoalsConfig | undefined,
+): ClawMuseGoalsSettings {
   return {
     enabled: persisted?.enabled ?? false,
     planner: persisted?.planner
@@ -81,6 +89,81 @@ export function readClawMuseGoalsSettings(paseoHome: string): ClawMuseGoalsSetti
     isolation: persisted?.isolation ?? "worktree",
     maxConcurrentRuns: persisted?.maxConcurrentRuns ?? 1,
   };
+}
+
+export function toMutableGoalsConfig(
+  persisted: PersistedGoalsConfig | undefined,
+): MutableGoalsConfig {
+  const settings = resolveGoalsSettingsFromRecord(persisted);
+  return {
+    enabled: settings.enabled,
+    planner: formatClawMuseGoalsProviderTarget(settings.planner),
+    executor: formatClawMuseGoalsProviderTarget(settings.executor),
+    verifierAgent: settings.verifierAgent
+      ? formatClawMuseGoalsProviderTarget(settings.verifierAgent)
+      : null,
+    isolation: settings.isolation,
+    maxConcurrentRuns: settings.maxConcurrentRuns,
+  };
+}
+
+function validateMutableGoalsConfigPatch(patch: MutableGoalsConfigPatch): void {
+  if (patch.planner !== undefined) {
+    parseClawMuseGoalsProviderTarget(patch.planner);
+  }
+  if (patch.executor !== undefined) {
+    parseClawMuseGoalsProviderTarget(patch.executor);
+  }
+  const verifier = patch.verifierAgent?.trim();
+  if (verifier) {
+    parseClawMuseGoalsProviderTarget(verifier);
+  }
+  if (
+    patch.maxConcurrentRuns !== undefined &&
+    (!Number.isInteger(patch.maxConcurrentRuns) ||
+      patch.maxConcurrentRuns < 1 ||
+      patch.maxConcurrentRuns > CLAWMUSE_GOALS_MAX_CONCURRENT_RUNS)
+  ) {
+    throw new Error(
+      `maxConcurrentRuns must be an integer between 1 and ${CLAWMUSE_GOALS_MAX_CONCURRENT_RUNS}`,
+    );
+  }
+}
+
+export function applyMutableGoalsConfigPatch(
+  persisted: PersistedConfig,
+  patch: MutableGoalsConfigPatch,
+): PersistedConfig {
+  validateMutableGoalsConfigPatch(patch);
+  const next: PersistedGoalsConfig = {
+    ...persisted.clawmuseStatus?.goals,
+    ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+    ...(patch.planner !== undefined ? { planner: patch.planner.trim() } : {}),
+    ...(patch.executor !== undefined ? { executor: patch.executor.trim() } : {}),
+    ...(patch.isolation !== undefined ? { isolation: patch.isolation } : {}),
+    ...(patch.maxConcurrentRuns !== undefined
+      ? { maxConcurrentRuns: patch.maxConcurrentRuns }
+      : {}),
+  };
+  if (patch.verifierAgent !== undefined) {
+    const trimmed = patch.verifierAgent?.trim() ?? "";
+    if (trimmed.length > 0) {
+      next.verifierAgent = trimmed;
+    } else {
+      delete next.verifierAgent;
+    }
+  }
+  return {
+    ...persisted,
+    clawmuseStatus: {
+      ...persisted.clawmuseStatus,
+      goals: next,
+    },
+  };
+}
+
+export function readClawMuseGoalsSettings(paseoHome: string): ClawMuseGoalsSettings {
+  return resolveGoalsSettingsFromRecord(loadPersistedConfig(paseoHome).clawmuseStatus?.goals);
 }
 
 /**

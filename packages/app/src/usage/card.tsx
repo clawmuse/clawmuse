@@ -29,7 +29,12 @@ import {
   formatUsageSourceLabel,
   formatUsageSourceName,
 } from "./format";
-import { isAntigravityGptWindow, resolveUsageReport, type UsageRefresh } from "./model";
+import {
+  isAntigravityGptWindow,
+  isManualReadingStale,
+  resolveUsageReport,
+  type UsageRefresh,
+} from "./model";
 import { canPinBalance } from "./pinned";
 import { useReportRefresh } from "./queries";
 import { UsageSourceIcon } from "./source-icon";
@@ -45,6 +50,34 @@ function statusText(entry: UsageReportEntry, isConnected: boolean, t: TFunction)
   return report.status === "error"
     ? t("providerUsage.status.readFailed")
     : t("providerUsage.status.unavailable");
+}
+
+function needsCardClockTick(entry: UsageReportEntry): boolean {
+  const usage = entry.report;
+  const hasManualSnapshot =
+    entry.refresh === "manual" && (usage.status === "available" || Boolean(entry.lastSuccessful));
+  const hasDeferredCountdown =
+    usage.status === "available" &&
+    entry.refreshDeferred != null &&
+    Boolean(entry.deferredRefreshAcknowledged);
+  return hasManualSnapshot || usage.status === "error" || hasDeferredCountdown;
+}
+
+function shouldShowFreshnessInline(input: {
+  revealsWithoutHover: boolean;
+  refreshable: boolean;
+  entry: UsageReportEntry;
+  staleManual: boolean;
+  isConnected: boolean;
+}): boolean {
+  return (
+    input.revealsWithoutHover ||
+    !input.refreshable ||
+    input.entry.sourceId === "copilot" ||
+    input.entry.savedOnly === true ||
+    input.staleManual ||
+    !input.isConnected
+  );
 }
 
 const ThemedRotateCw = withUnistyles(RotateCw);
@@ -84,22 +117,17 @@ export function UsageCard({
   const revealsWithoutHover = useRevealsWithoutHover();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { refresh, refreshState } = useReportRefresh(serverId, entry, agentId);
-  // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
-  const showsFreshnessInline =
-    revealsWithoutHover ||
-    !refreshable ||
-    entry.sourceId === "copilot" ||
-    entry.savedOnly === true ||
-    !isConnected;
   const usage = entry.report;
   const status = statusText(entry, isConnected, t);
-  // A failure or acknowledged deferred refresh counts down to its retry time.
-  const now = useRelativeTimeTick({
-    enabled:
-      usage.status === "error" ||
-      (usage.status === "available" &&
-        entry.refreshDeferred != null &&
-        Boolean(entry.deferredRefreshAcknowledged)),
+  const now = useRelativeTimeTick({ enabled: needsCardClockTick(entry) });
+  const staleManual = isManualReadingStale(entry, now);
+  // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
+  const showsFreshnessInline = shouldShowFreshnessInline({
+    revealsWithoutHover,
+    refreshable,
+    entry,
+    staleManual,
+    isConnected,
   });
   const report = resolveUsageReport(entry, t, now);
   const sourceName = formatUsageSourceName(entry);
@@ -168,6 +196,7 @@ export function UsageCard({
         display={display}
         pinnable={pinnable}
         report={report}
+        staleManual={staleManual}
         showsFreshnessInline={showsFreshnessInline}
         refreshState={refreshState}
       />
@@ -180,6 +209,7 @@ function UsageCardBody({
   display,
   pinnable,
   report,
+  staleManual,
   showsFreshnessInline,
   refreshState,
 }: {
@@ -187,6 +217,7 @@ function UsageCardBody({
   display: UsageDisplay;
   pinnable: boolean;
   report: ReturnType<typeof resolveUsageReport>;
+  staleManual: boolean;
   showsFreshnessInline: boolean;
   refreshState: UsageRefresh;
 }) {
@@ -226,7 +257,7 @@ function UsageCardBody({
       ) : null}
 
       {visibleWindows.length > 0 || balances.length > 0 ? (
-        <View style={styles.bars}>
+        <View style={[styles.bars, staleManual && styles.barsStale]}>
           {visibleWindows.map((window) => (
             <CardWindowBar
               key={window.id}
@@ -553,6 +584,9 @@ const styles = StyleSheet.create((theme) => ({
   // Window and balance rows carry their own vertical padding, which already separates them.
   bars: {
     gap: theme.spacing[1],
+  },
+  barsStale: {
+    opacity: 0.55,
   },
   details: {
     gap: theme.spacing[1],

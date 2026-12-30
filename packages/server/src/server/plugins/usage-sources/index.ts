@@ -175,6 +175,7 @@ const ERROR_RETRY_MS = 30_000;
 // A scheduled vendor backoff (retryAt) with a cached snapshot stays calm for this long before
 // promoting to a user-visible error.
 const TRANSIENT_BACKOFF_GRACE_MS = 30 * 60_000;
+export const POST_TURN_MANUAL_REFRESH_INTERVAL_MS = 10 * 60_000;
 
 interface BackoffState {
   startedAt: number;
@@ -225,6 +226,7 @@ export class UsageSourceRegistry {
     { at: number; staleAt: number; entry: UsageReportEntry }
   >();
   private readonly successful = new Map<string, NonNullable<UsageReportEntry["lastSuccessful"]>>();
+  private readonly lastFetchedAt = new Map<string, number>();
   private readonly pending = new Map<string, Promise<UsageReportEntry>>();
   private readonly failures = new Map<string, number>();
   private readonly backoff = new Map<string, BackoffState>();
@@ -317,6 +319,7 @@ export class UsageSourceRegistry {
     deletePrefixed(this.known, prefix);
     deletePrefixed(this.cache, prefix);
     deletePrefixed(this.successful, prefix);
+    deletePrefixed(this.lastFetchedAt, prefix);
     deletePrefixed(this.pending, prefix);
     deletePrefixed(this.failures, prefix);
     deletePrefixed(this.backoff, prefix);
@@ -388,6 +391,7 @@ export class UsageSourceRegistry {
       this.invalidateDiscovery(source.id);
       deletePrefixed(this.cache, prefix);
       deletePrefixed(this.successful, prefix);
+      deletePrefixed(this.lastFetchedAt, prefix);
       deletePrefixed(this.pending, prefix);
       deletePrefixed(this.failures, prefix);
       deletePrefixed(this.backoff, prefix);
@@ -447,6 +451,81 @@ export class UsageSourceRegistry {
         this.sources.get(report.source.id) === report.source
       )
         this.mergeObservation(id, observation);
+    }
+  }
+
+  /**
+   * Refreshes an active Antigravity agent's account usage after a turn finishes when a client is
+   * watching live usage updates and at least `minIntervalMs` has elapsed since the last fetch.
+   * Idle daemons and headless runs never poll.
+   */
+  async refreshAfterTurn(
+    agentId: string,
+    minIntervalMs = POST_TURN_MANUAL_REFRESH_INTERVAL_MS,
+  ): Promise<void> {
+    if (this.listeners.size === 0) return;
+    const session = this.agents.usageSession(agentId);
+    if (!session || session.provider !== "antigravity") return;
+    this.syncMonitoring();
+    this.pruneAgents();
+    const source = this.sources.get("antigravity");
+    if (!source || source.refresh !== "manual" || !this.isMonitored(source.id)) return;
+    const monitoringKey = this.monitoringKey(source.id);
+    const reports = await this.resolveAgentSourceReports(agentId, session, source);
+    if (!reports) return;
+    for (const [id, known] of reports) {
+      await this.refreshKnownAfterTurn(id, known, source, monitoringKey, minIntervalMs);
+    }
+  }
+
+  private async resolveAgentSourceReports(
+    agentId: string,
+    session: AgentUsageSession,
+    source: UsageSource,
+  ): Promise<ReadonlyMap<string, KnownReport> | null> {
+    const existing = this.byAgent.get(agentId);
+    if (existing?.sessionIdentity === agentSessionIdentity(session)) {
+      return existing.reports;
+    }
+    const discovered = await this.discoverSource(source, {
+      scope: {
+        kind: "session",
+        provider: session.provider,
+        model: session.model,
+        env: session.env,
+        launch: session.launch,
+      },
+    });
+    if (!this.sessionMatches(agentId, session)) {
+      this.clearStaleAgentSession(agentId, session);
+      this.mergeKnown();
+      return null;
+    }
+    this.writeAgentSourceReports(agentId, session, source.id, discovered);
+    this.mergeSourceKnown(source.id);
+    return this.byAgent.get(agentId)?.reports ?? discovered;
+  }
+
+  private async refreshKnownAfterTurn(
+    id: string,
+    known: KnownReport,
+    source: UsageSource,
+    monitoringKey: string,
+    minIntervalMs: number,
+  ): Promise<void> {
+    if (known.source !== source || this.sources.get(source.id) !== source) return;
+    const cacheKey = resultKey(id, known);
+    if (this.pending.has(cacheKey)) return;
+    if (this.cache.get(cacheKey)?.entry.report.status === "unavailable") return;
+    const lastAttempt = this.lastFetchedAt.get(cacheKey);
+    if (lastAttempt !== undefined && this.now() - lastAttempt < minIntervalMs) return;
+    const entry = await this.fetchId(id, known, true);
+    if (
+      this.sources.get(source.id) === source &&
+      this.isMonitored(source.id) &&
+      monitoringKey === this.monitoringKey(source.id)
+    ) {
+      this.announce(this.present(entry, known));
     }
   }
 
@@ -510,20 +589,16 @@ export class UsageSourceRegistry {
   private currentReading(entry: UsageReportEntry, known: KnownReport): UsageReportEntry {
     if (known.source.id !== "antigravity" || known.source.refresh !== "manual") return entry;
     const now = this.now();
-    const current = (windows: UsageWindow[], at: string) =>
-      windows.filter((window) => {
-        const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
-        if (reset <= now) return false;
-        return (window.usedPct === 100 && reset > now) || now - Date.parse(at) < this.ttlMs;
-      });
     if (entry.report.status === "available") {
-      const windows = current(entry.report.windows, entry.successfulAt ?? entry.fetchedAt);
+      const windows = currentAntigravityWindows(entry.report.windows, now);
       if (!windows.length) return this.notFetched(entry.id, known);
-      return { ...entry, report: { ...entry.report, windows } };
+      return windows.length === entry.report.windows.length
+        ? entry
+        : { ...entry, report: { ...entry.report, windows } };
     }
     const last = entry.lastSuccessful;
     if (!last) return entry;
-    const windows = current(last.report.windows, last.fetchedAt);
+    const windows = currentAntigravityWindows(last.report.windows, now);
     return {
       ...entry,
       lastSuccessful: windows.length ? { ...last, report: { ...last.report, windows } } : undefined,
@@ -1365,6 +1440,8 @@ export class UsageSourceRegistry {
     // Fetch freshness expires independently of successful snapshots. Retain only live identities.
     const active = this.activeCacheKeys();
     for (const key of this.successful.keys()) if (!active.has(key)) this.successful.delete(key);
+    for (const key of this.lastFetchedAt.keys())
+      if (!active.has(key)) this.lastFetchedAt.delete(key);
     for (const key of this.cache.keys()) if (!active.has(key)) this.cache.delete(key);
     for (const key of this.failures.keys()) if (!active.has(key)) this.failures.delete(key);
     for (const key of this.backoff.keys()) {
@@ -1807,6 +1884,7 @@ export class UsageSourceRegistry {
         report: entry.report,
       });
     }
+    this.lastFetchedAt.set(cacheKey, this.now());
     if (scheduled && backoffStartedAt !== undefined) {
       this.backoff.set(cacheKey, {
         startedAt: backoffStartedAt,
@@ -1852,17 +1930,7 @@ export class UsageSourceRegistry {
    */
   private freshFor(cacheKey: string, entry: UsageReportEntry, source: UsageSource): number {
     const ttlMs = this.sourceTtlMs(source);
-    if (source.refresh === "manual") {
-      if (source.id !== "antigravity" || entry.report.status !== "available")
-        return Number.POSITIVE_INFINITY;
-      // A manual result expires without scheduling a vendor call. Keep confirmed stops
-      // until reset, even after the ordinary percentages have expired.
-      const now = this.now();
-      return entry.report.windows.reduce((ttl, window) => {
-        const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
-        return window.usedPct === 100 && reset > now ? Math.max(ttl, reset - now) : ttl;
-      }, ttlMs);
-    }
+    if (source.refresh === "manual") return Number.POSITIVE_INFINITY;
     if (entry.report.status === "available" && entry.refreshDeferred) {
       const now = this.now();
       const activeBackoff = this.backoff.get(cacheKey);
@@ -1947,6 +2015,31 @@ function observationHasData(observation: UsageObservation): boolean {
     Boolean(observation.balances?.length) ||
     observation.planLabel !== undefined
   );
+}
+
+function currentAntigravityWindows(windows: UsageWindow[], now: number): UsageWindow[] {
+  const withoutExpiredStops = windows.filter((window) => {
+    const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    return !(window.usedPct === 100 && Number.isFinite(reset) && reset <= now);
+  });
+  const hasActiveSyntheticLimit = withoutExpiredStops.some((window) => {
+    if (!window.id.endsWith("-limit") || window.usedPct !== 100) return false;
+    const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    return !Number.isFinite(reset) || reset > now;
+  });
+  const eligible = hasActiveSyntheticLimit
+    ? withoutExpiredStops
+    : withoutExpiredStops.filter(
+        (window) =>
+          window.usedPct != null ||
+          window.remainingPct != null ||
+          /\bdisabled\b/i.test(window.label),
+      );
+  const active = eligible.filter((window) => {
+    const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    return !Number.isFinite(reset) || reset > now;
+  });
+  return active.length > 0 ? active : eligible;
 }
 
 /**

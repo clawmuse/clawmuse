@@ -1,26 +1,26 @@
 {
-  "version": "1.6.5-beta.10",
-  "checksumsUrl": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.5-beta.10/SHA256SUMS.txt",
-  "publishedAt": "2026-12-30T03:14:39.910Z",
+  "version": "1.6.5-beta.11",
+  "checksumsUrl": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.5-beta.11/SHA256SUMS.txt",
+  "publishedAt": "2026-12-30T09:53:11.270Z",
   "mirrored": true,
   "files": [
     {
       "platform": "macos",
       "arch": "arm64",
       "format": "DMG",
-      "filename": "ClawMuse-1.6.5-beta.10-arm64.dmg",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.5-beta.10/ClawMuse-1.6.5-beta.10-arm64.dmg",
-      "size": 209571337,
-      "sha256": "d9e0e66931fa74e75cfa764d4aca3d9889264444a967593364a7ddd941d363c9"
+      "filename": "ClawMuse-1.6.5-beta.11-arm64.dmg",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.5-beta.11/ClawMuse-1.6.5-beta.11-arm64.dmg",
+      "size": 209603764,
+      "sha256": "ae7d2ff9d059f21433adcb71944f12d959bcb67328af3bf3985a666ba61a4aa5"
     },
     {
       "platform": "macos",
       "arch": "x64",
       "format": "DMG",
-      "filename": "ClawMuse-1.6.5-beta.10-x64.dmg",
-      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.5-beta.10/ClawMuse-1.6.5-beta.10-x64.dmg",
-      "size": 221527775,
-      "sha256": "7d0f6242fd12990333a0cfa52ef5c732a8e8698385007a3b587d1cfca67a9587"
+      "filename": "ClawMuse-1.6.5-beta.11-x64.dmg",
+      "url": "https://github.com/endvin/clawmuse-releases/releases/download/v1.6.5-beta.11/ClawMuse-1.6.5-beta.11-x64.dmg",
+      "size": 221528365,
+      "sha256": "f0488d92dd4e50a20fd2c59cff2de6a3c2d084df15301173a68e5d521909c55c"
     },
     {
       "platform": "linux",

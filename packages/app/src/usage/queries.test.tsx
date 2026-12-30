@@ -9,7 +9,12 @@ import {
   formatHistoryModelTokens,
   formatHistoryTokenUnit,
 } from "./history-card";
-import { useAgentUsageStrip, useHostsUsage, useReportRefresh } from "./queries";
+import {
+  useAgentUsageStrip,
+  useAutoRefreshManualUsageOnOpen,
+  useHostsUsage,
+  useReportRefresh,
+} from "./queries";
 import { forgetHostUsage, recordQuota } from "./saved-accounts";
 import type { UsageReportEntry } from "./types";
 
@@ -272,9 +277,135 @@ it("reopens fresh host quotas without a request and shows cached rows during a l
     await vi.advanceTimersByTimeAsync(6 * 60_000);
     listUsageReports.mockImplementationOnce(() => new Promise(() => {}));
     await show(true);
-    expect(container.textContent).toBe("work@example.com not_fetched");
+    expect(container.textContent).toBe("work@example.com available");
     expect(listUsageReports).toHaveBeenCalledTimes(3);
     expect(listUsageReports.mock.lastCall?.[0].forceRefresh).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    queries.clear();
+    vi.useRealTimers();
+  }
+});
+
+it("auto-refreshes unfetched or stale Antigravity reports on panel open without touching other manual plugins", async () => {
+  vi.useFakeTimers();
+  const start = Date.parse("2026-12-30T06:00:00Z");
+  vi.setSystemTime(start);
+  const queries = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const host = { serverId: "host", label: "Host", isConnected: true, supportsUsage: true };
+  const unfetchedAgy: UsageReportEntry = {
+    id: "antigravity:work",
+    sourceId: "antigravity",
+    sourceLabel: "Antigravity",
+    account: { label: "work@example.com" },
+    fetchedAt: new Date(start).toISOString(),
+    refresh: "manual",
+    report: { status: "not_fetched" },
+  };
+  const thirdPartyManual: UsageReportEntry = {
+    id: "quota:account",
+    sourceId: "quota",
+    sourceLabel: "Quota",
+    account: {},
+    fetchedAt: new Date(start).toISOString(),
+    refresh: "manual",
+    report: { status: "not_fetched" },
+  };
+  const freshAgy = (at: number, usedPct: number): UsageReportEntry => ({
+    ...unfetchedAgy,
+    fetchedAt: new Date(at).toISOString(),
+    successfulAt: new Date(at).toISOString(),
+    report: {
+      status: "available",
+      windows: [{ id: "gemini-weekly", label: "Gemini", usedPct }],
+    },
+  });
+  listUsageReports.mockReset().mockImplementation(async (req) => {
+    if (req.forceRefresh && req.reportIds?.includes("antigravity:work")) {
+      return { reports: [freshAgy(Date.now(), Date.now() === start ? 20 : 35)] };
+    }
+    const existing = queries.getQueryData<UsageReportEntry[]>(["usage", "host", "reports"]);
+    return { reports: existing ?? [unfetchedAgy, thirdPartyManual] };
+  });
+
+  function Modal({ open }: { open: boolean }) {
+    const { views } = useHostsUsage([host]);
+    useAutoRefreshManualUsageOnOpen({ enabled: open, views });
+    const view = views[0]!.view;
+    const agy = view.kind === "ready" ? view.reports[0] : undefined;
+    const pct = agy?.report.status === "available" ? agy.report.windows[0]?.usedPct : "none";
+    return `${agy?.report.status}:${pct}`;
+  }
+
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Modal open />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(container.textContent).toBe("available:20");
+    expect(listUsageReports.mock.calls.map(([req]) => req)).toEqual([
+      { agentId: undefined, forceRefresh: false, requestId: undefined },
+      { reportIds: ["antigravity:work"], forceRefresh: true },
+    ]);
+
+    // Closing and reopening within 5 minutes does not trigger another Antigravity refresh.
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Modal open={false} />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+    });
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Modal open />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(listUsageReports.mock.calls.filter(([req]) => req.forceRefresh === true)).toHaveLength(
+      1,
+    );
+
+    // Reopening after 5 minutes refreshes the stale Antigravity reading automatically.
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Modal open={false} />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+    });
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Modal open />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(container.textContent).toBe("available:35");
+    expect(listUsageReports.mock.calls.filter(([req]) => req.forceRefresh === true)).toHaveLength(
+      2,
+    );
   } finally {
     await act(async () => root.unmount());
     queries.clear();

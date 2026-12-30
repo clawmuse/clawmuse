@@ -72,6 +72,7 @@ import { HostAgentToolsRow } from "./agent-tools-row";
 import { HostNameRow } from "./host-appearance-section";
 import { RestartRecoveryRow } from "./restart-recovery-card";
 import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
+import { HostGoalsExecutorSection } from "./goals-executor-card";
 import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
 
 const ThemedRestart = withUnistyles(RotateCw);
@@ -542,6 +543,8 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
       {!isLocalDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
 
       <HostAgentRuntimeSection serverId={serverId} />
+
+      <HostGoalsExecutorSection serverId={serverId} />
 
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
         <RestartDaemonCard host={host} />

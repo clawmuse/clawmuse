@@ -454,9 +454,37 @@ export {
   type UsageMonitoringMode,
 } from "./usage-monitoring.js";
 
+export const MutableGoalsConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    planner: z.string(),
+    executor: z.string(),
+    verifierAgent: z.string().nullable().optional(),
+    isolation: z.enum(["local", "worktree"]),
+    maxConcurrentRuns: z.number().int().min(1).max(8),
+  })
+  .passthrough();
+
+export const MutableGoalsConfigPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    planner: z.string().min(1).optional(),
+    executor: z.string().min(1).optional(),
+    verifierAgent: z.string().nullable().optional(),
+    isolation: z.enum(["local", "worktree"]).optional(),
+    maxConcurrentRuns: z.number().int().min(1).max(8).optional(),
+  })
+  .partial()
+  .passthrough();
+
+export type MutableGoalsConfig = z.infer<typeof MutableGoalsConfigSchema>;
+export type MutableGoalsConfigPatch = z.infer<typeof MutableGoalsConfigPatchSchema>;
+
 export const MutableDaemonConfigSchema = z
   .object({
     speech: ClawMuseSpeechSettingsSchema.optional(),
+    // COMPAT(goalsConfig): added in v1.6.5, optional because older daemons omit it.
+    goals: MutableGoalsConfigSchema.optional(),
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
     relay: MutableRelayConfigSchema.optional(),
     // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients read mcp.injectIntoAgents.
@@ -514,6 +542,8 @@ export const MutableDaemonConfigSchema = z
 export const MutableDaemonConfigPatchSchema = z
   .object({
     speech: ClawMuseSpeechSettingsPatchSchema.optional(),
+    // COMPAT(goalsConfig): added in v1.6.5, optional for older clients and daemons.
+    goals: MutableGoalsConfigPatchSchema.optional(),
     relay: MutableRelayConfigSchema.partial().optional(),
     // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients patch mcp.injectIntoAgents.
     mcp: z.object({ injectIntoAgents: z.boolean().optional() }).passthrough().optional(),
@@ -5120,6 +5150,8 @@ export const ServerInfoStatusPayloadSchema = z
         clawmuseStatus: z.boolean().optional(),
         // COMPAT(localGoals): added in v1.5.10, remove gate after 2027-11-12.
         localGoals: z.boolean().optional(),
+        // COMPAT(goalsConfig): added in v1.6.5, remove gate after 2027-06-30.
+        goalsConfig: z.boolean().optional(),
         // COMPAT(daemonPasswordManagement): added in v0.19.x, remove gate after 2027-06-15.
         daemonPasswordManagement: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.

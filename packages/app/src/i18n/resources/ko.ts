@@ -5,6 +5,7 @@ import { mobileUpdates } from "./mobile-updates";
 import { notificationSettings } from "./notification-settings";
 import { speechSettings } from "./speech-settings";
 import { connectionResilience } from "./connection-resilience";
+import { goalsSettings } from "./goals-settings";
 import { openProjectOnboarding } from "./open-project-onboarding";
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
@@ -154,6 +155,7 @@ export const ko: TranslationResources = {
   notificationSettings: notificationSettings["ko"],
   speechSettings: speechSettings["ko"],
   connectionResilience: connectionResilience["ko"],
+  goalsSettings: goalsSettings["ko"],
   clawmuseAccount: {
     verificationSent:
       "계정이 생성되었습니다. 받은 이메일에서 인증한 후 여기로 돌아와 로그인하세요.",

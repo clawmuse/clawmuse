@@ -1691,6 +1691,7 @@ export class VoiceAssistantWebSocketServer {
       // Voice entry points use the enabled feature flag on the next conversation.
       this.broadcastCapabilitiesUpdate();
       this.clawmuseStatus?.reload();
+      this.localGoals?.onSettingsChanged();
     });
     this.unsubscribeDaemonConfigChange = () => {
       unsubscribeProviderConfig();
@@ -4058,6 +4059,8 @@ export class VoiceAssistantWebSocketServer {
       ...(this.clawmuseStatus.isConfigured ? { clawmuseStatus: true } : {}),
       // COMPAT(localGoals): added in v1.5.10, remove gate after 2027-11-12.
       ...(this.localGoals ? { localGoals: true } : {}),
+      // COMPAT(goalsConfig): added in v1.6.5, remove gate after 2027-06-30.
+      goalsConfig: true,
       // COMPAT(connectedClients): added in v0.19.0, remove gate after 2027-06-01.
       connectedClients: true,
       // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.

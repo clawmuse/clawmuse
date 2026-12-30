@@ -2833,3 +2833,104 @@ test("DaemonConfigStore.patch rejects invalid provider ID, missing label on exte
     rmSync(paseoHome, { recursive: true, force: true });
   }
 });
+
+test("DaemonConfigStore persists and hot-reloads clawmuseStatus.goals without requiring restart", async () => {
+  const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-goals-config-"));
+  try {
+    writeFileSync(
+      path.join(paseoHome, "config.json"),
+      JSON.stringify({
+        version: 1,
+        clawmuseStatus: {
+          url: "https://status.example.test",
+          displayName: "Work Mac",
+          goals: {
+            enabled: false,
+            verificationCommands: [{ name: "typecheck", command: "npm run typecheck" }],
+          },
+        },
+      }),
+    );
+    const persisted = loadPersistedConfig(paseoHome);
+    const store = new DaemonConfigStore(paseoHome, reloadableConfig(persisted), undefined, {
+      reloadSource: {
+        resolve: (nextPersisted) => ({
+          mutable: reloadableConfig(nextPersisted),
+          overrideControlledPaths: [],
+        }),
+      },
+    });
+
+    expect(store.get().goals).toEqual({
+      enabled: false,
+      planner: "claude",
+      executor: "claude",
+      verifierAgent: null,
+      isolation: "worktree",
+      maxConcurrentRuns: 1,
+    });
+
+    const patched = await store.patch({
+      goals: {
+        enabled: true,
+        planner: "claude/haiku",
+        executor: "codex/gpt-5.4",
+        verifierAgent: "claude/sonnet",
+        isolation: "local",
+        maxConcurrentRuns: 4,
+      },
+    });
+
+    expect(patched.goals).toEqual({
+      enabled: true,
+      planner: "claude/haiku",
+      executor: "codex/gpt-5.4",
+      verifierAgent: "claude/sonnet",
+      isolation: "local",
+      maxConcurrentRuns: 4,
+    });
+
+    const onDisk = loadPersistedConfig(paseoHome);
+    expect(onDisk.clawmuseStatus).toEqual({
+      url: "https://status.example.test",
+      displayName: "Work Mac",
+      goals: {
+        enabled: true,
+        planner: "claude/haiku",
+        executor: "codex/gpt-5.4",
+        verifierAgent: "claude/sonnet",
+        isolation: "local",
+        maxConcurrentRuns: 4,
+        verificationCommands: [{ name: "typecheck", command: "npm run typecheck" }],
+      },
+    });
+
+    const cleared = await store.patch({ goals: { verifierAgent: null } });
+    expect(cleared.goals?.verifierAgent).toBeNull();
+    expect(loadPersistedConfig(paseoHome).clawmuseStatus?.goals?.verifierAgent).toBeUndefined();
+
+    await expect(store.patch({ goals: { planner: "bad/" } })).rejects.toThrow(/Invalid provider/);
+    expect(store.get().goals?.planner).toBe("claude/haiku");
+
+    // Simulate external config.json edit (e.g. CLI `clawmuse status goals set`) and reload live.
+    writeFileSync(
+      path.join(paseoHome, "config.json"),
+      JSON.stringify({
+        ...loadPersistedConfig(paseoHome),
+        clawmuseStatus: {
+          ...loadPersistedConfig(paseoHome).clawmuseStatus,
+          goals: {
+            ...loadPersistedConfig(paseoHome).clawmuseStatus?.goals,
+            maxConcurrentRuns: 6,
+          },
+        },
+      }),
+    );
+    const reloaded = await store.reload();
+    expect(reloaded.restartRequiredPaths).toEqual([]);
+    expect(reloaded.appliedPaths).toContain("clawmuseStatus.goals");
+    expect(store.get().goals?.maxConcurrentRuns).toBe(6);
+  } finally {
+    rmSync(paseoHome, { recursive: true, force: true });
+  }
+});

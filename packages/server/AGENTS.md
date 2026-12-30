@@ -1,1 +1,1 @@
-/tmp/clawmuse-website-deploy-F5OvoG/export/packages/server/CLAUDE.md
+/private/var/folders/yx/9y_mlz1n08v8kvw2p0vwl1gc0000gn/T/clawmuse-website-deploy-VOpkRF/export/packages/server/CLAUDE.md

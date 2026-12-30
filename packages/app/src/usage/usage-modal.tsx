@@ -33,7 +33,7 @@ import {
   type UsageProviderFilter,
 } from "./model";
 import { UsageMonitoringSettings } from "./monitoring";
-import { useHostsUsage } from "./queries";
+import { useAutoRefreshManualUsageOnOpen, useHostsUsage } from "./queries";
 import type { UsageView } from "./types";
 import { UsageWidgetOverview } from "./widget-overview";
 import { UsageBody, UsageMessage } from "./usage-section";
@@ -204,6 +204,7 @@ function HostUsageModal({
     [hosts, serverId],
   );
   const { views, refresh, refreshHost } = useHostsUsage(selectedHosts);
+  useAutoRefreshManualUsageOnOpen({ enabled: props.visible, views });
   const reports = views.flatMap(({ view }) => (view.kind === "ready" ? view.reports : []));
   const hostHistories = useMemo<HostDailyHistoryEntry[]>(
     () =>

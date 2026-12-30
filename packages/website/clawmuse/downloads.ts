@@ -56,7 +56,7 @@ export function platformVersion(
 }
 
 export function primaryPlatformInstaller(
-  platform: "macos" | "windows" | "android",
+  platform: DownloadPlatform,
   arch?: "x64" | "arm64",
 ): DownloadFile | undefined {
   if (platform === "macos") {
@@ -66,6 +66,16 @@ export function primaryPlatformInstaller(
   }
   if (platform === "android") {
     return release.files.find((file) => file.platform === "android");
+  }
+  if (platform === "linux") {
+    const preferred = arch ?? "x64";
+    return (
+      release.files.find(
+        (file) => file.platform === "linux" && file.format === "DEB" && file.arch === preferred,
+      ) ??
+      release.files.find((file) => file.platform === "linux" && file.format === "DEB") ??
+      release.files.find((file) => file.platform === "linux")
+    );
   }
   const preferred = arch ?? "x64";
   return (

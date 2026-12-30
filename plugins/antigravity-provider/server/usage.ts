@@ -119,6 +119,14 @@ function cliPrefixArgs(launch: ProviderLaunch): string[] {
   return acpIndex < 0 ? launch.args : launch.args.slice(0, acpIndex);
 }
 
+function withDisabledAutoUpdate(env: ProviderLaunch["env"]): ProviderLaunch["env"] {
+  const hasExplicitOverride = Object.keys(env).some(
+    (key) => key.toLowerCase() === "agy_cli_disable_auto_update",
+  );
+  if (hasExplicitOverride) return env;
+  return { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+}
+
 export function parseLoginStatusEmail(stdout: string): string | undefined {
   const match = /\bSigned in as\s+([^\s()]+@[^\s()]+)/i.exec(stdout);
   const email = match?.[1]?.replace(/[.,;:]+$/, "").trim();
@@ -134,7 +142,7 @@ async function readSignedInEmail(
       launch.command,
       [...cliPrefixArgs(launch), "login", "--status"],
       {
-        env: launch.env,
+        env: withDisabledAutoUpdate(launch.env),
         shell: false,
         timeout: Math.min(LOGIN_STATUS_TIMEOUT_MS, timeoutMs),
         maxBuffer: 8192,
@@ -279,7 +287,7 @@ export class Usage {
             launch.command,
             [...launch.args.slice(0, acpIndex), "usage", "--json"],
             {
-              env: launch.env,
+              env: withDisabledAutoUpdate(launch.env),
               shell: false,
               timeout: this.commandTimeoutMs,
               maxBuffer: 1024 * 1024,

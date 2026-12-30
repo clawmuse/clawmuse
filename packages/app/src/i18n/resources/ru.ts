@@ -5,6 +5,7 @@ import { mobileUpdates } from "./mobile-updates";
 import { notificationSettings } from "./notification-settings";
 import { speechSettings } from "./speech-settings";
 import { connectionResilience } from "./connection-resilience";
+import { goalsSettings } from "./goals-settings";
 import { openProjectOnboarding } from "./open-project-onboarding";
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
@@ -124,6 +125,7 @@ export const ru: TranslationResources = {
   notificationSettings: notificationSettings["ru"],
   speechSettings: speechSettings["ru"],
   connectionResilience: connectionResilience["ru"],
+  goalsSettings: goalsSettings["ru"],
   clawmuseAccount: {
     verificationSent:
       "Аккаунт создан. Подтвердите адрес по ссылке в письме, затем вернитесь сюда для входа.",

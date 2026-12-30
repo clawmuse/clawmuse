@@ -874,6 +874,10 @@ export class LocalGoalService implements ClawMuseGoalToolBridge {
     void this.runExecuteLoop(goalId, run, repo, active);
   }
 
+  public onSettingsChanged(): void {
+    this.pumpExecuteQueue();
+  }
+
   private pumpExecuteQueue(): void {
     const limit = this.maxConcurrentExecuteRuns();
     for (const entry of this.activeRuns.values()) {

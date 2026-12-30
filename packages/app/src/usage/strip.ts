@@ -85,21 +85,25 @@ export function resolveAgentUsageStrip(input: {
       .filter((window) => {
         if (hasSummary && !window.summary && !(manual && usedPercent(window) === 100)) return false;
         const reset =
-          manual && window.resetsAt ? Date.parse(window.resetsAt) : fiveHourReset(window);
+          manual && (!window.summary || usedPercent(window) === 100) && window.resetsAt
+            ? Date.parse(window.resetsAt)
+            : fiveHourReset(window);
         return !Number.isFinite(reset) || reset > now;
       })
       .map((window): AgentUsageStripWindow => {
         const reset = formatCompactCountdown(window.resetsAt, now);
-        // An exhausted window stays blocked until its known reset. Available quota can be spent.
-        const hidePercent = stale && !(reset && usedPercent(window) === 100);
+        const exhausted = Boolean(reset && usedPercent(window) === 100);
         return {
           key: window.id,
           name: windowName(window, t),
-          percentText: hidePercent
-            ? "—"
-            : formatDisplayPct(displayPercent(window, displayAs) ?? 0, displayAs, undefined, t),
+          percentText: formatDisplayPct(
+            displayPercent(window, displayAs) ?? 0,
+            displayAs,
+            undefined,
+            t,
+          ),
           resetText: reset ? t("agentUsageStrip.resetsIn", { duration: reset }) : null,
-          tone: hidePercent ? "default" : windowTone(window),
+          tone: stale && !exhausted ? "default" : windowTone(window),
         };
       });
     if (shown.length === 0 && (!manual || entry.report.status === "unavailable")) return [];

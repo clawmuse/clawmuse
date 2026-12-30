@@ -1,6 +1,7 @@
 import type { UsageDailyHistory } from "@getpaseo/protocol/messages";
 import type { ClawMuseStatusUsage, ClawMuseStatusUsageWindow } from "@/clawmuse-status/summary";
 import type { Agent } from "@/stores/session-store";
+import { MANUAL_READING_TTL_MS } from "@/usage/model";
 import { stripModelEffortSuffix } from "@/usage/model-family";
 import type {
   AvailableUsageReport,
@@ -51,6 +52,7 @@ export interface MobileUsageWidgetSource {
   reserve: boolean;
   emphasized: boolean;
   stale?: boolean;
+  fetchedAtMs?: number | null;
   when: string;
   resetsAtMs: number | null;
   unusedAtReset?: boolean;
@@ -240,7 +242,9 @@ function shouldReplaceMergedSource(
   if (existingStale !== candidateStale) {
     return !candidateStale;
   }
-  return candidate.updatedAtMs > existing.updatedAtMs;
+  const existingFetched = existing.source.fetchedAtMs ?? existing.updatedAtMs;
+  const candidateFetched = candidate.source.fetchedAtMs ?? candidate.updatedAtMs;
+  return candidateFetched > existingFetched;
 }
 
 function mergeHostNames(
@@ -1284,24 +1288,42 @@ function windowPeriodSortRank(period: MobileUsageWidgetWindow["period"]): number
   return 2;
 }
 
-function resolveQuotaReading(entry: UsageReportEntry): {
+function resolveQuotaReading(
+  entry: UsageReportEntry,
+  nowMs: number,
+): {
   report: AvailableUsageReport;
   fetchedAt: string;
   stale: boolean;
+  retainedFromFailure: boolean;
 } | null {
   if (entry.report.status === "available") {
+    const fetchedAt = entry.successfulAt ?? entry.fetchedAt;
+    const fetchedMs = Date.parse(fetchedAt);
+    const manualStale =
+      entry.refresh === "manual" &&
+      (!Number.isFinite(fetchedMs) || nowMs - fetchedMs >= MANUAL_READING_TTL_MS);
     return {
       report: entry.report,
-      fetchedAt: entry.successfulAt ?? entry.fetchedAt,
-      stale: false,
+      fetchedAt,
+      stale: manualStale,
+      retainedFromFailure: false,
     };
   }
   // The final report can describe just one login. Another login may have timed out.
-  const hasFetchError =
+  const hasFetchError = Boolean(
     entry.report.status === "error" ||
-    entry.loginErrors?.some(({ report }) => report.status === "error");
-  if ((hasFetchError || entry.savedOnly) && entry.lastSuccessful) {
-    return { ...entry.lastSuccessful, stale: true };
+    entry.loginErrors?.some(({ report }) => report.status === "error"),
+  );
+  if (
+    (hasFetchError || entry.savedOnly || entry.report.status === "not_fetched") &&
+    entry.lastSuccessful
+  ) {
+    return {
+      ...entry.lastSuccessful,
+      stale: true,
+      retainedFromFailure: hasFetchError && !entry.savedOnly,
+    };
   }
   return null;
 }
@@ -1324,6 +1346,7 @@ function buildSubscriptionSourceFromReport(
     idOverride?: string;
     subOverride?: string | null;
     stripGroup?: boolean;
+    fetchedAtMs?: number | null;
   },
 ): MobileUsageWidgetSource | null {
   const { windows } = content;
@@ -1435,6 +1458,7 @@ function buildSubscriptionSourceFromReport(
     reserve: false,
     emphasized,
     stale,
+    ...(options?.fetchedAtMs != null ? { fetchedAtMs: options.fetchedAtMs } : {}),
     when,
     resetsAtMs: tightest.resetsAtMs,
     unusedAtReset: anyUnusedAtReset,
@@ -1450,6 +1474,7 @@ function buildSubscriptionSourcesFromReport(
   activeProviders: ReadonlySet<string>,
   nowMs: number,
   strings: Record<string, string>,
+  fetchedAtMs?: number | null,
 ): MobileUsageWidgetSource[] {
   if (entry.sourceId.toLowerCase() === "antigravity") {
     const activeWindows = content.windows.filter(
@@ -1483,6 +1508,7 @@ function buildSubscriptionSourcesFromReport(
             idOverride: `${entry.id}:group:${antigravityGroupSlug(groupLabel)}`,
             subOverride: sub,
             stripGroup: true,
+            fetchedAtMs,
           },
         );
         if (built) rows.push(built);
@@ -1496,7 +1522,7 @@ function buildSubscriptionSourcesFromReport(
       activeProviders,
       nowMs,
       strings,
-      { stripGroup: true },
+      { stripGroup: true, fetchedAtMs },
     );
     return built ? [built] : [];
   }
@@ -1508,6 +1534,7 @@ function buildSubscriptionSourcesFromReport(
     activeProviders,
     nowMs,
     strings,
+    { fetchedAtMs },
   );
   return built ? [built] : [];
 }
@@ -1551,6 +1578,7 @@ function buildBalanceSource(
   planLabel: string | undefined,
   stale: boolean,
   activeProviders: ReadonlySet<string>,
+  fetchedAtMs?: number | null,
 ): MobileUsageWidgetSource | null {
   const rawAmount = balance.remaining ?? balance.used;
   if (rawAmount === undefined || rawAmount === null || !Number.isFinite(rawAmount)) return null;
@@ -1579,6 +1607,7 @@ function buildBalanceSource(
     reserve: false,
     emphasized: activeProviders.has(entry.sourceId.toLowerCase()),
     stale,
+    ...(fetchedAtMs != null ? { fetchedAtMs } : {}),
     when: "",
     resetsAtMs: parseResetsAtMs(balance.resetsAt),
   };
@@ -1722,9 +1751,11 @@ function collectSourcesFromReports(
   const sources: MobileUsageWidgetSource[] = [];
   let updatedAtMs: number | null = null;
   for (const entry of reports) {
-    const reading = resolveQuotaReading(entry);
+    const reading = resolveQuotaReading(entry, nowMs);
     if (!reading) continue;
-    const { report, stale, fetchedAt } = reading;
+    const { report, stale, fetchedAt, retainedFromFailure } = reading;
+    const parsedTimestamp = Date.parse(fetchedAt);
+    const fetchedAtMs = Number.isFinite(parsedTimestamp) ? parsedTimestamp : null;
     const countBefore = sources.length;
     const subscriptions = buildSubscriptionSourcesFromReport(
       entry,
@@ -1733,10 +1764,11 @@ function collectSourcesFromReports(
       activeProviders,
       nowMs,
       strings,
+      fetchedAtMs,
     );
     // A transient failure can retain a visible reading, but must not restore one already removed.
     for (const subscription of subscriptions) {
-      if (!stale || !previousSourceIds || previousSourceIds.has(subscription.id)) {
+      if (!retainedFromFailure || !previousSourceIds || previousSourceIds.has(subscription.id)) {
         sources.push(subscription);
       }
     }
@@ -1747,18 +1779,18 @@ function collectSourcesFromReports(
         report.planLabel,
         stale,
         activeProviders,
+        fetchedAtMs,
       );
       if (
         builtBalance &&
-        (!stale || !previousSourceIds || previousSourceIds.has(builtBalance.id))
+        (!retainedFromFailure || !previousSourceIds || previousSourceIds.has(builtBalance.id))
       ) {
         sources.push(builtBalance);
       }
     }
-    if (sources.length > countBefore) {
-      const timestamp = Date.parse(fetchedAt);
-      if (Number.isFinite(timestamp) && (updatedAtMs === null || timestamp > updatedAtMs)) {
-        updatedAtMs = timestamp;
+    if (sources.length > countBefore && fetchedAtMs !== null) {
+      if (updatedAtMs === null || fetchedAtMs > updatedAtMs) {
+        updatedAtMs = fetchedAtMs;
       }
     }
   }

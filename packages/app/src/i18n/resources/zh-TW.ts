@@ -1,6 +1,8 @@
 import type { TranslationResources } from "./en";
+import { goalsSettings } from "./goals-settings";
 
 export const zhTW: TranslationResources = {
+  goalsSettings: goalsSettings["zh-TW"],
   aiArchive: {
     title: "AI 封存",
     description:

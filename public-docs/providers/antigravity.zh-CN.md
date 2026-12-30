@@ -39,9 +39,9 @@ Antigravity 的[条款](https://antigravity.google/terms/)和[常见问题](http
 
 ## 用量 {#usage}
 
-Paseo 在 **Usage** 中显示你的 Antigravity 套餐配额。为了读取配额，Paseo 会运行 `agy -p "/usage" --output-format json`。该命令不会启动模型轮次，也不消耗模型配额，但每次运行都会在 Google 后端刷新你的配额。
+Paseo 在 **Usage** 中显示你的 Antigravity 套餐配额。为了读取配额，Paseo 会运行 `agy usage --json`，并默认附带 `AGY_CLI_DISABLE_AUTO_UPDATE=true`（除非你在环境中显式设置了该变量）。该命令不会启动模型轮次，也不消耗模型配额，但每次运行都会在 Google 后端刷新你的配额。
 
-Paseo 只在你选择 Antigravity 卡片上的 **Refresh** 或 **Refresh all** 时运行该命令。daemon 启动、打开 Usage 或任何定时计划都不会运行该命令。在 daemon 启动后你第一次刷新之前，卡片会显示尚未检查用量。刷新之后，卡片会保留该结果，直到你再次刷新。
+Paseo 不会在空闲后台定时轮询 Antigravity 配额，而是在以下时机按需刷新：当你打开 **使用情况** 面板（尚未检查或距上次更新超过 5 分钟时）、在客户端打开期间完成一轮 Antigravity 对话后（同一账号至少间隔 10 分钟），或你手动点击 **刷新** / **全部刷新** 时。查过的配额读数会持续保留，超过 5 分钟后以置灰样式展示并附带上次更新时间，不会退回空白未检查状态；已确认耗尽的限额会在到达重置时间后自动解除。
 
 API 密钥认证没有订阅配额，所以使用 API 密钥时，Antigravity 卡片会显示一条说明，而不是配额。
 

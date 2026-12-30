@@ -5,6 +5,7 @@ import { mobileUpdates } from "./mobile-updates";
 import { notificationSettings } from "./notification-settings";
 import { speechSettings } from "./speech-settings";
 import { connectionResilience } from "./connection-resilience";
+import { goalsSettings } from "./goals-settings";
 import { openProjectOnboarding } from "./open-project-onboarding";
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
@@ -124,6 +125,7 @@ export const ja: TranslationResources = {
   notificationSettings: notificationSettings["ja"],
   speechSettings: speechSettings["ja"],
   connectionResilience: connectionResilience["ja"],
+  goalsSettings: goalsSettings["ja"],
   clawmuseAccount: {
     verificationSent:
       "登録が完了しました。受信したメールでアドレスを確認してから、ここに戻ってログインしてください。",

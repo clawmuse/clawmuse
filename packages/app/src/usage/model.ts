@@ -334,20 +334,48 @@ export interface UsageQueryState {
   isFetching: boolean;
 }
 
-// The host list outlives the daemon's five-minute manual readings. Only confirmed stops
-// stay useful until reset. Never put the projected result back into the query cache.
+// Staleness threshold for manual readings: older values stay visible (dimmed) and refresh on panel open.
 export const MANUAL_READING_TTL_MS = 5 * 60_000;
+
+export function isManualReadingStale(entry: UsageReportEntry, now: number): boolean {
+  if (entry.refresh !== "manual") return false;
+  const snapshot = resolveUsageSnapshot(entry);
+  if (!snapshot) return false;
+  if (snapshot.retained || entry.forecastStale || entry.savedOnly) return true;
+  const fetchedMs = Date.parse(snapshot.successfulAt);
+  return !Number.isFinite(fetchedMs) || now - fetchedMs >= MANUAL_READING_TTL_MS;
+}
+
+function currentAntigravityWindows(windows: UsageWindow[], now: number): UsageWindow[] {
+  const withoutExpiredStops = windows.filter((window) => {
+    const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    return !(usedPercent(window) === 100 && Number.isFinite(reset) && reset <= now);
+  });
+  const hasActiveSyntheticLimit = withoutExpiredStops.some((window) => {
+    if (!window.id.endsWith("-limit") || usedPercent(window) !== 100) return false;
+    const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    return !Number.isFinite(reset) || reset > now;
+  });
+  const eligible = hasActiveSyntheticLimit
+    ? withoutExpiredStops
+    : withoutExpiredStops.filter(
+        (window) =>
+          window.usedPct != null ||
+          window.remainingPct != null ||
+          /\bdisabled\b/i.test(window.label),
+      );
+  const active = eligible.filter((window) => {
+    const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    return !Number.isFinite(reset) || reset > now;
+  });
+  return active.length > 0 ? active : eligible;
+}
 
 function currentHostReport(entry: UsageReportEntry, now: number): UsageReportEntry {
   if (entry.sourceId !== "antigravity" || entry.refresh !== "manual") return entry;
   const snapshot = resolveUsageSnapshot(entry);
   if (!snapshot) return entry;
-  const fresh = now - Date.parse(snapshot.successfulAt) < MANUAL_READING_TTL_MS;
-  const windows = snapshot.report.windows.filter((window) => {
-    const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
-    if (reset <= now) return false;
-    return fresh || (usedPercent(window) === 100 && reset > now);
-  });
+  const windows = currentAntigravityWindows(snapshot.report.windows, now);
   if (windows.length === snapshot.report.windows.length) return entry;
   const report = { ...snapshot.report, windows };
   if (snapshot.retained) {
@@ -574,9 +602,10 @@ export function resolveUsageReport(entry: UsageReportEntry, t: TFunction, now = 
     };
   }
   const { report } = snapshot;
+  const staleManual = isManualReadingStale(entry, now);
   return {
     forecastAt:
-      !snapshot.retained && !entry.forecastStale
+      !snapshot.retained && !entry.forecastStale && !staleManual
         ? (report.observedAt ?? snapshot.successfulAt)
         : null,
     windows: report.windows,
@@ -599,7 +628,9 @@ function usageNotice(
 ): string | null {
   if (entry.savedOnly) return null;
   if (entry.report.status === "not_fetched") {
-    return t("providerUsage.notFetched", { source: entry.sourceLabel });
+    return entry.lastSuccessful
+      ? null
+      : t("providerUsage.notFetched", { source: entry.sourceLabel });
   }
   if (deferredRetryAt && entry.deferredRefreshAcknowledged) {
     return formatDeferredRetryLabel(deferredRetryAt, now, t);

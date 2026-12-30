@@ -195,9 +195,11 @@ function ProviderFilterChip({
 function AccountLabel({
   source,
   showAccountEmail,
+  updatedText,
 }: {
   source: Pick<MobileUsageWidgetSource, "name" | "logo" | "providerLabel" | "sub" | "hostNames">;
   showAccountEmail: boolean;
+  updatedText?: string | null;
 }) {
   const Icon = useProviderIcon(source.logo ?? "");
   const accountName =
@@ -206,7 +208,9 @@ function AccountLabel({
       : (source.providerLabel ??
         (source.logo ? LOGO_PROVIDER_NAMES[source.logo] : undefined) ??
         source.name);
-  const metaLine = [source.sub, source.hostNames?.join(", ")].filter(Boolean).join(" · ");
+  const metaLine = [source.sub, source.hostNames?.join(", "), updatedText]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <View style={styles.account}>
       <View style={styles.iconSlot}>
@@ -292,9 +296,18 @@ function QuotaRow({
   remaining: boolean;
 }) {
   const { t } = useTranslation();
+  const staleUpdatedText = useMemo(() => {
+    if (!source.stale || !source.fetchedAtMs) return null;
+    const relativeTime = formatAgo(new Date(source.fetchedAtMs).toISOString(), now, t);
+    return relativeTime ? t("providerUsage.timing.updated", { relativeTime }) : null;
+  }, [now, source.fetchedAtMs, source.stale, t]);
   return (
     <View style={[styles.row, source.stale && styles.stale]}>
-      <AccountLabel source={source} showAccountEmail={showAccountEmail} />
+      <AccountLabel
+        source={source}
+        showAccountEmail={showAccountEmail}
+        updatedText={staleUpdatedText}
+      />
       <View style={styles.readings}>
         {source.windows?.length ? (
           source.windows.map((window) => {
@@ -471,6 +484,16 @@ export function UsageWidgetOverview({
         : groupSources.filter((source) => !isAntigravityGptSource(source)),
     [groupSources, showAntigravityGpt],
   );
+  const headerUpdatedAtMs = useMemo(() => {
+    if (activeFilter === "all") return snapshot?.updatedAtMs ?? null;
+    let latest: number | null = null;
+    for (const source of visibleSources) {
+      if (source.fetchedAtMs != null && (latest === null || source.fetchedAtMs > latest)) {
+        latest = source.fetchedAtMs;
+      }
+    }
+    return latest;
+  }, [activeFilter, snapshot?.updatedAtMs, visibleSources]);
   if (!snapshot?.sources.length && !unmeasured.length) return null;
   const checks = unmeasured.filter(({ entry }) => matchesUsageProviderFilter(activeFilter, entry));
   const emailToggleLabel = t(
@@ -508,7 +531,7 @@ export function UsageWidgetOverview({
             />
           ) : null}
         </View>
-        <OverviewUpdated at={snapshot?.updatedAtMs} now={now} />
+        <OverviewUpdated at={headerUpdatedAtMs} now={now} />
       </View>
       <View style={styles.filterRow} testID="usage-overview-group-filter">
         {PROVIDER_FILTER_OPTIONS.map((option) => (

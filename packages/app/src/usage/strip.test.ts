@@ -98,7 +98,7 @@ describe("resolveAgentUsageStrip", () => {
     }
   });
 
-  it("dates manual readings and stops showing old headroom or expired limits", () => {
+  it("dates manual readings, retains stale percentages in muted tone, and clears expired stops", () => {
     const agy: UsageReportEntry = {
       ...report({
         sourceId: "antigravity",
@@ -108,7 +108,7 @@ describe("resolveAgentUsageStrip", () => {
             id: "gemini-weekly",
             label: "Gemini wk",
             summary: true,
-            usedPct: 64.51,
+            usedPct: 84.6,
             resetsAt: inHours(2),
           },
           {
@@ -126,10 +126,13 @@ describe("resolveAgentUsageStrip", () => {
     function strip(now: number, entry = agy) {
       return resolveAgentUsageStrip({ reports: [entry], displayAs: "used", now })[0];
     }
-    expect(strip(NOW)?.windows[0]?.percentText).toBe("已用 65%");
+    expect(strip(NOW)?.windows[0]).toMatchObject({ percentText: "已用 85%", tone: "warning" });
     expect(strip(NOW + 5 * 60_000)?.manual?.updatedText).toBe("上次更新于 5分钟前");
-    expect(strip(NOW + 5 * 60_000)?.windows.map((w) => w.percentText)).toEqual(["—", "已用 100%"]);
-    expect(strip(Date.parse(inHours(3)))?.windows).toEqual([]);
+    expect(strip(NOW + 5 * 60_000)?.windows.map((w) => [w.percentText, w.tone])).toEqual([
+      ["已用 85%", "default"],
+      ["已用 100%", "danger"],
+    ]);
+    expect(strip(Date.parse(inHours(3)))?.windows.map((w) => w.percentText)).toEqual(["已用 85%"]);
     expect(strip(NOW, { ...agy, report: { status: "not_fetched" } })?.manual).toBeDefined();
     if (agy.report.status !== "available") throw new Error("Expected a successful fixture");
     const failed: UsageReportEntry = {
@@ -138,7 +141,10 @@ describe("resolveAgentUsageStrip", () => {
       report: { status: "error", error: "offline" },
       lastSuccessful: { fetchedAt: inHours(0), report: agy.report },
     };
-    expect(strip(Date.parse(inHours(1)), failed)?.windows[0]?.percentText).toBe("—");
+    expect(strip(Date.parse(inHours(1)), failed)?.windows[0]).toMatchObject({
+      percentText: "已用 85%",
+      tone: "default",
+    });
     expect(nextStripReset([{ ...claude, refresh: "manual" }])).toBe(Infinity);
   });
 

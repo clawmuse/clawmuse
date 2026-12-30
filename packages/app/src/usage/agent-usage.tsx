@@ -4,7 +4,7 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { UsageCard } from "./card";
 import { useUsageDisplay } from "./display";
-import { useAgentUsage } from "./queries";
+import { useAgentUsage, useAutoRefreshAgentManualUsageOnOpen } from "./queries";
 import type { UsageReportEntry } from "./types";
 
 /**
@@ -24,6 +24,7 @@ export function AgentUsage({
 }) {
   const { t } = useTranslation();
   const view = useAgentUsage(serverId, agentId);
+  useAutoRefreshAgentManualUsageOnOpen({ enabled: refreshable, serverId, agentId, view });
   if (view.kind === "none") return null;
   return (
     <>

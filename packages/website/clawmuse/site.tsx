@@ -31,7 +31,13 @@ import { ProductDemo } from "./product-demo";
 import { AgentShowcase } from "./agents";
 import changelog from "./changelog.json";
 import { EngineeringCapabilities, HighlightsShowcase } from "./home-spotlights";
-import { fileVersion, installerMirrorUrl, primaryPlatformInstaller, release } from "./downloads";
+import {
+  fileVersion,
+  installerDownloadUrl,
+  installerMirrorUrl,
+  primaryPlatformInstaller,
+  release,
+} from "./downloads";
 
 import {
   accountUrl,
@@ -973,6 +979,67 @@ export function ConnectionDiagram({ language }: Localized) {
     </div>
   );
 }
+export function PlatformDownloadLinks({
+  language,
+  centered = false,
+  testId,
+}: Localized & { centered?: boolean; testId?: string }) {
+  const { t } = useSiteTranslation(language);
+  const linux = primaryPlatformInstaller("linux", "x64");
+  const windows = primaryPlatformInstaller("windows", "x64");
+  const macos = primaryPlatformInstaller("macos", "arm64");
+  const android = primaryPlatformInstaller("android");
+  return (
+    <div
+      className={centered ? "platform-download-links is-centered" : "platform-download-links"}
+      role="group"
+      aria-label={t("downloads.platformInstallers")}
+      data-testid={testId}
+    >
+      {macos && (
+        <a className="platform-download-chip" href={installerDownloadUrl(macos)} download>
+          <Download size={13} aria-hidden="true" />
+          <span>macOS</span>
+          <small>{macos.format}</small>
+        </a>
+      )}
+      {windows && (
+        <a className="platform-download-chip" href={installerDownloadUrl(windows)} download>
+          <Download size={13} aria-hidden="true" />
+          <span>Windows</span>
+          <small>{windows.format}</small>
+        </a>
+      )}
+      {linux && (
+        <a className="platform-download-chip" href={installerDownloadUrl(linux)} download>
+          <Download size={13} aria-hidden="true" />
+          <span>Linux</span>
+          <small>{linux.format}</small>
+        </a>
+      )}
+      {android && (
+        <a className="platform-download-chip" href={installerDownloadUrl(android)} download>
+          <Download size={13} aria-hidden="true" />
+          <span>Android</span>
+          <small>{android.format}</small>
+        </a>
+      )}
+      <a className="platform-download-chip" href={release.ios.url}>
+        <span>iOS</span>
+        <small>App Store</small>
+        <ArrowUpRight size={13} aria-hidden="true" />
+      </a>
+      <PageLink
+        page="/download"
+        language={language}
+        className="platform-download-chip is-all-platforms"
+      >
+        {t("downloads.allPlatforms")}
+      </PageLink>
+    </div>
+  );
+}
+
 export function EndCTA({ language }: Localized) {
   const { t } = useSiteTranslation(language);
   return (
@@ -983,6 +1050,7 @@ export function EndCTA({ language }: Localized) {
       <span className="eyebrow">{t("endCTA.fromInspirationToAction")}</span>
       <h2>{t("endCTA.yourNextIdeaCanStartFromHere")}</h2>
       <DownloadButton language={language} label={t("endCTA.findYourWayIn")} showAllPlatforms />
+      <PlatformDownloadLinks language={language} centered testId="end-cta-platform-downloads" />
     </section>
   );
 }

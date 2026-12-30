@@ -198,6 +198,11 @@ export function includeSavedAccounts(live: UsageReportEntry[] | undefined, saved
         ? {
             ...entry,
             ...(known.quotaHistory?.length ? { quotaHistory: known.quotaHistory } : {}),
+            ...(entry.report.status === "not_fetched" &&
+            !entry.lastSuccessful &&
+            known.lastSuccessful
+              ? { lastSuccessful: known.lastSuccessful }
+              : {}),
             account: entry.account.label ? entry.account : known.account,
           }
         : entry,

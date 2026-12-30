@@ -5,6 +5,7 @@ import { mobileUpdates } from "./mobile-updates";
 import { notificationSettings } from "./notification-settings";
 import { speechSettings } from "./speech-settings";
 import { connectionResilience } from "./connection-resilience";
+import { goalsSettings } from "./goals-settings";
 import { openProjectOnboarding } from "./open-project-onboarding";
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
@@ -124,6 +125,7 @@ export const ar: TranslationResources = {
   notificationSettings: notificationSettings["ar"],
   speechSettings: speechSettings["ar"],
   connectionResilience: connectionResilience["ar"],
+  goalsSettings: goalsSettings["ar"],
   clawmuseAccount: {
     verificationSent:
       "تم إنشاء الحساب. تحقق من بريدك الإلكتروني عبر الرسالة الواردة، ثم عد إلى هنا لتسجيل الدخول.",

@@ -1354,6 +1354,7 @@ async function assemblePaseoDaemon({
     if (previousCwd) {
       runningAgentCwdById.delete(event.agent.id);
       workspaceGitService.markUnwatchedStateStale(previousCwd);
+      pluginRuntime.refreshUsageAfterTurn(event.agent.id);
     }
   });
   const syncPluginProviders = () => {

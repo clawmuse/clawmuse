@@ -119,13 +119,49 @@ describe("ClawMuse GA4 bot filtering and event classification", () => {
 });
 
 describe("ClawMuse core landing page SEO metadata and internal links", () => {
-  it("highlights core search intent keywords on /download and /docs/linux", () => {
-    expect(descriptionFor("en", "/download")).toMatch(/Claude Code/i);
-    expect(descriptionFor("en", "/download")).toMatch(/Codex/i);
-    expect(descriptionFor("zh-CN", "/download")).toContain("Claude Code");
+  it("highlights core search intent keywords on /, /product, /docs, /download, and /docs/linux", () => {
+    for (const route of ["/", "/product", "/docs", "/download"] as const) {
+      expect(documentTitleFor(route, "en"), route).toMatch(/ClawMuse/);
+      expect(descriptionFor("en", route), route).toMatch(/Claude Code/i);
+      expect(descriptionFor("en", route), route).toMatch(/Codex/i);
+      expect(descriptionFor("en", route), route).toMatch(/Antigravity/i);
+
+      expect(documentTitleFor(route, "zh-CN"), route).toContain("ClawMuse");
+      expect(descriptionFor("zh-CN", route), route).toContain("Claude Code");
+      expect(descriptionFor("zh-CN", route), route).toContain("Codex");
+      expect(descriptionFor("zh-CN", route), route).toContain("Antigravity");
+    }
+
+    for (const route of ["/", "/product", "/docs"] as const) {
+      expect(documentTitleFor(route, "en"), route).toMatch(/Claude Code/);
+      expect(documentTitleFor(route, "zh-CN"), route).toContain("Claude Code");
+    }
+
     expect(descriptionFor("zh-CN", "/download")).toContain("开源");
     expect(documentTitleFor("/docs/linux", "en")).toMatch(/Claude Code|Codex/);
     expect(documentTitleFor("/docs/linux", "zh-CN")).toContain("Linux");
+  });
+
+  it("exposes direct platform installer links above the fold and at the end of /product, /docs, and /support", () => {
+    for (const [page, topTestId] of [
+      ["/product", "product-top-platform-downloads"],
+      ["/docs", "docs-top-platform-downloads"],
+      ["/support", "support-top-platform-downloads"],
+    ] as const) {
+      for (const language of ["en", "zh-CN"] as const) {
+        const html = renderToStaticMarkup(createElement(InnerPage, { page, language }));
+        expect(html, `${language} ${page}`).toContain(`data-testid="${topTestId}"`);
+        expect(html, `${language} ${page}`).toContain('data-testid="end-cta-platform-downloads"');
+        expect(html, `${language} ${page}`).toMatch(/\.dmg"/);
+        expect(html, `${language} ${page}`).toMatch(/\.exe"/);
+        expect(html, `${language} ${page}`).toMatch(/\.deb"/);
+        expect(html, `${language} ${page}`).toMatch(/\.apk"/);
+        expect(html, `${language} ${page}`).toContain("https://apps.apple.com/app/clawmuse/");
+        expect(html, `${language} ${page}`).toContain(
+          language === "zh-CN" ? 'href="/zh/download/"' : 'href="/download/"',
+        );
+      }
+    }
   });
 
   it("links /download and /product to key supporting guides and agent pages", () => {

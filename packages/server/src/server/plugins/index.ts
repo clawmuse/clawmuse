@@ -459,6 +459,13 @@ export class PluginService {
     });
   }
 
+  /** Refreshes throttled manual usage (e.g. Antigravity) after an active turn completes. */
+  refreshUsageAfterTurn(agentId: string): void {
+    void this.usageSources.refreshAfterTurn(agentId).catch((error) => {
+      this.logger.warn({ err: error, agentId }, "Failed to refresh usage after turn");
+    });
+  }
+
   subscribeProviderRegistrations(listener: () => void): () => void {
     this.providerListeners.add(listener);
     return () => this.providerListeners.delete(listener);

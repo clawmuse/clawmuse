@@ -5,6 +5,7 @@ import {
   acknowledgeDeferredRefresh,
   applyPushedReport,
   isAntigravityGptWindow,
+  isManualReadingStale,
   matchesUsageProviderFilter,
   nextUsagePollDelayMs,
   resolveUsageProviderGroup,
@@ -110,7 +111,7 @@ it("sorts quota cards by the next weekly reset before considering shorter window
 });
 
 describe("resolveUsageView", () => {
-  it("keeps a confirmed Antigravity stop until reset when a cached account outlives its ordinary quota", () => {
+  it("retains Antigravity percentages past five minutes while clearing exhausted stops at reset", () => {
     const start = Date.parse("2026-12-01T00:00:00Z");
     const reset = start + 60 * 60_000;
     const stop = {
@@ -119,10 +120,11 @@ describe("resolveUsageView", () => {
       usedPct: 100,
       resetsAt: new Date(reset).toISOString(),
     };
+    const gemini = { id: "gemini-5h", label: "Gemini", usedPct: 12 };
     const report: UsageReportEntry = {
       ...entry({
         sourceId: "antigravity",
-        windows: [stop, { id: "gemini-5h", label: "Gemini", usedPct: 12 }],
+        windows: [stop, gemini],
       }),
       refresh: "manual",
       successfulAt: new Date(start).toISOString(),
@@ -135,8 +137,28 @@ describe("resolveUsageView", () => {
         supportsUsage: true,
         query: ready([report]),
       });
-    expect(viewAt(start + 300_000)).toMatchObject({ reports: [{ report: { windows: [stop] } }] });
+    expect(isManualReadingStale(report, start + 60_000)).toBe(false);
+    expect(isManualReadingStale(report, start + 300_000)).toBe(true);
+    expect(resolveUsageReport(report, i18n.t, start + 300_000).forecastAt).toBeNull();
+    expect(viewAt(start + 300_000)).toMatchObject({
+      reports: [{ report: { windows: [stop, gemini] } }],
+    });
     expect(viewAt(reset)).toMatchObject({
+      reports: [{ id: report.id, report: { status: "available", windows: [gemini] } }],
+    });
+    const stopOnly: UsageReportEntry = {
+      ...report,
+      report: { status: "available", windows: [stop] },
+    };
+    expect(
+      resolveUsageView({
+        now: reset,
+        hostLabel: "Laptop",
+        isConnected: true,
+        supportsUsage: true,
+        query: ready([stopOnly]),
+      }),
+    ).toMatchObject({
       reports: [{ id: report.id, report: { status: "not_fetched" } }],
     });
     expect(viewAt(start)).toMatchObject({ reports: [report] });

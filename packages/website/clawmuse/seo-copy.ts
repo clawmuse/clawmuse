@@ -28,24 +28,24 @@ export function isSeoPage(page: string): page is SeoPage {
 export const seoCopy: Record<Language, Record<SeoPage, SeoEntry>> = {
   en: {
     "/": {
-      title: "ClawMuse — Control Local AI Agents from Phone & Web",
+      title: "ClawMuse — Remote Control Claude Code, Codex & Antigravity",
       description:
-        "Away from your computer? Use Claude Code, Codex and other AI coding agents on your own computer from your phone or the web, with the models you choose. Open source.",
+        "Run Claude Code, Codex, Antigravity and 45+ local AI agents on your own machine from phone, web or desktop. Send tasks, review diffs, approve runs. Open source.",
     },
     "/product": {
-      title: "Manage AI coding agents from your phone or browser — ClawMuse",
+      title: "Remote Claude Code, Codex & Antigravity Workspace — ClawMuse",
       description:
-        "Pick Claude Code, Codex or another AI coding agent for each task, send instructions, review file changes and pick up the work on any device. Try the browser demo.",
+        "Manage Claude Code, Codex and Antigravity across desktop, phone and web: code diffs, persistent terminals, voice control and Goals. Try the live demo.",
     },
     "/download": {
-      title: "Download ClawMuse for Windows, macOS, Linux, iOS and Android",
+      title: "Download ClawMuse — macOS, Windows, Linux, iOS & Android",
       description:
-        "Free open-source download for Windows, macOS, Linux, iOS and Android. Install ClawMuse on your computer to control Claude Code, Codex and 45+ AI agents from phone or web.",
+        "Download open-source ClawMuse installers (DMG, EXE, DEB/RPM, APK, App Store) to remotely control Claude Code, Codex, Antigravity and 45+ local AI agents.",
     },
     "/docs": {
-      title: "Reach AI agents on your computer from phone or web — ClawMuse",
+      title: "Setup Guide: Remote Claude Code, Codex & Antigravity — ClawMuse",
       description:
-        "Install ClawMuse, sign in and connect your phone to Claude Code, Codex or another agent on your computer, then start your first task.",
+        "Install ClawMuse in 3 minutes on Windows, macOS or Linux, link your phone or browser, and start controlling Claude Code, Codex or Antigravity remotely.",
     },
     "/docs/linux": {
       title: "Run Claude Code & Codex on a Linux server from phone — ClawMuse",
@@ -80,24 +80,24 @@ export const seoCopy: Record<Language, Record<SeoPage, SeoEntry>> = {
   },
   "zh-CN": {
     "/": {
-      title: "ClawMuse — 手机与网页远程操控本地 AI Agent",
+      title: "ClawMuse — 手机与网页远程管理 Claude Code、Codex 与 Antigravity",
       description:
-        "不在电脑前，也能用手机或网页操作自己电脑上的 Claude Code、Codex 等 AI 编程工具：派任务、看改动、语音跟进。模型随你选，代码开源。",
+        "不在电脑前也能用手机或网页操控本机 Claude Code、Codex、Antigravity 等 45+ 款 AI Agent：派任务、看代码 Diff、审批执行、语音跟进。代码留在自己机器，开源可用。",
     },
     "/product": {
-      title: "用手机和网页管理 AI 编程 Agent — ClawMuse",
+      title: "多端远程管理 Claude Code、Codex 与 Antigravity 工作台 — ClawMuse",
       description:
-        "按任务选用 Claude Code、Codex 等 AI 编程工具，在手机上发指令、看文件改动，换台设备接着做。打开网页演示就能体验。",
+        "在桌面、手机与网页同步管理 Claude Code、Codex 与 Antigravity：逐行审阅 Diff、持久化终端、语音派活与无人值守 Goals 任务。打开网页即可在线体验。",
     },
     "/download": {
-      title: "下载 ClawMuse：Windows、macOS、Linux、iOS、Android 开源客户端",
+      title: "下载 ClawMuse — Windows / macOS / Linux / iOS / Android 客户端",
       description:
-        "免费开源下载 Windows、macOS、Linux、iOS 与 Android 版 ClawMuse。在电脑安装后连接手机或网页，随时远程使用 Claude Code、Codex 等 45+ 款 AI 编程 Agent。",
+        "下载开源 ClawMuse 全平台安装包（EXE、DMG、DEB/RPM、APK、App Store），装好即用手机或网页远程操控本机 Claude Code、Codex 与 Antigravity。",
     },
     "/docs": {
-      title: "怎么用手机和网页连接电脑上的 AI Agent — ClawMuse",
+      title: "3 分钟接入指南：手机远程操控 Claude Code、Codex 与 Antigravity — ClawMuse",
       description:
-        "安装 ClawMuse，登录账号，把手机连到电脑上的 Claude Code、Codex 等工具，开始第一个任务。",
+        "按步骤在 Windows、macOS 或 Linux 安装 ClawMuse 并登录绑定，快速用手机或浏览器远程连接本机 Claude Code、Codex 与 Antigravity 发起首个任务。",
     },
     "/docs/linux": {
       title: "在 Linux 服务器运行 Claude Code / Codex 并用手机远程操控 — ClawMuse",
