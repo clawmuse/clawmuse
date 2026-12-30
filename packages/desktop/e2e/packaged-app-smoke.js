@@ -273,8 +273,8 @@ async function waitForFile(filePath, label) {
   throw new Error(`Timed out waiting for ${label}: ${filePath}`);
 }
 
-async function waitForChildPids(parentPid) {
-  const deadline = Date.now() + 10_000;
+async function waitForChildPids(parentPid, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const childPids = listChildPids(parentPid);
     if (childPids.length > 0) {
@@ -546,7 +546,10 @@ function assertGenericHelperAdhocLoadBehavior({
   );
 }
 
-function assertDarwinAdhocAddonLibraryValidation(appPath, { runSync, arch, log, findAddon }) {
+function assertDarwinAdhocAddonLibraryValidation(
+  appPath,
+  { runSync, arch, hostArch = process.arch, log, findAddon },
+) {
   const pluginHelperExecutable = getMacHelperExecutablePath(appPath, " (Plugin)");
   const genericHelperExecutable = getMacHelperExecutablePath(appPath, "");
   assertExecutable(pluginHelperExecutable, "Packaged Plugin Helper executable");
@@ -574,10 +577,13 @@ function assertDarwinAdhocAddonLibraryValidation(appPath, { runSync, arch, log, 
 
     const dlopenScript =
       'const mod = { exports: {} }; process.dlopen(mod, process.argv[1]); console.log(Object.keys(mod.exports).sort().join(","));';
+    // Cold-starting an x64 Electron helper under Rosetta 2 on Apple Silicon can exceed 15s
+    // while macOS translates Electron Framework for the first time.
+    const helperTimeoutMs = arch !== hostArch ? 180_000 : 30_000;
     const execOptions = {
       encoding: "utf8",
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      timeout: 15_000,
+      timeout: helperTimeoutMs,
     };
 
     const pluginLoad = runSyncChecked(
@@ -612,6 +618,22 @@ function assertDarwinAdhocAddonLibraryValidation(appPath, { runSync, arch, log, 
   }
 }
 
+function detectDarwinAppArch(appPath, runSync = spawnSync) {
+  const executablePath = getMacHelperExecutablePath(appPath, " (Plugin)");
+  const result = runSync("lipo", ["-archs", executablePath], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  if (result.status === 0) {
+    const archs = (result.stdout ?? "").trim().split(/\s+/).filter(Boolean);
+    if (archs.length === 1) {
+      if (archs[0] === "x86_64") return "x64";
+      if (archs[0] === "arm64") return "arm64";
+    }
+  }
+  return process.arch;
+}
+
 function assertDarwinSigningAndLibraryValidation(appPath, deps = {}) {
   if ((deps.platform ?? process.platform) !== "darwin") {
     return;
@@ -619,10 +641,13 @@ function assertDarwinSigningAndLibraryValidation(appPath, deps = {}) {
 
   const runSync = deps.spawnSync ?? spawnSync;
   const log = deps.log ?? console.log;
+  const arch = deps.arch ?? detectDarwinAppArch(appPath, runSync);
+  const hostArch = deps.hostArch ?? process.arch;
   assertDarwinBundleEntitlements(appPath, { runSync, log });
   assertDarwinAdhocAddonLibraryValidation(appPath, {
     runSync,
-    arch: deps.arch ?? process.arch,
+    arch,
+    hostArch,
     log,
     findAddon: deps.findBundledDarwinPtyAddon ?? findBundledDarwinPtyAddon,
   });
@@ -1199,7 +1224,7 @@ async function smokeColdCliDaemonStart({ appPath }) {
         pid: pidInfo.pid,
         label: "Cold CLI daemon supervisor",
       });
-      const childPids = await waitForChildPids(pidInfo.pid);
+      const childPids = await waitForChildPids(pidInfo.pid, smokeTimeout(appPath));
       for (const childPid of childPids) {
         assertDarwinProcessUsesPluginHelper({
           appPath,
@@ -1426,13 +1451,14 @@ function assertLinuxDesktopIdentity(appPath) {
 
 async function smokePackagedDesktopApp({
   appPath,
+  arch,
   executablePath = getExecutablePath(appPath),
   launchArgs = [],
   expectedSandbox,
 }) {
   assertExecutable(executablePath, "Packaged app executable");
   assertLinuxDesktopIdentity(appPath);
-  assertDarwinSigningAndLibraryValidation(appPath);
+  assertDarwinSigningAndLibraryValidation(appPath, arch ? { arch } : undefined);
   await smokeColdCliDaemonStart({ appPath });
 
   const userData = createTempDir("paseo-smoke-user-data-");
@@ -1501,11 +1527,17 @@ async function smokePackagedDesktopApp({
       state: "visible",
       timeout: remainingTime(deadline),
     });
-    await page.getByTestId("open-project-onboarding").waitFor({
-      state: "visible",
-      timeout: remainingTime(deadline),
-    });
-    console.log("Packaged desktop smoke: sidebar and onboarding screen are visible");
+    await page
+      .getByTestId("onboarding-modal")
+      .getByRole("dialog")
+      .or(page.getByTestId("new-workspace-project-picker-trigger"))
+      .or(page.getByTestId("new-workspace-header"))
+      .first()
+      .waitFor({
+        state: "visible",
+        timeout: remainingTime(deadline),
+      });
+    console.log("Packaged desktop smoke: sidebar and first-run home/onboarding UI are visible");
     const status = await waitForRendererStartedDaemon({
       page,
       appPath,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.5-beta.10 - 2026-12-30
+
+### Fixed
+
+- Resolve the target macOS bundle architecture and current onboarding UI during packaged desktop smoke checks so both Apple Silicon (`arm64`) and Intel (`x64`) macOS releases pass signing, notarization, and launch verification with the `1.6.5-beta.9` fixes
+
 ## 1.6.5-beta.9 - 2026-12-29
 
 ### Added

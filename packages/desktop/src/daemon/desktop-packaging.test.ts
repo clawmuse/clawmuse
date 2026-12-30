@@ -381,6 +381,7 @@ describe("desktop packaging", () => {
         deps?: {
           platform?: NodeJS.Platform;
           arch?: string;
+          hostArch?: string;
           log?: (message: string) => void;
           spawnSync?: (
             command: string,
@@ -565,6 +566,44 @@ describe("desktop packaging", () => {
           spawnSync: createFakeSpawn({ entitlementsOverride: badEntitlements }),
         }),
       ).toThrow(/Unexpected macOS entitlements on ClawMuse\.app/);
+
+      // Cross-arch macOS builds (e.g. Intel x64 packaged on an arm64 Mac) must detect the bundle's
+      // Mach-O arch via lipo and allow Rosetta 2 cold-translation time when launching helpers.
+      rmSync(dirname(bundledAddon), { recursive: true, force: true });
+      const x64Addon = join(
+        appPath,
+        "Contents",
+        "Resources",
+        "app.asar.unpacked",
+        "node_modules",
+        "@getpaseo",
+        "server",
+        "node_modules",
+        "node-pty",
+        "prebuilds",
+        "darwin-x64",
+        "pty.node",
+      );
+      mkdirSync(dirname(x64Addon), { recursive: true });
+      writeFileSync(x64Addon, "fake-x64-mach-o");
+      const baseSpawn = createFakeSpawn();
+      const x64HelperTimeouts: number[] = [];
+      const x64Spawn = (command: string, args: string[], options?: Record<string, unknown>) => {
+        if (command === "lipo" && args[0] === "-archs") {
+          return { status: 0, stdout: "x86_64\n", stderr: "" };
+        }
+        if (command === pluginHelperExe || command === genericHelperExe) {
+          x64HelperTimeouts.push(Number(options?.timeout));
+        }
+        return baseSpawn(command, args);
+      };
+      smoke.assertDarwinSigningAndLibraryValidation(appPath, {
+        platform: "darwin",
+        hostArch: "arm64",
+        log: () => {},
+        spawnSync: x64Spawn,
+      });
+      expect(x64HelperTimeouts).toEqual([180_000, 180_000]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
